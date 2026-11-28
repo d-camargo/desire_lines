@@ -151,7 +151,7 @@ Each row in the table provides four columns:
 | **Fix** | Checkbox (`QCheckBox`) that, when ticked (with no layer field mapped), forces the entered value across the entire road network (step 1 of the cascade). This value takes precedence over layer attributes and complementary layers, recorded with **`usuario`** provenance. |
 | **Layer field** | Combobox allowing you to map any column from the road layer directly to the parameter (step 2 of the cascade). Values successfully read receive **`oficial`** provenance. |
 
-When you use the *Download via GisBR (official SNV/DER network)* option on the Network tab, the downloaded network (`malha_gisbr_<uf>`) already arrives standardized with the 21-column schema in technical HCM vocabulary (Decisions D2 and D3). As a result, the plugin automatically recognizes and reads official attributes directly from the layer without requiring any manual field mapping.
+When you use the *Download via GisBR (official SNV/DER network)* option on the Network tab, the downloaded network (`malha_gisbr_<uf>`) already arrives standardized with the 35-column schema in technical HCM vocabulary: the 21 data columns plus the 14 provenance columns `src_<p>`, which tell whether each HCM field came from the source (`oficial`) or from a default value (`padrao`) — no HCM field comes as `NULL`. As a result, the plugin automatically recognizes and reads official attributes directly from the layer without requiring any manual field mapping.
 
 ### Complementary data (optional) group
 

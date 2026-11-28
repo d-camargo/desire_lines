@@ -191,7 +191,7 @@ class TestBaixarMalha(unittest.TestCase):
         self.assertTrue(camada.crs().isValid())
         self.assertFalse(camada.crs().isGeographic())
         nomes = camada.fields().names()
-        self.assertEqual(nomes, list(oficiais.ESQUEMA_PADRONIZADO.keys()))
+        self.assertEqual(nomes, list(oficiais.ESQUEMA_PADRONIZADO.keys()) + list(oficiais.ESQUEMA_ORIGEM.keys()))
         feats = list(camada.getFeatures())
         # A BR foi dividida no T: 2 pedaços DNIT + o ramo DER.
         fontes = sorted(f['fonte'] for f in feats)
@@ -345,7 +345,9 @@ class TestBaixarMalha(unittest.TestCase):
         self.assertTrue(camada.isValid())
 
     def test_esquema_padronizado_dnit_der(self):
-        """(a) esquema padronizado, tipo_segmento, urbano=1 e rodovia; (b) sem campos brutos; (c) relatorio preenchidos."""
+        """(a) esquema padronizado + origem (35 colunas); (b) sem NULL nos 14 campos do HCM;
+        (c) DNIT DUP oficial/padrao; (d) DER PAV/Sim oficial/padrao; (e) relatorio oficial vs padrao.
+        """
         fonte_dnit = {
             'id': 'dnit_snv',
             'nome': 'DNIT — SNV',
@@ -382,30 +384,57 @@ class TestBaixarMalha(unittest.TestCase):
                           side_effect=[camada_dnit, camada_der]):
             saida, rel = baixar_malha('SP', bbox=BBOX_UTM, bbox_crs='EPSG:32723')
 
-        # (a) saida.fields().names() é exatamente o esquema
+        # (a) saida.fields().names() == list(ESQUEMA_PADRONIZADO) + list(ESQUEMA_ORIGEM)
         nomes = saida.fields().names()
-        self.assertEqual(nomes, list(oficiais.ESQUEMA_PADRONIZADO.keys()))
+        self.assertEqual(nomes, list(oficiais.ESQUEMA_PADRONIZADO.keys()) + list(oficiais.ESQUEMA_ORIGEM.keys()))
+        self.assertEqual(len(nomes), 35)
+
+        # nenhum campo bruto (TipoPista, Observacao) na saída
+        self.assertNotIn('TipoPista', nomes)
+        self.assertNotIn('Observacao', nomes)
 
         feats = list(saida.getFeatures())
         self.assertEqual(len(feats), 2)
         feat_dnit = [f for f in feats if f['fonte'] == 'dnit_snv'][0]
         feat_der = [f for f in feats if f['fonte'] == 'der_sp_rodovias'][0]
 
-        # o trecho DNIT tem tipo_segmento='pista_dupla'
+        # (b) nenhum dos 14 campos de CAMPOS_CAPACIDADE é NULL em nenhuma feição
+        from qgis.core import NULL
+        for f in feats:
+            for p in oficiais.CAMPOS_CAPACIDADE:
+                self.assertNotEqual(f[p], NULL)
+                self.assertIsNotNone(f[p])
+
+        # (c) trecho DNIT DUP: tipo_segmento='pista_dupla' e src_tipo_segmento='oficial';
+        # lanes=2, vel_livre=100 e urbano=0, todos com src='padrao'
         self.assertEqual(feat_dnit['tipo_segmento'], 'pista_dupla')
+        self.assertEqual(feat_dnit['src_tipo_segmento'], 'oficial')
+        self.assertEqual(feat_dnit['lanes'], 2)
+        self.assertEqual(feat_dnit['src_lanes'], 'padrao')
+        self.assertEqual(feat_dnit['vel_livre'], 100)
+        self.assertEqual(feat_dnit['src_vel_livre'], 'padrao')
+        self.assertEqual(feat_dnit['urbano'], 0)
+        self.assertEqual(feat_dnit['src_urbano'], 'padrao')
 
-        # o DER tem urbano=1 e rodovia preenchida
+        # (d) trecho DER PAV/Sim: urbano=1, src_urbano='oficial';
+        # lanes=1, vel_livre=80, src_lanes='padrao'; phf=0.92, src_phf='padrao'
         self.assertEqual(feat_der['urbano'], 1)
+        self.assertEqual(feat_der['src_urbano'], 'oficial')
         self.assertEqual(feat_der['rodovia'], 'SP-095')
+        self.assertEqual(feat_der['lanes'], 1)
+        self.assertEqual(feat_der['src_lanes'], 'padrao')
+        self.assertEqual(feat_der['vel_livre'], 80)
+        self.assertEqual(feat_der['src_vel_livre'], 'padrao')
+        self.assertEqual(feat_der['phf'], 0.92)
+        self.assertEqual(feat_der['src_phf'], 'padrao')
 
-        # (b) nenhum campo bruto (TipoPista, Observacao) na saída
-        self.assertNotIn('TipoPista', nomes)
-        self.assertNotIn('Observacao', nomes)
-
-        # (c) relatorio['preenchidos']['tipo_segmento'] == 2, e lanes está ausente
+        # (e) relatorio['preenchidos'] tem tipo_segmento e não tem lanes; relatorio['padrao']['lanes'] == 2
         self.assertIn('preenchidos', rel)
+        self.assertIn('tipo_segmento', rel['preenchidos'])
         self.assertEqual(rel['preenchidos']['tipo_segmento'], 2)
         self.assertNotIn('lanes', rel['preenchidos'])
+        self.assertIn('padrao', rel)
+        self.assertEqual(rel['padrao']['lanes'], 2)
 
 
 if __name__ == '__main__':

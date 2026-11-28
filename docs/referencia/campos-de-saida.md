@@ -43,13 +43,15 @@ A camada de **Alocação Sintética AoN sobre rede Delaunay** contém os segment
 
 Gerada ao executar o comando **Baixar malha** (*Download network*) na aba Rede do painel de rodovias. A malha une as bases oficiais selecionadas (como DNIT e DERs estaduais), aplicando remoção de duplicidades, corte de sobreposições e costura topológica.
 
-A partir da versão 0.10.0 (Decisões D2 e D3), a camada é gravada com um **esquema padronizado de 21 colunas** no vocabulário técnico do HCM, idêntico para qualquer Unidade da Federação.
+A camada é gravada com um **esquema padronizado de 35 colunas** no vocabulário técnico do HCM, idêntico para qualquer Unidade da Federação: as 21 colunas de atributos de identificação e parâmetros do HCM mais as 14 colunas de proveniência correspondentes (`src_*`).
 
 * **Nome padrão da camada / tabela:** `malha_gisbr_<uf>` (ex.: `malha_gisbr_sp`, `malha_gisbr_mg`), gravada no GeoPackage compartilhado de saída.
 * **Tipo de Geometria:** Linha (`LineString`).
 * **Módulos responsáveis:** `traffic/malha_gisbr.py` e `traffic/oficiais.py`.
 
-### Especificação das 21 Colunas Padronizadas
+Os 14 campos operacionais do HCM **nunca vêm `NULL`**: onde a fonte oficial de fato possui a informação, o valor é gravado e a coluna de origem recebe `src_<p> = 'oficial'`. Onde a fonte não tem o dado, o campo é preenchido com o valor padrão correspondente (padrão por classe de rodovia ou padrão residual do catálogo) e registrado com `src_<p> = 'padrao'`.
+
+### Especificação das 35 Colunas Padronizadas
 
 | Campo | Tipo | Unidade | Descrição |
 |---|---|---|---|
@@ -74,6 +76,33 @@ A partir da versão 0.10.0 (Decisões D2 e D3), a camada é gravada com um **esq
 | `access_density` | Decimal (`Real`) | acessos/km | Densidade de acessos por quilômetro. |
 | `directional_split` | Decimal (`Real`) | % | Distribuição direcional do fluxo. |
 | `mao_unica` | Inteiro (`Integer`) | 0/1 | Sentido de circulação: `1` para mão única no sentido da geometria, `0` para mão dupla. |
+| `src_tipo_segmento` | Texto (`String`) | - | Origem de `tipo_segmento`: `oficial` (da fonte) ou `padrao` (valor padrão). |
+| `src_lanes` | Texto (`String`) | - | Origem de `lanes`: `oficial` ou `padrao`. |
+| `src_pavimentado` | Texto (`String`) | - | Origem de `pavimentado`: `oficial` ou `padrao`. |
+| `src_urbano` | Texto (`String`) | - | Origem de `urbano`: `oficial` ou `padrao`. |
+| `src_largura_faixa` | Texto (`String`) | - | Origem de `largura_faixa`: `oficial` ou `padrao`. |
+| `src_largura_acostamento` | Texto (`String`) | - | Origem de `largura_acostamento`: `oficial` ou `padrao`. |
+| `src_terreno` | Texto (`String`) | - | Origem de `terreno`: `oficial` ou `padrao`. |
+| `src_pct_veic_pesados` | Texto (`String`) | - | Origem de `pct_veic_pesados`: `oficial` ou `padrao`. |
+| `src_vel_livre` | Texto (`String`) | - | Origem de `vel_livre`: `oficial` ou `padrao`. |
+| `src_phf` | Texto (`String`) | - | Origem de `phf`: `oficial` ou `padrao`. |
+| `src_pct_no_passing` | Texto (`String`) | - | Origem de `pct_no_passing`: `oficial` ou `padrao`. |
+| `src_access_density` | Texto (`String`) | - | Origem de `access_density`: `oficial` ou `padrao`. |
+| `src_directional_split` | Texto (`String`) | - | Origem de `directional_split`: `oficial` ou `padrao`. |
+| `src_mao_unica` | Texto (`String`) | - | Origem de `mao_unica`: `oficial` ou `padrao`. |
+
+### Atributos Oficiais vs. Valores Padrão (DNIT e DER-SP)
+
+Ao unir bases oficiais, apenas os atributos que a fonte de origem efetivamente possui recebem proveniência `oficial`. Os demais parâmetros do HCM são preenchidos com valores padrão e marcados com proveniência `padrao`, garantindo que **nenhum campo do HCM venha `NULL`**:
+
+| Parâmetro HCM | DNIT SNV (`dnit_snv`) | DER-SP (`der_sp_rodovias`) | Origem na malha baixada |
+|---|:---:|:---:|---|
+| `tipo_segmento` | Oficial (`Superficie_Federal`) | Oficial (`TipoPista`) | `src_tipo_segmento = 'oficial'` |
+| `pavimentado` | Oficial (`Superficie_Federal`) | Oficial (`TipoPista`) | `src_pavimentado = 'oficial'` |
+| `urbano` | Ausente (padrão `0` / rural) | Oficial (`PerimetroU`) | `src_urbano = 'oficial'` no DER-SP; `'padrao'` no DNIT |
+| Demais 11 parâmetros* | Ausente (valor padrão) | Ausente (valor padrão) | `src_<p> = 'padrao'` |
+
+*\* Os demais 11 parâmetros são: `lanes`, `largura_faixa`, `largura_acostamento`, `terreno`, `pct_veic_pesados`, `vel_livre`, `phf`, `pct_no_passing`, `access_density`, `directional_split` e `mao_unica`.*
 
 ### Tabela de Mapeamento da Identificação Oficial (D2c)
 

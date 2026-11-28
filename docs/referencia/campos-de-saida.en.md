@@ -43,13 +43,15 @@ The **Synthetic AoN Assignment on a Delaunay network** layer contains the line s
 
 Generated upon running the **Download network** command on the Network tab of the highway panel. The network merges the selected official sources (such as DNIT and state DERs), handling duplicate removal, overlap trimming, and topological stitching.
 
-Starting with version 0.10.0 (Decisions D2 and D3), this layer is saved with a **standardized 21-column schema** in technical HCM vocabulary, identical across all Brazilian states (UFs).
+The layer is saved with a **standardized 35-column schema** in technical HCM vocabulary, identical across all Brazilian states (UFs): the 21 original identification and HCM parameter columns plus the 14 corresponding provenance columns (`src_*`).
 
 * **Default layer / table name:** `malha_gisbr_<uf>` (e.g. `malha_gisbr_sp`, `malha_gisbr_mg`), saved in the shared output GeoPackage.
 * **Geometry Type:** Line (`LineString`).
 * **Responsible Modules:** `traffic/malha_gisbr.py` and `traffic/oficiais.py`.
 
-### Specification of the 21 Standard Columns
+The 14 operational HCM fields **never come as `NULL`**: where the official source actually provides the data, the value is recorded and the source column receives `src_<p> = 'oficial'`. Where the source lacks the data, the field is populated with the corresponding default value (road-class default or residual catalogue fallback) and recorded with `src_<p> = 'padrao'`.
+
+### Specification of the 35 Standard Columns
 
 | Field | Type | Unit | Description |
 |---|---|---|---|
@@ -74,6 +76,33 @@ Starting with version 0.10.0 (Decisions D2 and D3), this layer is saved with a *
 | `access_density` | Decimal (`Real`) | accesses/km | Access density per kilometre. |
 | `directional_split` | Decimal (`Real`) | % | Directional split of traffic. |
 | `mao_unica` | Integer (`Integer`) | 0/1 | Traffic directionality: `1` for one-way in geometry direction, `0` for two-way. |
+| `src_tipo_segmento` | Text (`String`) | - | Origin of `tipo_segmento`: `oficial` (from source) or `padrao` (default value). |
+| `src_lanes` | Text (`String`) | - | Origin of `lanes`: `oficial` or `padrao`. |
+| `src_pavimentado` | Text (`String`) | - | Origin of `pavimentado`: `oficial` or `padrao`. |
+| `src_urbano` | Text (`String`) | - | Origin of `urbano`: `oficial` or `padrao`. |
+| `src_largura_faixa` | Text (`String`) | - | Origin of `largura_faixa`: `oficial` or `padrao`. |
+| `src_largura_acostamento` | Text (`String`) | - | Origin of `largura_acostamento`: `oficial` or `padrao`. |
+| `src_terreno` | Text (`String`) | - | Origin of `terreno`: `oficial` or `padrao`. |
+| `src_pct_veic_pesados` | Text (`String`) | - | Origin of `pct_veic_pesados`: `oficial` or `padrao`. |
+| `src_vel_livre` | Text (`String`) | - | Origin of `vel_livre`: `oficial` or `padrao`. |
+| `src_phf` | Text (`String`) | - | Origin of `phf`: `oficial` or `padrao`. |
+| `src_pct_no_passing` | Text (`String`) | - | Origin of `pct_no_passing`: `oficial` or `padrao`. |
+| `src_access_density` | Text (`String`) | - | Origin of `access_density`: `oficial` or `padrao`. |
+| `src_directional_split` | Text (`String`) | - | Origin of `directional_split`: `oficial` or `padrao`. |
+| `src_mao_unica` | Text (`String`) | - | Origin of `mao_unica`: `oficial` or `padrao`. |
+
+### Official Attributes vs. Default Values (DNIT and DER-SP)
+
+When merging official databases, only attributes actually present in the source dataset receive `oficial` provenance. The remaining HCM parameters are filled with standard default values and marked as `padrao`, ensuring that **no HCM field comes as `NULL`**:
+
+| HCM Parameter | DNIT SNV (`dnit_snv`) | DER-SP (`der_sp_rodovias`) | Provenance in downloaded layer |
+|---|:---:|:---:|---|
+| `tipo_segmento` | Official (`Superficie_Federal`) | Official (`TipoPista`) | `src_tipo_segmento = 'oficial'` |
+| `pavimentado` | Official (`Superficie_Federal`) | Official (`TipoPista`) | `src_pavimentado = 'oficial'` |
+| `urbano` | Absent (default `0` / rural) | Official (`PerimetroU`) | `src_urbano = 'oficial'` in DER-SP; `'padrao'` in DNIT |
+| Other 11 parameters* | Absent (default value) | Absent (default value) | `src_<p> = 'padrao'` |
+
+*\* The other 11 parameters are: `lanes`, `largura_faixa`, `largura_acostamento`, `terreno`, `pct_veic_pesados`, `vel_livre`, `phf`, `pct_no_passing`, `access_density`, `directional_split`, and `mao_unica`.*
 
 ### Official Identification Mapping Table (D2c)
 

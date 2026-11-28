@@ -1159,6 +1159,37 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         logged = [call[0][0] for call in mock_log.call_args_list]
         self.assertTrue(any('HCM fields filled from the official data: tipo_segmento 10, pavimentado 10, urbano 3' in msg for msg in logged))
 
+    @patch('desire_lines.traffic_panel.QgsMessageLog.logMessage')
+    def test_report_download_with_padrao_logs_default_fields(self, mock_log):
+        """_report_download com padrao={'lanes': 5} loga linha com 'lanes 5'; sem padrao nao aparece."""
+        relatorio = {
+            'feicoes': 10,
+            'fontes': [
+                {'id': 'dnit_snv', 'nome': 'Malha DNIT', 'removidas_inteiras': 0,
+                 'aparadas': 0, 'linhas': 10, 'baixadas': 10,
+                 'fora_do_recorte': 0, 'metros_removidos': 0.0},
+            ],
+            'costura': {'no_no': 0, 't': 0, 'costuradas': 0},
+            'padrao': {'lanes': 5},
+        }
+        self.dialog._report_download(relatorio, 'malha_gisbr_sp')
+        logged = [call[0][0] for call in mock_log.call_args_list]
+        self.assertTrue(any('HCM fields filled with default values (no data in the source): lanes 5' in msg for msg in logged))
+
+        mock_log.reset_mock()
+        relatorio_sem_padrao = {
+            'feicoes': 10,
+            'fontes': [
+                {'id': 'dnit_snv', 'nome': 'Malha DNIT', 'removidas_inteiras': 0,
+                 'aparadas': 0, 'linhas': 10, 'baixadas': 10,
+                 'fora_do_recorte': 0, 'metros_removidos': 0.0},
+            ],
+            'costura': {'no_no': 0, 't': 0, 'costuradas': 0},
+        }
+        self.dialog._report_download(relatorio_sem_padrao, 'malha_gisbr_sp')
+        logged_sem = [call[0][0] for call in mock_log.call_args_list]
+        self.assertFalse(any('HCM fields filled with default values' in msg for msg in logged_sem))
+
     def test_report_download_sums_counts_across_sources(self):
         """removidas_inteiras and aparadas are summed across all sources in the message bar (D5)."""
         relatorio = {

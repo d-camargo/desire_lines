@@ -108,6 +108,9 @@ A resolução é executada em **duas passadas**:
     - **Não pavimentada**: 1 faixa por sentido, velocidade livre de 60 km/h.
 8. **Padrão de fábrica do catálogo (`PARAMS`)** &rarr; proveniência **`padrao`**: Valor padrão residual definido nas especificações de cada parâmetro no catálogo do plugin.
 
+!!! note "Valores com `src_<p> = 'padrao'` na malha são tratados como ausentes"
+    Na malha baixada via GisBR, os campos do HCM vêm preenchidos com valores padrão onde a fonte oficial não possui a informação, acompanhados de `src_<p> = 'padrao'`. Ao executar o cálculo de capacidade ou alocação, a função `params.resolve()` verifica a coluna `src_<p>` da feição: se o valor for `'padrao'`, as etapas 2, 3 e 4 da cascata são puladas para esse parâmetro e ele é tratado como ausente na camada. Com isso, a **camada complementar** (etapa 5) e o **valor digitado na interface** (etapa 6) continuam valendo sobre ele normalmente.
+
 ### Regras de tradução das fontes oficiais e OSM (Decisão D2a)
 
 O módulo `traffic/oficiais.py` traduz atributos de bases oficiais para os parâmetros HCM sem diferenciar maiúsculas/minúsculas e normalizando acentos e espaços:

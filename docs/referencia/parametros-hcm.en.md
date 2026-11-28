@@ -108,6 +108,9 @@ Resolution proceeds in **two passes**:
     - **Unpaved (`nao_pavimentada`)**: 1 lane per direction, free-flow speed of 60 km/h.
 8. **Factory catalogue default (`PARAMS`)** &rarr; provenance **`padrao`**: Residual default value defined in each parameter's catalogue specification in the plugin.
 
+!!! note "Values with `src_<p> = 'padrao'` in the network are treated as absent"
+    In highway networks downloaded via GisBR, HCM fields are populated with standard default values whenever the official source lacks data, accompanied by `src_<p> = 'padrao'`. When computing capacity or traffic assignment, `params.resolve()` inspects the feature's `src_<p>` column: if marked as `'padrao'`, steps 2, 3, and 4 of the cascade are skipped for that parameter and it is treated as absent from the layer. As a result, the **complementary layer** (step 5) and the **user-entered values in the UI** (step 6) continue to take precedence over it as expected.
+
 ### Translation Rules for Official Sources and OSM (Decision D2a)
 
 The `traffic/oficiais.py` module translates attributes from official and collaborative sources into HCM parameters, ignoring case and normalizing accents and whitespace:

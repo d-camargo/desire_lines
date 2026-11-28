@@ -985,6 +985,13 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 self.tr('HCM fields filled from the official data: {}').format(detalhes),
                 'Desire Lines', Qgis.MessageLevel.Info)
 
+        if relatorio.get('padrao'):
+            padrao = relatorio['padrao']
+            detalhes = ', '.join(f'{param} {n}' for param, n in padrao.items())
+            QgsMessageLog.logMessage(
+                self.tr('HCM fields filled with default values (no data in the source): {}').format(detalhes),
+                'Desire Lines', Qgis.MessageLevel.Info)
+
         if relatorio.get('tempos_s'):
             tempos = relatorio['tempos_s']
             dl = tempos.get('download')

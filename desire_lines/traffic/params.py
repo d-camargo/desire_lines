@@ -283,6 +283,11 @@ def resolve(feature=None, overrides=None, field_map=None, complemento=None, defa
     7. ``PADRAO_POR_CLASSE`` → ``'padrao'``;
     8. ``PARAMS[p]['default']`` → ``'padrao'``.
 
+    Se a feição traz ``src_<p>='padrao'`` (nome do campo sem diferenciar
+    caixa; valor com strip + lower), o valor gravado em ``p`` foi preenchido
+    por padrão na padronização da malha, não é dado oficial: as etapas 2, 3
+    e 4 são puladas para ``p`` e a cascata segue da etapa 5.
+
     Duas passadas: primeiro ``tipo_segmento``/``pavimentado`` (que definem a
     classe da etapa 7), depois o resto.
 
@@ -312,6 +317,9 @@ def resolve(feature=None, overrides=None, field_map=None, complemento=None, defa
                  if p not in ids_na_feicao}
     compl_attrs = _feature_attrs(complemento)
     compl_traduzido = oficiais.traduz(compl_attrs)
+    # Origem gravada na malha (`src_<p>`), chave em minúsculas (D2)
+    src_feicao = {str(k).lower(): str(v).strip().lower()
+                  for k, v in feat_attrs.items()}
 
     valores = {}
     origens = {}
@@ -322,18 +330,20 @@ def resolve(feature=None, overrides=None, field_map=None, complemento=None, defa
         # 1. Fixado pelo usuário
         if overrides.get(param_id) is not None:
             etapas.append(('usuario', overrides[param_id]))
-        # 2. Campo mapeado
-        if field_map.get(param_id):
-            val, found = _get_attribute_from_feature(feature, [field_map[param_id]])
+        # Valor gravado como 'padrao' não é dado oficial: pula etapas 2–4
+        if src_feicao.get('src_' + param_id) != 'padrao':
+            # 2. Campo mapeado
+            if field_map.get(param_id):
+                val, found = _get_attribute_from_feature(feature, [field_map[param_id]])
+                if found:
+                    etapas.append(('oficial', val))
+            # 3. Tradução dos atributos brutos da feição
+            if traduzido.get(param_id) is not None:
+                etapas.append(('oficial', traduzido[param_id]))
+            # 4. Candidatos na feição
+            val, found = _get_attribute_from_feature(feature, spec['campos_candidatos'])
             if found:
                 etapas.append(('oficial', val))
-        # 3. Tradução dos atributos brutos da feição
-        if traduzido.get(param_id) is not None:
-            etapas.append(('oficial', traduzido[param_id]))
-        # 4. Candidatos na feição
-        val, found = _get_attribute_from_feature(feature, spec['campos_candidatos'])
-        if found:
-            etapas.append(('oficial', val))
         # 5. Camada complementar: tradução, depois candidatos
         if compl_traduzido.get(param_id) is not None:
             etapas.append(('complementar', compl_traduzido[param_id]))

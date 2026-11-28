@@ -95,7 +95,7 @@ Cada linha da tabela é composta por quatro colunas:
 | **Fixar** ("Fix") | Caixa de seleção (`QCheckBox`) que, quando marcada (sem campo mapeado), força o valor digitado sobre toda a rede viária (etapa 1 da cascata). O valor prevalece sobre atributos da camada e complementos, sendo registrado com proveniência **`usuario`**. |
 | **Campo da camada** ("Layer field") | *Combobox* que permite mapear diretamente qualquer coluna da camada viária ao parâmetro (etapa 2 da cascata). Valores lidos com sucesso recebem proveniência **`oficial`**. |
 
-Quando você utiliza a opção *Baixar via GisBR (malha oficial SNV/DER)* na aba Rede, a malha viária baixada (`malha_gisbr_<uf>`) já chega padronizada no esquema de 21 colunas no vocabulário técnico do HCM (Decisões D2 e D3). Dessa forma, o plugin reconhece e lê automaticamente os dados oficiais diretamente da camada sem que você precise mapear nenhum campo manualmente.
+Quando você utiliza a opção *Baixar via GisBR (malha oficial SNV/DER)* na aba Rede, a malha viária baixada (`malha_gisbr_<uf>`) já chega padronizada no esquema de 35 colunas no vocabulário técnico do HCM: as 21 colunas de dados mais as 14 colunas de proveniência `src_<p>`, que marcam se cada campo do HCM veio da fonte (`oficial`) ou de um valor padrão (`padrao`) — nenhum campo do HCM vem `NULL`. Dessa forma, o plugin reconhece e lê automaticamente os dados oficiais diretamente da camada sem que você precise mapear nenhum campo manualmente.
 
 ### Grupo Dados complementares (opcional)
 

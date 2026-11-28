@@ -228,6 +228,54 @@ class TestParamsCascata(unittest.TestCase):
         self.assertEqual((val['lanes'], orig['lanes']), (2, 'complementar'))
 
 
+class TestParamsSrcPadrao(unittest.TestCase):
+    """`src_<p>='padrao'` na feição pula as etapas 2–4 para `p` (D2)."""
+
+    FEICAO = {'tipo_segmento': 'pista_dupla', 'src_tipo_segmento': 'oficial',
+              'lanes': 1, 'src_lanes': 'padrao'}
+
+    def test_a_padrao_por_classe_vence_valor_gravado(self):
+        """(a) Padrão por classe da dupla vence o 1 gravado como 'padrao'."""
+        val, orig = resolve(feature=dict(self.FEICAO))
+        self.assertEqual((val['tipo_segmento'], orig['tipo_segmento']), ('pista_dupla', 'oficial'))
+        self.assertEqual((val['lanes'], orig['lanes']), (2, 'padrao'))
+
+    def test_b_defaults(self):
+        """(b) Valor onde não há dado vence o gravado como 'padrao'."""
+        val, orig = resolve(feature=dict(self.FEICAO), defaults={'lanes': 3})
+        self.assertEqual((val['lanes'], orig['lanes']), (3, 'usuario'))
+
+    def test_c_complemento(self):
+        """(c) Complemento vence o gravado como 'padrao'."""
+        val, orig = resolve(feature=dict(self.FEICAO),
+                            complemento={'lanes': 4, 'oneway': 'yes'})
+        self.assertEqual((val['lanes'], orig['lanes']), (4, 'complementar'))
+
+    def test_d_src_oficial(self):
+        """(d) src_lanes='oficial' mantém o valor da feição."""
+        val, orig = resolve(feature={'lanes': 3, 'src_lanes': 'oficial'})
+        self.assertEqual((val['lanes'], orig['lanes']), (3, 'oficial'))
+
+    def test_e_sem_src_malha_antiga(self):
+        """(e) Sem src_* (malha 0.10.0): comportamento de antes."""
+        val, orig = resolve(feature={'lanes': 3})
+        self.assertEqual((val['lanes'], orig['lanes']), (3, 'oficial'))
+
+    def test_f_caixa_e_espacos(self):
+        """(f) 'SRC_LANES': ' Padrao ' tem o mesmo efeito de (a)."""
+        feicao = {'tipo_segmento': 'pista_dupla', 'src_tipo_segmento': 'oficial',
+                  'lanes': 1, 'SRC_LANES': ' Padrao '}
+        val, orig = resolve(feature=feicao)
+        self.assertEqual((val['lanes'], orig['lanes']), (2, 'padrao'))
+
+    def test_g_field_map_ignorado(self):
+        """(g) Campo mapeado também é ignorado; a etapa 7 dá o valor."""
+        val, orig = resolve(feature={'vel_livre': 110, 'src_vel_livre': 'padrao'},
+                            field_map={'vel_livre': 'vel_livre'})
+        cls = PADRAO_POR_CLASSE['pista_simples_pavimentada']
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (cls['vel_livre'], 'padrao'))
+
+
 class TestCoerceBool(unittest.TestCase):
     """_coerce_value(bool) (D4)."""
 

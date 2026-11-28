@@ -24,7 +24,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
-from . import gisbr_bridge, oficiais
+from . import gisbr_bridge, oficiais, params
 from .merge import converte_valor, costura_extremidades, limpa_linhas
 from .outputs import _create_field
 from ..aon import pick_metric_crs
@@ -426,45 +426,54 @@ def baixar_malha(uf, bbox=None, bbox_crs=None, ids_fontes=None, feedback=None,
     malha, rel_costura = costura_extremidades(malha, tol_m=TOL_COSTURA_M)
     tempo_costura = time.perf_counter() - t0_costura
 
-    # 4) Camada com o esquema padronizado (D3).
+    # 4) Camada com o esquema padronizado + origem (D1, D3).
     _checar_cancelamento(feedback)
     t0_camada = time.perf_counter()
     saida = QgsVectorLayer('LineString', f'malha_gisbr_{uf.lower()}', 'memory')
     saida.setCrs(crs_metrico)
     prov = saida.dataProvider()
+    esquema = dict(oficiais.ESQUEMA_PADRONIZADO)
+    esquema.update(oficiais.ESQUEMA_ORIGEM)
     prov.addAttributes([_create_field(n, _TIPO_QGIS.get(t, 'string'))
-                        for n, t in oficiais.ESQUEMA_PADRONIZADO.items()])
+                        for n, t in esquema.items()])
     saida.updateFields()
 
-    contagens = {p: 0 for p in oficiais.CAMPOS_CAPACIDADE}
+    contagens_oficial = {p: 0 for p in oficiais.CAMPOS_CAPACIDADE}
+    contagens_padrao = {p: 0 for p in oficiais.CAMPOS_CAPACIDADE}
     feats = []
     for linha in malha:
         padrao = oficiais.padroniza(linha.get('attrs') or {}, linha.get('fonte'))
         padrao['fonte'] = linha.get('fonte')
         padrao['ajuste'] = linha.get('ajuste') or ''
 
+        valores, origens = params.resolve(feature=padrao)
         for p in oficiais.CAMPOS_CAPACIDADE:
-            if padrao.get(p) is not None:
-                contagens[p] += 1
+            padrao[p] = valores[p]
+            padrao[f'src_{p}'] = origens[p]
+            if origens.get(p) == 'oficial':
+                contagens_oficial[p] += 1
+            elif origens.get(p) == 'padrao':
+                contagens_padrao[p] += 1
 
-        valores = []
-        for nome_campo, tipo in oficiais.ESQUEMA_PADRONIZADO.items():
+        valores_feat = []
+        for nome_campo, tipo in esquema.items():
             val = padrao.get(nome_campo)
             if isinstance(val, bool):
                 val = 1 if val else 0
             else:
                 val = converte_valor(val, tipo)
-            valores.append(val)
+            valores_feat.append(val)
         feat = QgsFeature(saida.fields())
         feat.setGeometry(_geom(linha['pts']))
-        feat.setAttributes(valores)
+        feat.setAttributes(valores_feat)
         feats.append(feat)
     prov.addFeatures(feats)
     saida.updateExtents()
     tempo_camada = time.perf_counter() - t0_camada
     _progresso(feedback, 100.0, f'Malha unida: {len(feats)} trechos')
 
-    preenchidos = {p: n for p, n in contagens.items() if n > 0}
+    preenchidos = {p: n for p, n in contagens_oficial.items() if n > 0}
+    padrao_rel = {p: n for p, n in contagens_padrao.items() if n > 0}
 
     tempo_total = time.perf_counter() - t_inicio
     tempos_s = {
@@ -479,6 +488,7 @@ def baixar_malha(uf, bbox=None, bbox_crs=None, ids_fontes=None, feedback=None,
         'uf': uf, 'bbox_4674': bbox_tupla, 'crs': crs_metrico.authid(),
         'fontes': rel_fontes, 'costura': rel_costura, 'feicoes': len(feats),
         'preenchidos': preenchidos,
+        'padrao': padrao_rel,
         'tempos_s': tempos_s,
     }
     return saida, relatorio

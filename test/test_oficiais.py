@@ -9,6 +9,7 @@ import pytest
 from desire_lines.traffic import hcm, oficiais
 from desire_lines.traffic.oficiais import (
     CAMPOS_CAPACIDADE,
+    ESQUEMA_ORIGEM,
     ESQUEMA_PADRONIZADO,
     IDENTIFICACAO,
     REGRAS,
@@ -218,3 +219,14 @@ def test_traduz_pista_dupla_cai_no_ramo_multilane():
         assert mock_ml.called, "segment_capacity deveria chamar multilane_freeway_capacity"
         assert not mock_tl.called, "segment_capacity não deveria chamar two_lane_capacity"
         assert cap > 0
+
+
+def test_esquema_origem():
+    """ESQUEMA_ORIGEM tem 14 chaves, na ordem de CAMPOS_CAPACIDADE,
+    todas 'String', e nenhuma chave em comum com ESQUEMA_PADRONIZADO.
+    """
+    assert len(ESQUEMA_ORIGEM) == 14
+    assert list(ESQUEMA_ORIGEM.keys()) == [f'src_{p}' for p in CAMPOS_CAPACIDADE]
+    assert all(val == 'String' for val in ESQUEMA_ORIGEM.values())
+    assert set(ESQUEMA_ORIGEM.keys()).isdisjoint(set(ESQUEMA_PADRONIZADO.keys()))
+

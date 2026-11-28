@@ -22,19 +22,34 @@ from qgis.core import (
     QgsVectorLayer,
 )
 
-from desire_lines.traffic import malha_gisbr
+from desire_lines.traffic import malha_gisbr, oficiais
 from desire_lines.traffic.download_task import MalhaDownloadTask
+from desire_lines.traffic.outputs import _create_field
 
 RELATORIO = {'uf': 'MG', 'fontes': [], 'costura': {}, 'feicoes': 2}
 
 
 def _line_layer():
     layer = QgsVectorLayer('LineString?crs=EPSG:31983', 'malha', 'memory')
+    esquema = dict(oficiais.ESQUEMA_PADRONIZADO)
+    esquema.update(oficiais.ESQUEMA_ORIGEM)
+    _tipo_qgis = {'Integer': 'int', 'Integer64': 'int64', 'Real': 'double'}
+    fields = [_create_field(n, _tipo_qgis.get(t, 'string'))
+              for n, t in esquema.items()]
+    layer.dataProvider().addAttributes(fields)
+    layer.updateFields()
+
     feats = []
     for pts in ([(0, 0), (100, 0)], [(100, 0), (100, 100)]):
-        feat = QgsFeature()
+        feat = QgsFeature(layer.fields())
         feat.setGeometry(QgsGeometry.fromPolylineXY(
             [QgsPointXY(x, y) for x, y in pts]))
+        feat['tipo_segmento'] = 'pista_dupla'
+        feat['src_tipo_segmento'] = 'oficial'
+        feat['lanes'] = 2
+        feat['src_lanes'] = 'padrao'
+        feat['urbano'] = 1
+        feat['src_urbano'] = 'oficial'
         feats.append(feat)
     layer.dataProvider().addFeatures(feats)
     layer.updateExtents()
@@ -76,6 +91,18 @@ class MalhaDownloadTaskTest(unittest.TestCase):
         written = QgsVectorLayer(self.task.uri, 'w', 'ogr')
         self.assertTrue(written.isValid())
         self.assertEqual(written.featureCount(), 2)
+        # (f) o GPKG gravado por download_task reabre com as 35 colunas e com os src_* preservados
+        names = [n for n in written.fields().names() if n != 'fid']
+        esperados = list(oficiais.ESQUEMA_PADRONIZADO.keys()) + list(oficiais.ESQUEMA_ORIGEM.keys())
+        self.assertEqual(names, esperados)
+        self.assertEqual(len(names), 35)
+        for f in written.getFeatures():
+            self.assertEqual(f['tipo_segmento'], 'pista_dupla')
+            self.assertEqual(f['src_tipo_segmento'], 'oficial')
+            self.assertEqual(f['lanes'], 2)
+            self.assertEqual(f['src_lanes'], 'padrao')
+            self.assertEqual(f['urbano'], 1)
+            self.assertEqual(f['src_urbano'], 'oficial')
         # A task não guarda QgsVectorLayer para a thread principal (D1).
         self.assertFalse(any(isinstance(v, QgsVectorLayer)
                              for v in vars(self.task).values()))

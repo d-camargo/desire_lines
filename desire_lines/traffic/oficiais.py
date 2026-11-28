@@ -68,6 +68,9 @@ ESQUEMA_PADRONIZADO = {
     'mao_unica': 'Integer',
 }
 
+ESQUEMA_ORIGEM = {f'src_{p}': 'String' for p in CAMPOS_CAPACIDADE}
+
+
 _REGRAS_PISTA = {
     'dup': {'tipo_segmento': 'pista_dupla', 'pavimentado': True},
     'pav': {'tipo_segmento': '2_faixas', 'pavimentado': True},
