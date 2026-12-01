@@ -52,89 +52,109 @@
         <translation>Camada {!r} não encontrada. {}</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="165"/>
+        <location filename="../desirelines_dialog.py" line="188"/>
         <source>Select a CSV matrix file first.</source>
         <translation>Selecione primeiro um arquivo CSV de matriz.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="170"/>
+        <location filename="../desirelines_dialog.py" line="194"/>
         <source>pandas is required for wide-to-long conversion. Install it in the QGIS Python environment and reload the plugin.</source>
         <translation>O pandas é necessário para a conversão de formato largo para longo. Instale-o no ambiente Python do QGIS e recarregue o plugin.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="198"/>
+        <location filename="../desirelines_dialog.py" line="230"/>
         <source>Select a vector file first.</source>
         <translation>Selecione primeiro um arquivo vetorial.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="203"/>
+        <location filename="../desirelines_dialog.py" line="235"/>
         <source>Layer failed to load!</source>
         <translation>Falha ao carregar a camada!</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="287"/>
+        <location filename="../desirelines_dialog.py" line="319"/>
         <source>Invalid layer or field name: {!r}. Use letters (including accents), digits, spaces, underscores, dots or hyphens — no quotes or semicolons.</source>
         <translation>Nome de camada ou campo inválido: {!r}. Use letras (inclusive acentuadas), dígitos, espaços, sublinhados, pontos ou hífens — sem aspas ou ponto e vírgula.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="327"/>
+        <location filename="../desirelines_dialog.py" line="359"/>
         <source>Generating desire lines…</source>
         <translation>Gerando linhas de desejo…</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="429"/>
+        <location filename="../desirelines_dialog.py" line="461"/>
         <source>Need at least 3 valid centroids to build a Delaunay network.</source>
         <translation>São necessários pelo menos 3 centroides válidos para construir uma rede de Delaunay.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="441"/>
+        <location filename="../desirelines_dialog.py" line="473"/>
         <source>source CRS is already metric</source>
         <translation>o SRC de origem já é métrico</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="443"/>
+        <location filename="../desirelines_dialog.py" line="475"/>
         <source>auto UTM zone {} (EPSG:{})</source>
         <translation>zona UTM automática {} (EPSG:{})</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="446"/>
+        <location filename="../desirelines_dialog.py" line="478"/>
         <source>Brazil Albers (EPSG:{})</source>
         <translation>Albers Brasil (EPSG:{})</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="449"/>
+        <location filename="../desirelines_dialog.py" line="481"/>
         <source>could not determine a metric CRS automatically; reproject the centroids to a metric system (UTM) and try again</source>
         <translation>não foi possível determinar um SRC métrico automaticamente; reprojete os centroides para um sistema métrico (UTM) e tente novamente</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="481"/>
+        <location filename="../desirelines_dialog.py" line="513"/>
         <source>No OD pairs matched the centroid ids. Check that Origin, Destination and Traffic ID refer to the same id scheme.</source>
         <translation>Nenhum par OD correspondeu aos ids dos centroides. Verifique se Origem, Destino e ID de Tráfego usam o mesmo esquema de id.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="488"/>
+        <location filename="../desirelines_dialog.py" line="520"/>
         <source>Allocating (AoN over Delaunay)…</source>
         <translation>Alocando (AoN sobre Delaunay)…</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="508"/>
+        <location filename="../desirelines_dialog.py" line="540"/>
         <source>{} unreachable (disconnected graph)</source>
         <translation>{} inacessível(is) (grafo desconectado)</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="511"/>
+        <location filename="../desirelines_dialog.py" line="543"/>
         <source>{} matrix rows had unknown ids</source>
         <translation>{} linha(s) da matriz com ids desconhecidos</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="513"/>
+        <location filename="../desirelines_dialog.py" line="545"/>
         <source>{} skipped</source>
         <translation>{} ignorado(s)</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="515"/>
+        <location filename="../desirelines_dialog.py" line="547"/>
         <source>AoN done: {} pairs allocated over {} edges using {}{}</source>
         <translation>AoN concluído: {} pares alocados em {} arestas usando {}{}</translation>
+    </message>
+    <message>
+        <location filename="../desirelines_dialog.py" line="165"/>
+        <source>The matrix file {} has no data rows.</source>
+        <translation>O arquivo da matriz {} não tem linhas de dados.</translation>
+    </message>
+    <message>
+        <location filename="../desirelines_dialog.py" line="170"/>
+        <source>Could not split the matrix into columns using the delimiter {!r}. Header read: {!r}. Save the CSV with &quot;;&quot; &quot;,&quot; or TAB as the delimiter.</source>
+        <translation>Não foi possível separar a matriz em colunas usando o delimitador {!r}. Cabeçalho lido: {!r}. Salve o CSV com &quot;;&quot; &quot;,&quot; ou TAB como delimitador.</translation>
+    </message>
+    <message>
+        <location filename="../desirelines_dialog.py" line="175"/>
+        <source>In a wide (square) matrix the first column must hold the origin zones and be named OD (found {!r}).</source>
+        <translation>Na matriz larga (quadrada) a primeira coluna deve conter as zonas de origem e se chamar OD (encontrado {!r}).</translation>
+    </message>
+    <message>
+        <location filename="../desirelines_dialog.py" line="180"/>
+        <source>Non-numeric value {!r} in the matrix (row {}, column {!r}).</source>
+        <translation>Valor não numérico {!r} na matriz (linha {}, coluna {!r}).</translation>
     </message>
 </context>
 <context>

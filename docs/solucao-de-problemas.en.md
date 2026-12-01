@@ -213,3 +213,89 @@ per origin **on every iteration**, so the cost grows with
 * Clip the network to the study area (leave clipping on) and reduce the number
   of zones/unique origins — that is what weighs the most.
 * Details in [Methods](referencia/metodos.md).
+
+---
+
+## Wide matrix has no data rows
+
+!!! warning "Message"
+    "O arquivo da matriz {file} não tem linhas de dados." (English UI: "The
+    matrix file {file} has no data rows.")
+
+**Cause.** The CSV opened with *Travel Demand Matrix format* checked is empty
+or contains only the header row, with no data rows below it.
+
+**What to do.**
+
+* Open the CSV in a text editor or spreadsheet and confirm that it has at least
+  one origin row with flow values below the header.
+* Check that the selected file is the exported matrix and not an empty or
+  truncated file.
+
+---
+
+## Wide matrix could not be split into columns
+
+!!! warning "Message"
+    "Não foi possível separar a matriz em colunas usando o delimitador '…'.
+    Cabeçalho lido: '…'. Salve o CSV com ";" "," ou TAB como delimitador."
+    (English UI: "Could not split the matrix into columns using the delimiter
+    '…'. Header read: '…'. Save the CSV with ";" "," or TAB as the delimiter.")
+
+**Cause.** The plugin checks the first non-empty line for one of the supported
+delimiters (`;`, TAB or `,`, in that priority), and splitting produced fewer
+than two columns. This usually happens when the file uses another separator
+(such as `|` or spaces) or starts with a title/note line above the actual
+header.
+
+**What to do.**
+
+* Remove any title or metadata lines above the table header.
+* Save or export the CSV using **`;`**, **`,`** or **TAB** as the field
+  delimiter — see [Input formats](referencia/formatos-de-entrada.md).
+
+---
+
+## First column of the wide matrix not recognised as origin
+
+!!! warning "Message"
+    "Na matriz larga (quadrada) a primeira coluna deve conter as zonas de
+    origem e se chamar OD (encontrado '…')." (English UI: "In a wide (square)
+    matrix the first column must hold the origin zones and be named OD (found
+    '…').")
+
+**Cause.** With *Travel Demand Matrix format* checked, the first column must
+hold the origin zones and be named `OD` (`O/D`, `O-D`, `Origem`, `Origin`, or
+an empty cell are also accepted, case-insensitively). The plugin rejects
+arbitrary names so it does not silently misconvert a CSV that is already in
+long format or has columns out of order.
+
+**What to do.**
+
+* If the file is already in **long format** (one row per OD pair), uncheck
+  *Travel Demand Matrix format* and click *Read CSV* again.
+* If it is a **wide matrix**, make sure the first column holds the origin zones
+  and rename its header to `OD` (or leave the top-left corner empty).
+
+---
+
+## Non-numeric value in the wide matrix
+
+!!! warning "Message"
+    "Valor não numérico '…' na matriz (linha …, coluna '…')." (English UI:
+    "Non-numeric value '…' in the matrix (row …, column '…').")
+
+**Cause.** A flow cell in the wide matrix could not be parsed as a finite
+number (the row number is 1-based, counting the header as row 1). Common
+causes: text placeholders such as `-`, `N/A` or `—`, text or units inside a
+cell, extra footer/note rows, or inconsistent number formats mixed in the same
+file.
+
+**What to do.**
+
+* Open the CSV at the row and column reported in the message and replace the
+  value with a valid number (or leave the cell empty if there is no flow).
+* Remove any footer/note rows or extra columns that are not numeric
+  destinations.
+* Use a single numeric convention across the entire file (`1.234,5`/`450,5` or
+  `450.5`) — see [Input formats](referencia/formatos-de-entrada.md).

@@ -159,12 +159,36 @@ class DesireLinesDialog(ui_common.PluginUiMixin, QtWidgets.QDialog, FORM_CLASS):
         )
         self.makeDL.setEnabled(ready)
 
+    def _format_matrix_error(self, err, matrix_path):
+        """Return a user-facing translated message for a MatrixFormatError."""
+        if err.code == 'empty':
+            return self.tr(
+                'The matrix file {} has no data rows.'
+            ).format(os.path.basename(matrix_path))
+        if err.code == 'single_column':
+            header = err.info['columns'][0] if err.info['columns'] else ''
+            return self.tr(
+                'Could not split the matrix into columns using the delimiter {!r}. '
+                'Header read: {!r}. Save the CSV with ";" "," or TAB as the delimiter.'
+            ).format(err.info['delimiter'], header)
+        if err.code == 'no_origin_column':
+            return self.tr(
+                'In a wide (square) matrix the first column must hold the origin '
+                'zones and be named OD (found {!r}).'
+            ).format(err.info['first'])
+        if err.code == 'not_numeric':
+            return self.tr(
+                'Non-numeric value {!r} in the matrix (row {}, column {!r}).'
+            ).format(err.info['value'], err.info['row'], err.info['column'])
+        return str(err)
+
     def matrix(self):
         matrix_path = self.matrixInsert.filePath()
         if not matrix_path:
             iface.messageBar().pushWarning(
                 'Desire Lines', self.tr('Select a CSV matrix file first.'))
             return
+        enc = 'windows-1252'
         if self.checkBox.isChecked() is True:
             if pd is None:
                 iface.messageBar().pushCritical(
@@ -172,14 +196,22 @@ class DesireLinesDialog(ui_common.PluginUiMixin, QtWidgets.QDialog, FORM_CLASS):
                     self.tr('pandas is required for wide-to-long conversion. '
                             'Install it in the QGIS Python environment and reload the plugin.'))
                 return
+            try:
+                from . import od_matrix
+            except ImportError:
+                import od_matrix
+            try:
+                df_long = od_matrix.read_wide_matrix(matrix_path)
+            except od_matrix.MatrixFormatError as err:
+                iface.messageBar().pushCritical(
+                    'Desire Lines', self._format_matrix_error(err, matrix_path))
+                return
             mph = os.path.dirname(matrix_path)
-            df = pd.read_csv(matrix_path, delimiter=';', skipinitialspace=True)
-            df_melt = df.melt(id_vars='OD', var_name='Destino', value_name='Passageiros')
-            df_melt.rename(columns={'OD': 'Origem'}, inplace=True)
-            df_melt.to_csv(os.path.join(mph, 'matrix_long.csv'), sep=';', index=False)
-            matrix_path = os.path.join(mph, 'matrix_long.csv')
+            out_csv = os.path.join(mph, 'matrix_long.csv')
+            df_long.to_csv(out_csv, sep=';', index=False, encoding='utf-8')
+            matrix_path = out_csv
+            enc = 'UTF-8'
         # Load CSV File
-        enc = 'windows-1252'
         uri = "file:///" + matrix_path + "?encoding={}&type=csv&delimiter={}&geomType=none".format(enc, ";")
 
         output_cent = self._output_path()

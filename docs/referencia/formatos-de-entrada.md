@@ -41,9 +41,16 @@ O formato largo (ou matricial) é a estrutura de tabela com uma coluna de origem
 Para utilizar uma matriz em formato largo:
 
 1. Na aba **Matriz Origem/Destino** ("Origin/Destination Matrix"), marque a opção **Formato da Matriz de Demanda de Viagens** (*Travel Demand Matrix format*).
-2. A primeira coluna do CSV deve chamar-se obrigatoriamente **`OD`**.
+2. A primeira coluna do CSV é sempre a **origem**; o nome aceito no cabeçalho é **`OD`** (também são aceitos `O/D`, `O-D`, `Origem`, `Origin` ou célula vazia no canto superior esquerdo), sem diferenciar maiúsculas de minúsculas e ignorando espaços, aspas e marca BOM nas bordas.
 3. As demais colunas representam os identificadores dos destinos.
-4. Ao clicar em **Ler CSV** (*Read CSV*), o plugin realiza a conversão automática para formato longo utilizando a função `pandas.melt`, salva o arquivo `matrix_long.csv` no mesmo diretório do CSV original e carrega este último no GeoPackage de saída.
+4. Na leitura do arquivo largo, o plugin detecta automaticamente:
+   * **Encoding (Codificação):** `UTF-8` (com ou sem BOM) ou `windows-1252` (como fallback).
+   * **Delimitador:** `;`, TAB ou `,`, nessa ordem de prioridade, decidida pela primeira linha não vazia.
+   * **Formato numérico (decidido para o arquivo inteiro):** aceita separador de milhar `.` com decimal `,` (ex.: `1.234,5` ou `450,5`), separador de milhar `.` quando não há vírgulas no arquivo (ex.: `1.016` → `1016`) ou separador decimal `.` (ex.: `450.5`). Células vazias permanecem vazias.
+5. Ao clicar em **Ler CSV** (*Read CSV*), o plugin valida o cabeçalho, a estrutura e os valores numéricos, converte a matriz para o formato longo com as colunas `Origem`, `Destino` e `Passageiros`, salva o arquivo `matrix_long.csv` em **`UTF-8`** (delimitado por `;`) no mesmo diretório do CSV original e carrega esse arquivo em `UTF-8` no GeoPackage de saída. Em caso de erro estrutural ou valor não numérico, exibe uma mensagem na barra do QGIS sem gravar nada (ver [Solução de problemas](../solucao-de-problemas.md)).
+
+!!! note "Limite conhecido da detecção de milhar vs. decimal"
+    Em uma matriz com decimal `.` na qual **todos** os valores com ponto tenham parte inteira de 1 a 3 dígitos (sem zero à esquerda) e exatamente três casas decimais (por exemplo, apenas `1.250` e `12.500`), o ponto será lido como separador de milhar. Um único valor como `0.125` ou `450.5` em qualquer célula do arquivo já desfaz a ambiguidade.
 
 !!! warning "Dependência da biblioteca pandas"
     A conversão do formato largo para o formato longo depende da biblioteca `pandas` instalada no ambiente Python do QGIS. Se a biblioteca não estiver presente, uma mensagem de erro será exibida solicitando a sua instalação.
@@ -52,11 +59,11 @@ Para utilizar uma matriz em formato largo:
 
 ### Propriedades Técnicas de Leitura
 
-Ao importar o arquivo CSV da matriz, o plugin utiliza o driver de texto delimitado nativo do QGIS com as seguintes configurações fixas:
-
-* **Encoding (Codificação):** `windows-1252` (padrão de exportação CSV em sistemas Windows brasileiros).
-* **Delimitador de campos:** Ponto e vírgula (`;`).
-* **Tipo de Geometria:** Nenhuma (`geomType=none`).
+* **Formato longo (importação direta):** o plugin utiliza o driver de texto delimitado nativo do QGIS com as seguintes configurações fixas:
+    * **Encoding (Codificação):** `windows-1252` (padrão de exportação CSV em sistemas Windows brasileiros).
+    * **Delimitador de campos:** Ponto e vírgula (`;`).
+    * **Tipo de Geometria:** Nenhuma (`geomType=none`).
+* **Formato largo (conversão automática):** o CSV original tem encoding (`UTF-8`, com ou sem BOM, ou `windows-1252`) e delimitador (`;`, TAB ou `,`, nessa prioridade) detectados automaticamente; o arquivo convertido `matrix_long.csv` é gravado e recarregado no QGIS em **`UTF-8`**, com delimitador `;` e `geomType=none`.
 
 ---
 

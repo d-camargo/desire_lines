@@ -8,19 +8,27 @@ gravando ambos no mesmo GeoPackage de saída.
 ## Passo a passo
 
 1. **Importar a matriz.** Escolha o CSV no seletor de arquivo (filtro
-    `CSV(*csv)`) e clique em *Ler CSV* ("Read CSV"). A leitura assume
-    encoding **windows-1252** e delimitador **`;`**, sem geometria. A tabela
-    entra no projeto com o nome `matrix` e é gravada no GeoPackage como a
-    tabela `output`.
+    `CSV(*csv)`) e clique em *Ler CSV* ("Read CSV"). No formato longo
+    (padrão), a leitura assume encoding **windows-1252** e delimitador
+    **`;`**, sem geometria. A tabela entra no projeto com o nome `matrix` e é
+    gravada no GeoPackage como a tabela `output`.
 
 2. **Formato largo ou longo.** Marque *Formato da Matriz de Demanda de
     Viagens* ("Travel Demand Matrix format") quando a matriz estiver em
-    **formato largo (wide)** — uma coluna `OD` mais uma coluna por destino. O
-    plugin converte para **formato longo** com `pandas.melt` (`id_vars='OD'`),
-    gerando as colunas `Origem`, `Destino` e `Passageiros`, grava um
-    `matrix_long.csv` ao lado do arquivo original e passa a usar esse arquivo
-    daí em diante. Desmarcada, a matriz já deve estar em formato longo (uma
-    linha por par OD).
+    **formato largo (wide)** — a primeira coluna é a origem (cabeçalho `OD`,
+    ou também `O/D`, `O-D`, `Origem`, `Origin` ou vazio, sem diferenciar
+    caixa) seguida de uma coluna por destino. Na leitura do formato largo, o
+    plugin detecta o encoding (`UTF-8`, com ou sem BOM, ou `windows-1252`) e o
+    delimitador (`;`, TAB ou `,`, nessa prioridade), interpreta números com
+    milhar `.`/decimal `,` ou decimal `.` (com o limite conhecido de que, se
+    todos os valores com ponto no arquivo tiverem 1 a 3 dígitos inteiros sem
+    zero à esquerda e exatamente três dígitos após o ponto, o ponto é lido
+    como milhar — um único valor como `0.125` ou `450.5` desfaz a
+    ambiguidade), gera as colunas `Origem`, `Destino` e `Passageiros`, grava
+    um `matrix_long.csv` em **`UTF-8`** (delimitado por `;`) ao lado do
+    arquivo original e passa a carregar esse arquivo em `UTF-8` daí em diante.
+    Desmarcada, a matriz já deve estar em formato longo (uma linha por par OD,
+    em `windows-1252` com delimitador `;`).
 
     !!! warning "Exige pandas"
         A conversão wide→long depende de `pandas` estar disponível no Python

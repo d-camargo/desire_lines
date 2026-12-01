@@ -199,3 +199,86 @@ um Dijkstra por origem **a cada iteração**, então o custo cresce com
 * Recorte a malha à área de estudo (deixe o recorte ligado) e reduza o número
   de zonas/origens únicas — é o que mais pesa.
 * Detalhes em [Métodos](referencia/metodos.md).
+
+---
+
+## Matriz larga sem linhas de dados
+
+!!! warning "Mensagem"
+    "O arquivo da matriz {arquivo} não tem linhas de dados."
+
+**Causa.** O CSV aberto com *Formato da Matriz de Demanda de Viagens* marcado
+está vazio ou contém apenas a linha de cabeçalho, sem nenhuma linha de dados
+abaixo.
+
+**O que fazer.**
+
+* Abra o CSV em um editor de texto ou planilha e confirme se há ao menos uma
+  linha de origem com valores de fluxo após o cabeçalho.
+* Verifique se o arquivo selecionado é realmente a matriz exportada e não um
+  arquivo vazio ou truncado.
+
+---
+
+## Matriz larga não pôde ser separada em colunas
+
+!!! warning "Mensagem"
+    "Não foi possível separar a matriz em colunas usando o delimitador '…'.
+    Cabeçalho lido: '…'. Salve o CSV com ";" "," ou TAB como delimitador."
+
+**Causa.** O plugin procura na primeira linha não vazia um dos delimitadores
+aceitos (`;`, TAB ou `,`, nessa prioridade), mas a divisão produziu menos de
+duas colunas. Isso ocorre normalmente quando o arquivo usa outro separador
+(como `|` ou espaços) ou quando há uma linha de título/observação antes do
+cabeçalho real.
+
+**O que fazer.**
+
+* Remova linhas de título ou metadados acima do cabeçalho da tabela.
+* Salve ou exporte o CSV usando **`;`**, **`,`** ou **TAB** como delimitador de
+  colunas — ver [Formatos de entrada](referencia/formatos-de-entrada.md).
+
+---
+
+## Primeira coluna da matriz larga não reconhecida como origem
+
+!!! warning "Mensagem"
+    "Na matriz larga (quadrada) a primeira coluna deve conter as zonas de
+    origem e se chamar OD (encontrado '…')."
+
+**Causa.** Com *Formato da Matriz de Demanda de Viagens* marcado, a primeira
+coluna deve conter as zonas de origem e ter cabeçalho `OD` (também são aceitos
+`O/D`, `O-D`, `Origem`, `Origin` ou célula vazia, sem diferenciar caixa). O
+plugin recusa nomes arbitrários para não converter silenciosamente um CSV que
+já está em formato longo ou com colunas fora de ordem.
+
+**O que fazer.**
+
+* Se o arquivo já estiver em **formato longo** (uma linha por par OD),
+  desmarque *Formato da Matriz de Demanda de Viagens* e clique em *Ler CSV*
+  novamente.
+* Se for uma **matriz larga**, confirme que a primeira coluna traz as zonas de
+  origem e renomeie o cabeçalho dela para `OD` (ou deixe o canto superior
+  esquerdo vazio).
+
+---
+
+## Valor não numérico na matriz larga
+
+!!! warning "Mensagem"
+    "Valor não numérico '…' na matriz (linha …, coluna '…')."
+
+**Causa.** Uma célula de fluxo da matriz larga não pôde ser convertida em
+número finito (o número da linha é contado a partir de 1, incluindo o
+cabeçalho). Causas comuns: marcadores de texto como `-`, `N/A` ou `—`, textos
+ou unidades dentro da célula, linhas extras de rodapé/observações, ou mistura
+inconsistente de formatos numéricos no mesmo arquivo.
+
+**O que fazer.**
+
+* Abra o CSV na linha e coluna indicadas na mensagem e substitua o valor por um
+  número válido (ou deixe a célula vazia se não houver fluxo).
+* Remova eventuais linhas de rodapé/notas ou colunas extras que não sejam
+  destinos numéricos.
+* Mantenha um único padrão numérico no arquivo inteiro (`1.234,5`/`450,5` ou
+  `450.5`) — ver [Formatos de entrada](referencia/formatos-de-entrada.md).

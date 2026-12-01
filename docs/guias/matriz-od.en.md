@@ -8,18 +8,26 @@ GeoPackage.
 ## Step by step
 
 1. **Import the matrix.** Choose the CSV in the file selector (filter
-    `CSV(*csv)`) and click *Read CSV*. Reading assumes **windows-1252**
-    encoding and the **`;`** delimiter, with no geometry. The table enters the
-    project as `matrix` and is written to the GeoPackage as the `output`
-    table.
+    `CSV(*csv)`) and click *Read CSV*. In long format (the default), reading
+    assumes **windows-1252** encoding and the **`;`** delimiter, with no
+    geometry. The table enters the project as `matrix` and is written to the
+    GeoPackage as the `output` table.
 
 2. **Wide or long format.** Check *Travel Demand Matrix format* when the matrix
-    is in **wide format** — an `OD` column plus one column per destination. The
-    plugin converts it to **long format** with `pandas.melt` (`id_vars='OD'`),
-    producing the columns `Origem`, `Destino` and `Passageiros`, writes a
-    `matrix_long.csv` next to the original file and uses that file from then
-    on. When unchecked, the matrix must already be in long format (one row per
-    OD pair).
+    is in **wide format** — the first column is the origin (header `OD`, or
+    also `O/D`, `O-D`, `Origem`, `Origin`, or empty, case-insensitively)
+    followed by one column per destination. When reading a wide matrix, the
+    plugin detects the encoding (`UTF-8`, with or without BOM, or
+    `windows-1252`) and the delimiter (`;`, TAB or `,`, in that priority),
+    parses numbers with `.` thousands / `,` decimal or `.` decimal (with the
+    known limit that if every dotted value in the file has 1 to 3 integer
+    digits without a leading zero and exactly three digits after the dot, the
+    dot is read as a thousands separator — a single value such as `0.125` or
+    `450.5` removes the ambiguity), produces the columns `Origem`, `Destino`
+    and `Passageiros`, writes `matrix_long.csv` in **`UTF-8`** (`;`
+    delimited) next to the original file, and loads that file in `UTF-8` from
+    then on. When unchecked, the matrix must already be in long format (one
+    row per OD pair, in `windows-1252` with `;` as delimiter).
 
     !!! warning "Requires pandas"
         The wide→long conversion depends on `pandas` being available in
