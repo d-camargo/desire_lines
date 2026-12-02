@@ -1,8 +1,9 @@
 import os
 from qgis.PyQt import uic, QtWidgets
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QApplication
+from qgis.PyQt.QtWidgets import QApplication, QFileDialog
 from qgis.core import (
+    NULL,
     Qgis,
     QgsApplication,
     QgsCoordinateTransform,
@@ -55,6 +56,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         # D1: running download task; kept so Python does not collect it, and
         # the download button stays disabled while it exists.
         self._download_task = None
+        # D5: factor of the last successful calibration; gates calibrated OD export.
+        self._last_calib_factor = None
 
         self._build_traffic_params_ui()
         # QGIS 4/Qt6 can emit layerChanged before currentLayer() reflects the
@@ -73,6 +76,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taRunCapacity.clicked.connect(self.run_capacity)
         self.taRunAssign.clicked.connect(self.run_assignment)
         self.taRunCalibration.clicked.connect(self.run_calibration)
+        self.taExportCalibratedOd.clicked.connect(self.export_calibrated_od)
         self.taDownloadNetwork.clicked.connect(self.run_download)
         for radio in (self.taNetFromLayer, self.taNetFromGisbr):
             radio.toggled.connect(self._update_traffic_tab_state)
@@ -160,18 +164,14 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
     # taMethod combo order must match: index 0 = AoN, index 1 = MSA, index 2 = FW (D5, D10).
     TRAFFIC_METHODS = ('aon', 'msa', 'fw')
 
-    def _build_traffic_params_ui(self):
-        """Fill taParamsGroup with one row per parameter of the D7 catalogue.
+    # Linhas do catálogo que moram na aba Alocação (custo e topologia do arco, D1).
+    ASSIGNMENT_PARAM_KEYS = ('vel_livre', 'bpr_alpha', 'bpr_beta',
+                             'capacidade', 'tempo_livre', 'mao_unica')
+    # Linhas que aparecem nas DUAS abas (espelhadas, D2).
+    SHARED_PARAM_KEYS = ('vel_livre',)
 
-        Built from ``params.PARAMS`` instead of hand-written in the .ui: the
-        catalogue is the single source of truth, so a parameter added there
-        cannot silently miss its override widgets. Each row gives the user both
-        ways out of D7(c): a global value and an optional field of the highway
-        layer that wins over it.
-        """
-        grid = self.taParamsGrid
-        self._traffic_param_widgets = {}
-
+    def _init_param_grid(self, grid):
+        """Populate row 0 with the four column headers and configure stretches (D3)."""
         headers = [
             self.tr('Parameter'),
             self.tr('Value where there is no data'),
@@ -191,64 +191,145 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         grid.setColumnStretch(2, 0)
         grid.setColumnStretch(3, 2)
 
-        for row, (key, spec) in enumerate(params.PARAMS.items(), start=1):
-            label_text = (
-                '{} ({})'.format(spec['rotulo'], spec['unidade'])
-                if spec['unidade'] else spec['rotulo']
-            )
-            label = QtWidgets.QLabel(label_text)
-            label.setWordWrap(True)
-            label.setToolTip(label_text)
-            label.setSizePolicy(
-                QtWidgets.QSizePolicy.Policy.Preferred,
-                QtWidgets.QSizePolicy.Policy.Preferred,
-            )
+    def _add_param_row(self, grid, row, spec, tooltip=None):
+        """Create and insert one parameter row (label, editor, fix, field combo) (D3)."""
+        label_text = (
+            '{} ({})'.format(spec['rotulo'], spec['unidade'])
+            if spec['unidade'] else spec['rotulo']
+        )
+        label = QtWidgets.QLabel(label_text)
+        label.setWordWrap(True)
+        label.setToolTip(tooltip if tooltip is not None else label_text)
+        label.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Preferred,
+            QtWidgets.QSizePolicy.Policy.Preferred,
+        )
 
-            if spec['tipo'] is bool:
-                editor = QtWidgets.QComboBox()
-                editor.addItems([self.tr('no'), self.tr('yes')])
-                editor.setCurrentIndex(1 if spec['default'] else 0)
-            elif spec['tipo'] is int:
-                editor = QtWidgets.QSpinBox()
-                editor.setRange(0, 99)
-                editor.setValue(int(spec['default']))
-            elif spec['tipo'] is float:
-                editor = QtWidgets.QDoubleSpinBox()
-                editor.setDecimals(2)
-                editor.setRange(0.0, 100000.0)
-                editor.setValue(float(spec['default']))
+        if spec['tipo'] is bool:
+            editor = QtWidgets.QComboBox()
+            editor.addItems([self.tr('no'), self.tr('yes')])
+            editor.setCurrentIndex(1 if spec['default'] else 0)
+        elif spec['tipo'] is int:
+            editor = QtWidgets.QSpinBox()
+            editor.setRange(0, 99)
+            editor.setValue(int(spec['default']))
+        elif spec['tipo'] is float:
+            editor = QtWidgets.QDoubleSpinBox()
+            editor.setDecimals(2)
+            editor.setRange(0.0, 100000.0)
+            editor.setValue(float(spec['default']))
+        else:
+            editor = QtWidgets.QLineEdit(str(spec['default']))
+
+        editor.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            editor.sizePolicy().verticalPolicy(),
+        )
+
+        fix_check = QtWidgets.QCheckBox()
+        fix_check.setChecked(False)
+        fix_check.setToolTip(self.tr('Fix'))
+        fix_check.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Fixed,
+            QtWidgets.QSizePolicy.Policy.Preferred,
+        )
+
+        field_combo = QgsFieldComboBox()
+        field_combo.setAllowEmptyFieldName(True)
+        field_combo.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            field_combo.sizePolicy().verticalPolicy(),
+        )
+        field_combo.setMinimumContentsLength(10)
+        field_combo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+
+        grid.addWidget(label, row, 0)
+        grid.addWidget(editor, row, 1)
+        grid.addWidget(fix_check, row, 2)
+        grid.addWidget(field_combo, row, 3)
+        return editor, fix_check, field_combo
+
+    @staticmethod
+    def _connect_mirror(src_signal, dst_widget, setter):
+        """Forward ``src_signal`` to ``setter`` while blocking ``dst_widget`` signals."""
+        def _sync(value):
+            prev = dst_widget.blockSignals(True)
+            try:
+                setter(value)
+            finally:
+                dst_widget.blockSignals(prev)
+        src_signal.connect(_sync)
+
+    def _sync_param_pair(self, primary, mirror):
+        """Keep two parameter widget triples synchronized in both directions (D2)."""
+        for (src_ed, src_fix, src_fld), (dst_ed, dst_fix, dst_fld) in (
+            (primary, mirror),
+            (mirror, primary),
+        ):
+            if isinstance(src_ed, QtWidgets.QComboBox):
+                self._connect_mirror(src_ed.currentIndexChanged, dst_ed, dst_ed.setCurrentIndex)
+            elif isinstance(src_ed, QtWidgets.QLineEdit):
+                self._connect_mirror(src_ed.textChanged, dst_ed, dst_ed.setText)
             else:
-                editor = QtWidgets.QLineEdit(str(spec['default']))
+                self._connect_mirror(src_ed.valueChanged, dst_ed, dst_ed.setValue)
+            self._connect_mirror(src_fix.toggled, dst_fix, dst_fix.setChecked)
+            self._connect_mirror(src_fld.fieldChanged, dst_fld, dst_fld.setField)
 
-            editor.setSizePolicy(
-                QtWidgets.QSizePolicy.Policy.Expanding,
-                editor.sizePolicy().verticalPolicy(),
-            )
+    def _build_traffic_params_ui(self):
+        """Fill taParamsGroup and taAssignParamsGroup from the D7 catalogue (D1–D3).
 
-            fix_check = QtWidgets.QCheckBox()
-            fix_check.setChecked(False)
-            fix_check.setToolTip(self.tr('Fix'))
-            fix_check.setSizePolicy(
-                QtWidgets.QSizePolicy.Policy.Fixed,
-                QtWidgets.QSizePolicy.Policy.Preferred,
-            )
+        Built from ``params.PARAMS`` instead of hand-written in the .ui: the
+        catalogue is the single source of truth, so a parameter added there
+        cannot silently miss its override widgets. Keys outside
+        ``ASSIGNMENT_PARAM_KEYS`` plus ``SHARED_PARAM_KEYS`` populate
+        ``taParamsGroup`` (Capacity tab); ``ASSIGNMENT_PARAM_KEYS`` populate
+        ``taAssignParamsGroup`` (Assignment tab), both in catalogue order.
+        Shared parameters (FFS) are mirrored across both tabs in
+        ``self._traffic_param_mirrors`` and kept synchronized in both
+        directions, while ``self._traffic_param_widgets`` keeps one canonical
+        entry per catalogue key. Each row gives the user both ways out of
+        D7(c): a global value and an optional field of the highway layer that
+        wins over it.
+        """
+        self._traffic_param_widgets = {}
+        self._traffic_param_mirrors = {}
 
-            field_combo = QgsFieldComboBox()
-            field_combo.setAllowEmptyFieldName(True)
-            field_combo.setSizePolicy(
-                QtWidgets.QSizePolicy.Policy.Expanding,
-                field_combo.sizePolicy().verticalPolicy(),
-            )
-            field_combo.setMinimumContentsLength(10)
-            field_combo.setSizeAdjustPolicy(
-                QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-            )
+        cap_grid = self.taParamsGrid
+        assign_grid = self.taAssignParamsGrid
+        self._init_param_grid(cap_grid)
+        self._init_param_grid(assign_grid)
 
-            grid.addWidget(label, row, 0)
-            grid.addWidget(editor, row, 1)
-            grid.addWidget(fix_check, row, 2)
-            grid.addWidget(field_combo, row, 3)
-            self._traffic_param_widgets[key] = (editor, fix_check, field_combo)
+        shared_tooltip = self.tr(
+            'Shared with the Capacity/Assignment tab: it feeds both the HCM '
+            'base capacity and the free-flow time.'
+        )
+
+        cap_row = 1
+        assign_row = 1
+        for key, spec in params.PARAMS.items():
+            in_assign = key in self.ASSIGNMENT_PARAM_KEYS
+            in_shared = key in self.SHARED_PARAM_KEYS
+            in_cap = (not in_assign) or in_shared
+            tooltip = shared_tooltip if in_shared else None
+
+            cap_triple = None
+            if in_cap:
+                cap_triple = self._add_param_row(
+                    cap_grid, cap_row, spec, tooltip=tooltip)
+                self._traffic_param_widgets[key] = cap_triple
+                cap_row += 1
+
+            if in_assign:
+                assign_triple = self._add_param_row(
+                    assign_grid, assign_row, spec, tooltip=tooltip)
+                assign_row += 1
+                if in_shared:
+                    self._traffic_param_mirrors[key] = assign_triple
+                    self._sync_param_pair(cap_triple, assign_triple)
+                else:
+                    self._traffic_param_widgets[key] = assign_triple
 
     def _traffic_overrides(self):
         """Read the parameter rows into the ``overrides`` dict of ``params.resolve``.
@@ -322,6 +403,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taIdField.setLayer(layer)
         for _editor, _fix, field_combo in getattr(
                 self, '_traffic_param_widgets', {}).values():
+            field_combo.setLayer(layer)
+        for _editor, _fix, field_combo in getattr(
+                self, '_traffic_param_mirrors', {}).values():
             field_combo.setLayer(layer)
 
     def _traffic_matrix_changed(self):
@@ -436,6 +520,13 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             and self.taCountsCombo.currentLayer()
             and self.taCountField.currentField()
         ))
+        self.taExportCalibratedOd.setEnabled(bool(
+            self._last_calib_factor is not None
+            and self.taMatrixCombo.currentLayer()
+            and self.taOriginField.currentField()
+            and self.taDestField.currentField()
+            and self.taValueField.currentField()
+        ))
 
     def _traffic_centroid_points(self, layer, zone_id_field):
         """Read centroids as (zone key, (x, y)) pairs in the layer's own CRS."""
@@ -479,6 +570,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         defaults=None,
         compl_layer=None,
         compl_max_dist_m=None,
+        connector_ffs_kmh=None,
+        connector_capacity_vph=None,
     ):
         """Turn a highway layer into directed arcs plus a routable graph (steps 18-19).
 
@@ -531,6 +624,12 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 the panel (D2), read by ``params.resolve`` before the candidates.
             defaults (dict | None): Values where there is no data, per
                 parameter (D5).
+            connector_ffs_kmh (float | None): Free-flow speed of centroid
+                connectors, in km/h (D4). When None, defaults to
+                ``network.CONNECTOR_FFS_KMH``.
+            connector_capacity_vph (float | None): Directional capacity of
+                centroid connectors, in veh/h (D4). When None, defaults to
+                ``network.CONNECTOR_CAPACITY_VPH``.
 
         Returns:
             tuple: ``(graph, arcs, zone_node, unconnected)``. ``graph`` is None
@@ -708,9 +807,20 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         if not centroids:
             return graph.build_graph(arcs), arcs, {}, []
 
+        if connector_ffs_kmh is None:
+            connector_ffs_kmh = network.CONNECTOR_FFS_KMH
+        if connector_capacity_vph is None:
+            connector_capacity_vph = network.CONNECTOR_CAPACITY_VPH
+
         keys = list(zone_keys) if zone_keys else list(range(len(centroids)))
         net_arcs, connectors, node_by_index, anchor_report = (
-            network.anchor_centroids(arcs, centroids, max_dist_m=max_dist_m))
+            network.anchor_centroids(
+                arcs,
+                centroids,
+                max_dist_m=max_dist_m,
+                connector_ffs_kmh=connector_ffs_kmh,
+                connector_capacity_vph=connector_capacity_vph,
+            ))
         all_arcs = net_arcs + connectors
         zone_node = {keys[i]: node for i, node in node_by_index.items()}
         unconnected = [keys[i] for i, _dist in anchor_report['unconnected']]
@@ -1093,6 +1203,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 clip_buffer_m=clip_buffer_m,
                 compl_layer=self.taComplCombo.currentLayer(),
                 compl_max_dist_m=self.taComplMaxDist.value(),
+                connector_ffs_kmh=self.taConnSpeed.value(),
+                connector_capacity_vph=self.taConnCapacity.value(),
             )
             if g is None or not zone_node:
                 return
@@ -1196,6 +1308,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             if iface is not None and progress is not None:
                 iface.messageBar().popWidget(progress)
 
+        self._last_calib_factor = fator
+        self._update_traffic_tab_state()
+
         # Mensagem final e Message Log conforme D5
         k = resumo['n_sem_link']
         n_total = len(resultados)
@@ -1236,3 +1351,52 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 self.tr('Post {}: count {}, modeled {}, GEH {:.2f}').format(
                     r['posto'], f"{r['contagem']:g}", f"{r['modelado']:g}", r['geh']),
                 'Desire Lines', Qgis.MessageLevel.Info)
+
+    def export_calibrated_od(self):
+        """Export the Assignment-tab OD matrix scaled by the last calibration factor (D5)."""
+        fator = self._last_calib_factor
+        matrix_layer = self.taMatrixCombo.currentLayer()
+        origin_field = self.taOriginField.currentField()
+        dest_field = self.taDestField.currentField()
+        value_field = self.taValueField.currentField()
+        if (fator is None or matrix_layer is None
+                or not origin_field or not dest_field or not value_field):
+            return
+
+        path, _selected_filter = QFileDialog.getSaveFileName(
+            self,
+            self.tr('Export calibrated OD matrix'),
+            '',
+            self.tr('CSV files (*.csv)'),
+        )
+        if not path:
+            return
+
+        raw_rows = [
+            (
+                None if (feat[origin_field] is None or feat[origin_field] == NULL) else feat[origin_field],
+                None if (feat[dest_field] is None or feat[dest_field] == NULL) else feat[dest_field],
+                None if (feat[value_field] is None or feat[value_field] == NULL) else feat[value_field],
+            )
+            for feat in matrix_layer.getFeatures()
+        ]
+        try:
+            calibrated, ignored = calibration.matriz_od_calibrada(raw_rows, fator)
+            n_written = calibration.escrever_matriz_od_csv(
+                path, calibrated, cabecalho=(origin_field, dest_field, value_field)
+            )
+        except (OSError, ValueError) as err:
+            self._push_message(
+                self.tr('Could not export calibrated OD matrix: {}').format(err),
+                level='critical',
+            )
+            return
+
+        msg = self.tr(
+            'Calibrated OD matrix exported to {}: {} pair(s) (factor {})'
+        ).format(path, n_written, f'{fator:g}')
+        if ignored:
+            msg += ' — ' + self.tr(
+                '{} row(s) ignored (null or non-numeric demand)'
+            ).format(ignored)
+        self._push_message(msg, level='success')

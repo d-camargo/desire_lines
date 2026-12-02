@@ -354,7 +354,7 @@ class TestCloseNodesRegression(unittest.TestCase):
         - O volume no pedaço inferior de L2 (N1->R) vira 150 (ou 100) em vez de 0;
         - L1 leste fica com volume 0 em vez de 100.
         """
-        def old_anchor_centroids(arcs, centroids, max_dist_m, precision=3):
+        def old_anchor_centroids(arcs, centroids, max_dist_m, precision=3, **_kwargs):
             nodes = []
             seen = set()
             for arc in arcs:

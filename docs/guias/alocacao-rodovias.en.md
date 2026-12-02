@@ -140,7 +140,7 @@ plugin shows a warning and proceeds with the full network.
 The **Capacity** tab gathers the operational and geometric settings for the
 HCM capacity computation and network parameters.
 
-The *HCM parameters (default, or override globally / by field)* group presents the parameter table for the 18 operational parameters of the system (segment type, lanes, terrain, % heavy vehicles, FFS, PHF, lane and shoulder width, no-passing zones, access density, directional split, BPR alpha and beta, given capacity, free-flow time, and one-way).
+The *HCM parameters (default, or override globally / by field)* group presents the parameter table for 13 HCM operational parameters (segment type, lanes, paved, urban segment, terrain, % heavy vehicles, FFS, PHF, lane and shoulder width, no-passing zones, access density, and directional split). BPR alpha and beta, given capacity, free-flow time, and one-way are in the **Assignment** tab, in the [Assignment parameters](#assignment-parameters-bpr-free-flow-and-topology-group) group. FFS appears in both tabs: it is the **same value** as in the Assignment tab (editing one updates the other), because it feeds both the HCM capacity and the free-flow time.
 
 Each row in the table provides four columns:
 
@@ -161,16 +161,6 @@ Located directly below the parameter table, the **Complementary data (optional)*
 * **Max. distance**: Search radius in metres (default **30 m**). The plugin evaluates the geometric midpoint of each road link and finds the nearest complementary feature within the configured distance (measured in the metric CRS of the network).
 
 Attributes from the matched feature undergo automatic translation (`oficiais.traduz`) and candidate lookup, and the inherited parameters receive **`complementar`** provenance (step 5 of the resolution cascade).
-
-### Special network parameters and the `0` sentinel
-
-Three parameters make it possible to directly incorporate known attributes of
-already calibrated networks (such as municipal networks or benchmarks like
-Sioux Falls):
-
-* **Capacity per direction (0 = HCM)** (`capacidade`): Capacity per direction in veh/h. The **`0`** sentinel means automatic computation by the HCM 6th edition procedure (Ch. 15 two-lane highway or Ch. 12 multilane/freeway). Any value **`> 0`** overrides the HCM capacity.
-* **Free-flow time (0 = length ÷ FFS)** (`tempo_livre`): Free-flow time in minutes. The **`0`** sentinel computes the time from the geometric length and the free-flow speed (`comprimento ÷ vel_livre`). Any value **`> 0`** overrides the computed time.
-* **One-way (direction of the geometry)** (`mao_unica`): Boolean. If true (`True`, `1`, `'sim'`, `'yes'`), generates only the arc in the direction of the geometry (`fw`), omitting the reverse (`bw`). If false (`False`), generates both directed arcs (`fw` and `bw`).
 
 ### Precedence and Resolution Cascade (Decisions D4 and D7)
 
@@ -201,7 +191,7 @@ the HCM procedure: it builds the arcs from the highway network, resolves the ope
 parameters, and writes the **`capacidade_hcm`** layer (with `volume = 0`) to the shared
 output GeoPackage. It serves to check capacity and provenance **before** spending time
 on the assignment — needing neither an OD matrix nor centroids, only the network.
-Arcs whose resulting capacity comes out **zero or invalid** are dropped.
+Arcs whose resulting capacity comes out **zero or invalid** are dropped. The button also reads the given capacity and the one-way setting from the *Assignment parameters* group of the **Assignment** tab.
 
 ## Assignment tab
 
@@ -217,14 +207,35 @@ The *Assignment* group asks for the matrix and the centroids:
 | *Centroids* | Centroids layer |
 | *Traffic id* | Field of the centroids with the same id used in Origin/Destination |
 | *Max connector (m)* | Maximum accepted distance between a centroid and the road network (`max_dist_m`, default 5000 m) |
+| *Connector speed (km/h)* | Connector speed (default **999 km/h**) |
+| *Connector capacity (veh/h)* | Connector capacity (default **999999 veh/h**) |
 
 Each centroid is linked to the network by a two-way **connector** (connectors
 tie the centroid to the network for the computation but **do not appear** in
 the output layer), with high capacity and negligible cost — it exists only to
-inject demand into the network and does not represent any road. The anchor is
+inject demand into the network and does not represent any road. The connector speed and capacity are configurable (defaults 999 km/h and 999999 veh/h; previously fixed constants of 200 km/h and 99999 veh/h), so the connector neither weighs in the route cost nor congests. The anchor is
 the nearest point **on the link** (the link is split there). A centroid whose
 distance to the network exceeds *Max connector (m)* is left **out** of the
 assignment, and the plugin tells you how many.
+
+### Assignment parameters (BPR, free flow and topology) group
+
+Below the *Assignment* group, the *Assignment parameters (BPR, free flow and topology)* group has 6 rows, in this order: FFS (`vel_livre`), BPR alpha, BPR beta, given capacity (`capacidade`), free-flow time (`tempo_livre`), and one-way (`mao_unica`).
+
+The table has the same four columns (*Parameter*, *Value where there is no data*, *Fix*, *Layer field*) and the same resolution cascade as the Capacity tab — see the [four-column table](#capacity-tab) and the [cascade](#precedence-and-resolution-cascade-decisions-d4-and-d7) above. FFS is mirrored with the Capacity tab: it is the same value, and changing the value, *Fix*, or layer field in one tab changes it in the other.
+
+!!! note "Compute capacity also reads this group"
+    The **Compute capacity** button (Capacity tab) reads the given capacity and the one-way setting from the rows of this group.
+
+### Special network parameters and the `0` sentinel
+
+Three parameters in this group (`capacidade`, `tempo_livre`, and `mao_unica`) make it possible to directly incorporate known attributes of
+already calibrated networks (such as municipal networks or benchmarks like
+Sioux Falls):
+
+* **Capacity per direction (0 = HCM)** (`capacidade`): Capacity per direction in veh/h. The **`0`** sentinel means automatic computation by the HCM 6th edition procedure (Ch. 15 two-lane highway or Ch. 12 multilane/freeway). Any value **`> 0`** overrides the HCM capacity.
+* **Free-flow time (0 = length ÷ FFS)** (`tempo_livre`): Free-flow time in minutes. The **`0`** sentinel computes the time from the geometric length and the free-flow speed (`comprimento ÷ vel_livre`). Any value **`> 0`** overrides the computed time.
+* **One-way (direction of the geometry)** (`mao_unica`): Boolean. If true (`True`, `1`, `'sim'`, `'yes'`), generates only the arc in the direction of the geometry (`fw`), omitting the reverse (`bw`). If false (`False`), generates both directed arcs (`fw` and `bw`).
 
 ### Method: AoN, MSA Equilibrium or Frank-Wolfe Equilibrium
 
@@ -313,6 +324,18 @@ Upon completion, the QGIS message bar displays the executive summary:
 > `Calibration: N posts (k without a link within X m) — A p% · A+B q% · %RMSE r — DNIT criterion (≥60% A, ≥95% A+B): met (or not met) (factor f)`
 
 The notification is shown in green (*success*) when the official DNIT criterion is met, and in yellow (*warning*) otherwise. In addition, the QGIS **Message Log** (*Desire Lines* tab) lists the 10 posts with the highest GEH values (post, count, modeled, GEH), highlighting priority locations for matrix or network refinements.
+
+### Export calibrated OD matrix button
+
+The **Export calibrated OD matrix** button, next to **Calibrate**, writes the OD matrix already multiplied by the calibration factor.
+
+* **What the calibrated matrix is**: each row of the OD matrix selected in the Assignment tab, with the demand multiplied by the *Model → count factor* from the last successful calibration of the session. The calibration does **not** estimate a matrix (no ODME): the result is the matrix × factor.
+* **Format**: CSV, UTF-8, `,` separator, decimal point, and demand with 4 decimals, in the same long format as the input. The three columns are named exactly as the fields chosen in *Origin*, *Destination*, and *Demand* of the Assignment tab, so the file can be loaded back as the Assignment-tab OD matrix without remapping fields.
+* **When it is enabled**: only after a calibration finishes successfully **and** the Assignment tab has an OD matrix with Origin, Destination, and Demand fields chosen.
+* **Ignored rows**: rows with null or non-numeric demand are skipped and counted in the success message, which reports the file path, the number of pairs, the factor, and the ignored rows.
+
+!!! warning "With MSA or Frank-Wolfe the volumes are not proportional to demand"
+    With the equilibrium methods the assigned volumes are not exactly proportional to demand. Re-run the assignment with the exported matrix to check.
 
 ## The result
 

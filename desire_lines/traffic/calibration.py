@@ -8,6 +8,7 @@ agregação de volumes modelados em postos e cálculo de indicadores de aderênc
 Módulo em Python puro, sem dependências de bibliotecas de SIG.
 """
 
+import csv
 import math
 
 # Limites superiores para classificação de faixas de GEH:
@@ -189,3 +190,84 @@ def resumo(resultados):
         'atende_dnit': atende_dnit,
         'rmse_pct': rmse_pct,
     }
+
+
+def matriz_od_calibrada(linhas, fator):
+    """Escala a demanda de uma matriz OD pelo fator de calibração.
+
+    Recebe um iterável de triplas ``(origem, destino, demanda)`` e devolve
+    uma nova lista de triplas ``(origem, destino, demanda * fator)``,
+    preservando os identificadores de origem e destino sem conversão de tipo.
+    Linhas com demanda ``None``, não numérica ou não finita são descartadas
+    e contabilizadas.
+
+    Args:
+        linhas (iterable[tuple]): Sequência de triplas
+            ``(origem, destino, demanda)``.
+        fator (float | int): Fator multiplicador positivo (> 0).
+
+    Returns:
+        tuple[list[tuple], int]: Tupla ``(calibradas, descartadas)``, onde:
+            - ``calibradas``: lista de triplas
+              ``(origem, destino, float(demanda) * fator)``.
+            - ``descartadas``: quantidade de linhas ignoradas por demanda
+              ``None`` ou não numérica.
+
+    Raises:
+        ValueError: Se ``fator`` for menor ou igual a zero, não numérico ou
+            não finito.
+    """
+    if isinstance(fator, bool):
+        raise ValueError(f"Fator de calibração deve ser numérico e positivo: {fator}")
+    try:
+        fator_float = float(fator)
+    except (TypeError, ValueError) as err:
+        raise ValueError(f"Fator de calibração inválido: {fator}") from err
+
+    if not math.isfinite(fator_float) or fator_float <= 0.0:
+        raise ValueError(f"Fator de calibração deve ser maior que zero: {fator}")
+
+    calibradas = []
+    descartadas = 0
+    for origem, destino, demanda in linhas or []:
+        if demanda is None or isinstance(demanda, bool):
+            descartadas += 1
+            continue
+        try:
+            valor = float(demanda)
+        except (TypeError, ValueError):
+            descartadas += 1
+            continue
+        if not math.isfinite(valor):
+            descartadas += 1
+            continue
+        calibradas.append((origem, destino, valor * fator_float))
+
+    return calibradas, descartadas
+
+
+def escrever_matriz_od_csv(caminho, linhas, cabecalho=('Origem', 'Destino', 'Demanda')):
+    """Grava linhas ``(origem, destino, demanda)`` em CSV UTF-8 separado por vírgula.
+
+    A demanda é formatada com 4 casas decimais e os identificadores de origem
+    e destino são preservados em UTF-8.
+
+    Args:
+        caminho (str | os.PathLike): Caminho do arquivo CSV de destino.
+        linhas (iterable[tuple]): Sequência de triplas
+            ``(origem, destino, demanda)``.
+        cabecalho (sequence[str] | None): Cabeçalho escrito na primeira linha.
+            Se ``None``, o cabeçalho não é escrito.
+
+    Returns:
+        int: Quantidade de linhas de dados gravadas.
+    """
+    n_escritas = 0
+    with open(caminho, 'w', encoding='utf-8', newline='') as f:
+        writer = csv.writer(f, delimiter=',')
+        if cabecalho is not None:
+            writer.writerow(cabecalho)
+        for origem, destino, demanda in linhas or []:
+            writer.writerow([origem, destino, f'{float(demanda):.4f}'])
+            n_escritas += 1
+    return n_escritas

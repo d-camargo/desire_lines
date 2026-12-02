@@ -633,6 +633,56 @@ class TestNetworkModule(unittest.TestCase):
         self.assertEqual(flows_rev[idx_fw1], 0.0)
         self.assertEqual(sum(flows_rev), 0.0)
 
+    def test_anchor_centroids_default_connector_params(self):
+        """Sem argumentos de conector, valem as constantes 999 km/h e 999999 vph (D4)."""
+        self.assertEqual(network.CONNECTOR_FFS_KMH, 999.0)
+        self.assertEqual(network.CONNECTOR_CAPACITY_VPH, 999999.0)
+
+        fw, bw = build_directed_arcs(
+            link_id=1, points=[(0.0, 0.0), (1000.0, 0.0)])
+
+        _net, connector_arcs, _zone_node, _report = anchor_centroids(
+            [fw, bw], [(500.0, -200.0)], max_dist_m=5000.0)
+
+        self.assertEqual(len(connector_arcs), 2)
+        expected_t0 = calculate_free_flow_time(200.0, 999.0)
+        for conn in connector_arcs:
+            self.assertAlmostEqual(conn.t0, expected_t0)
+            self.assertEqual(conn.capacity, 999999.0)
+
+    def test_anchor_centroids_explicit_connector_params(self):
+        """Valores explícitos de velocidade e capacidade aplicam-se nos dois sentidos (D4)."""
+        fw, bw = build_directed_arcs(
+            link_id=1, points=[(0.0, 0.0), (1000.0, 0.0)])
+
+        _net, connector_arcs, _zone_node, _report = anchor_centroids(
+            [fw, bw], [(500.0, -200.0)], max_dist_m=5000.0,
+            connector_ffs_kmh=60.0, connector_capacity_vph=1500.0)
+
+        self.assertEqual(len(connector_arcs), 2)
+        self.assertEqual({conn.forward for conn in connector_arcs}, {True, False})
+        expected_t0 = calculate_free_flow_time(200.0, 60.0)
+        for conn in connector_arcs:
+            self.assertAlmostEqual(conn.t0, expected_t0)
+            self.assertEqual(conn.capacity, 1500.0)
+
+    def test_anchor_centroids_non_positive_connector_params_raise_value_error(self):
+        """Velocidade ou capacidade do conector <= 0 levanta ValueError (D4)."""
+        fw, bw = build_directed_arcs(
+            link_id=1, points=[(0.0, 0.0), (1000.0, 0.0)])
+
+        for bad_ffs in (0, 0.0, -50.0):
+            with self.assertRaises(ValueError):
+                anchor_centroids(
+                    [fw, bw], [(500.0, -200.0)], max_dist_m=5000.0,
+                    connector_ffs_kmh=bad_ffs)
+
+        for bad_cap in (0, 0.0, -100.0):
+            with self.assertRaises(ValueError):
+                anchor_centroids(
+                    [fw, bw], [(500.0, -200.0)], max_dist_m=5000.0,
+                    connector_capacity_vph=bad_cap)
+
 
 if __name__ == '__main__':
     unittest.main()

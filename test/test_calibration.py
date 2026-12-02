@@ -2,7 +2,10 @@
 """Testes unitários para o núcleo puro da calibração (calibration.py)."""
 
 import ast
+import csv
 import math
+from pathlib import Path
+import tempfile
 import unittest
 
 from desire_lines.traffic import calibration
@@ -14,6 +17,8 @@ from desire_lines.traffic.calibration import (
     faixa_geh,
     volume_no_posto,
     resumo,
+    matriz_od_calibrada,
+    escrever_matriz_od_csv,
 )
 
 
@@ -194,3 +199,106 @@ class TestSemQgis(unittest.TestCase):
             elif isinstance(node, ast.ImportFrom):
                 if node.module:
                     self.assertFalse(node.module.startswith('qgis'))
+
+
+class TestMatrizOdCalibrada(unittest.TestCase):
+    """Testes da função matriz_od_calibrada (D5)."""
+
+    def test_multiplicacao_pelo_fator(self):
+        """Multiplica cada demanda válida pelo fator informado."""
+        linhas = [
+            ('A', 'B', 100),
+            ('B', 'C', 25.5),
+            ('C', 'A', 0),
+            ('A', 'C', '40.25'),
+        ]
+        calibradas, descartadas = matriz_od_calibrada(linhas, 1.5)
+        self.assertEqual(descartadas, 0)
+        self.assertEqual(len(calibradas), 4)
+        self.assertAlmostEqual(calibradas[0][2], 150.0)
+        self.assertAlmostEqual(calibradas[1][2], 38.25)
+        self.assertAlmostEqual(calibradas[2][2], 0.0)
+        self.assertAlmostEqual(calibradas[3][2], 60.375)
+
+    def test_preserva_ids_str_e_int(self):
+        """Preserva valores e tipos dos identificadores (str e int)."""
+        linhas = [
+            ('São Paulo', 'Campinas', 10.0),
+            (1, 2, 20.0),
+            ('Z01', 99, 5.0),
+        ]
+        calibradas, descartadas = matriz_od_calibrada(linhas, 2.0)
+        self.assertEqual(descartadas, 0)
+        self.assertEqual(calibradas[0][:2], ('São Paulo', 'Campinas'))
+        self.assertIsInstance(calibradas[0][0], str)
+        self.assertIsInstance(calibradas[0][1], str)
+        self.assertEqual(calibradas[1][:2], (1, 2))
+        self.assertIsInstance(calibradas[1][0], int)
+        self.assertIsInstance(calibradas[1][1], int)
+        self.assertEqual(calibradas[2][:2], ('Z01', 99))
+        self.assertIsInstance(calibradas[2][0], str)
+        self.assertIsInstance(calibradas[2][1], int)
+
+    def test_demanda_none_ou_nao_numerica_descartada_e_contada(self):
+        """Linhas com demanda None, texto não numérico, bool ou não finita são descartadas."""
+        linhas = [
+            ('A', 'B', 10.0),
+            ('A', 'C', None),
+            ('B', 'A', 'abc'),
+            ('B', 'C', ''),
+            ('C', 'A', True),
+            ('C', 'B', float('nan')),
+            ('D', 'A', float('inf')),
+            (10, 20, 5),
+        ]
+        calibradas, descartadas = matriz_od_calibrada(linhas, 0.5)
+        self.assertEqual(descartadas, 6)
+        self.assertEqual(calibradas, [('A', 'B', 5.0), (10, 20, 2.5)])
+
+    def test_fator_nao_positivo_levanta_value_error(self):
+        """fator <= 0, não numérico, bool ou não finito levanta ValueError."""
+        for fator_invalido in (0, 0.0, -1, -0.001, float('nan'), float('inf'), False, None, 'abc'):
+            with self.assertRaises(ValueError):
+                matriz_od_calibrada([('A', 'B', 10.0)], fator_invalido)
+
+    def test_linhas_vazias(self):
+        """Entrada vazia retorna lista vazia e 0 descartadas."""
+        calibradas, descartadas = matriz_od_calibrada([], 1.2)
+        self.assertEqual(calibradas, [])
+        self.assertEqual(descartadas, 0)
+
+
+class TestEscreverMatrizOdCsv(unittest.TestCase):
+    """Testes da função escrever_matriz_od_csv (D5)."""
+
+    def test_escreve_e_rele_csv_utf8_4_casas(self):
+        """Grava cabeçalho, separador ',', 4 casas decimais e ids UTF-8 com acento."""
+        linhas = [
+            ('São Paulo', 'Ribeirão Preto', 123.45678),
+            ('Goiânia', 'Belém', 50),
+            (1, 2, 0.5),
+            ('Açaí', 'Cuiabá', 0.0),
+        ]
+        cabecalho = ['Origem', 'Destino', 'Viagens']
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            caminho = Path(tmpdir) / 'matriz_calibrada.csv'
+            n_escritas = escrever_matriz_od_csv(caminho, linhas, cabecalho)
+            self.assertEqual(n_escritas, 4)
+
+            texto = caminho.read_text(encoding='utf-8')
+            self.assertIn(',', texto.splitlines()[0])
+
+            with open(caminho, 'r', encoding='utf-8', newline='') as f:
+                lidas = list(csv.reader(f, delimiter=','))
+
+        self.assertEqual(
+            lidas,
+            [
+                ['Origem', 'Destino', 'Viagens'],
+                ['São Paulo', 'Ribeirão Preto', '123.4568'],
+                ['Goiânia', 'Belém', '50.0000'],
+                ['1', '2', '0.5000'],
+                ['Açaí', 'Cuiabá', '0.0000'],
+            ],
+        )

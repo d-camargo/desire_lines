@@ -5,6 +5,12 @@ Versão em português: [docs/changelog.md](docs/changelog.md).
 
 <!-- WARNING: This file is generated automatically by scripts/build_changelog_page.py from desire_lines/metadata.txt. DO NOT EDIT DIRECTLY. -->
 
+## 0.11.0
+
+- Assignment tab: new "Assignment parameters" group with BPR alpha/beta, informed capacity, free-flow time and one-way (moved from the Capacity tab) and free-flow speed (FFS), which is now shown in both tabs and kept in sync. Values, field mapping and "Fix" behave as before.
+- Assignment tab: centroid connector speed and capacity are now user parameters (defaults 999 km/h and 999999 veh/h; previously fixed at 200 km/h and 99999 veh/h).
+- Calibration tab: new "Export calibrated OD matrix" button — writes the Assignment-tab OD matrix multiplied by the calibration factor to a CSV in the same long format.
+
 ## 0.10.2
 
 - Fix: reading a wide (square) OD matrix no longer fails with KeyError 'OD' — the encoding (UTF-8 with or without BOM, or Windows-1252) and the delimiter (; TAB ,) are detected, the origin column is recognised by name regardless of case and spacing, and an unreadable file shows a clear message instead of a traceback.

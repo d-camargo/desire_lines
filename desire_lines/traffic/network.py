@@ -9,8 +9,8 @@ from .hcm import segment_capacity
 # virar gargalo nem influenciar a escolha de rota, servindo só de "rampa de
 # acesso" da zona até a malha.
 CONNECTOR_LINK_ID = 'conector'
-CONNECTOR_CAPACITY_VPH = 99999.0
-CONNECTOR_FFS_KMH = 200.0
+CONNECTOR_CAPACITY_VPH = 999999.0
+CONNECTOR_FFS_KMH = 999.0
 
 # Ancoragem de centróides por projeção no link mais próximo (D1/D2, 0.6.2):
 # a menos de ANCHOR_END_TOL_M de uma ponta, dividir o link só criaria um
@@ -624,7 +624,14 @@ def _build_piece_arcs(link_id, entry, splits, precision):
     return arcs_out
 
 
-def anchor_centroids(arcs, centroids, max_dist_m, precision=3):
+def anchor_centroids(
+    arcs,
+    centroids,
+    max_dist_m,
+    precision=3,
+    connector_ffs_kmh=CONNECTOR_FFS_KMH,
+    connector_capacity_vph=CONNECTOR_CAPACITY_VPH,
+):
     """Ancora cada centróide no ponto mais próximo do link mais próximo (D1, D2).
 
     Substitui `connect_centroids`: em vez de ligar o centróide ao **nó**
@@ -664,6 +671,10 @@ def anchor_centroids(arcs, centroids, max_dist_m, precision=3):
         max_dist_m (float): Distância máxima, em metros, do centróide à malha
             (link ou, no fallback, nó).
         precision (int): Casas decimais do snap de nós.
+        connector_ffs_kmh (float): Velocidade de fluxo livre dos conectores,
+            em km/h (padrão `CONNECTOR_FFS_KMH`). Deve ser > 0.
+        connector_capacity_vph (float): Capacidade dos conectores por sentido,
+            em veíc/h (padrão `CONNECTOR_CAPACITY_VPH`). Deve ser > 0.
 
     Returns:
         tuple: (net_arcs, connector_arcs, zone_node, report)
@@ -672,8 +683,8 @@ def anchor_centroids(arcs, centroids, max_dist_m, precision=3):
                 (``arc_id=(link_id, sentido, k)``), na ordem original; link
                 sem centróide sai como o mesmo objeto `Arc`.
             connector_arcs (list): Arcos conectores (ida e volta) por zona
-                ancorada, com `link_id=CONNECTOR_LINK_ID`, capacidade alta e
-                custo desprezível.
+                ancorada, com `link_id=CONNECTOR_LINK_ID`, `t0` calculado com
+                `connector_ffs_kmh` e `capacity=connector_capacity_vph`.
             zone_node (dict): {zone_id: (CONNECTOR_LINK_ID, zone_id)} — o nó
                 virtual de onde o roteamento parte e chega (D2).
             report (dict): Diagnóstico da ancoragem, por índice de zona:
@@ -682,7 +693,18 @@ def anchor_centroids(arcs, centroids, max_dist_m, precision=3):
                 ``'shared_node': [[i, j, ...]]``,
                 ``'shared_link': {link_id: [i, j, ...]}`` e
                 ``'anchors': {i: (x, y)}``.
+
+    Raises:
+        ValueError: Se ``connector_ffs_kmh <= 0`` ou ``connector_capacity_vph <= 0``.
     """
+    if connector_ffs_kmh <= 0:
+        raise ValueError(
+            f"connector_ffs_kmh deve ser > 0 (recebido: {connector_ffs_kmh})."
+        )
+    if connector_capacity_vph <= 0:
+        raise ValueError(
+            f"connector_capacity_vph deve ser > 0 (recebido: {connector_capacity_vph})."
+        )
     # 1. Agrupa os arcos de malha por link (par fw/bw); conectores não entram.
     links = {}
     for arc in arcs:
@@ -848,7 +870,7 @@ def anchor_centroids(arcs, centroids, max_dist_m, precision=3):
         report['anchors'][zone_id] = node
         if d > CONNECTOR_WARN_M:
             report['far'].append((zone_id, d))
-        t0 = calculate_free_flow_time(d, CONNECTOR_FFS_KMH)
+        t0 = calculate_free_flow_time(d, connector_ffs_kmh)
         connector_arcs.append(Arc(
             arc_id=(f'{CONNECTOR_LINK_ID}-{zone_id}', 'fw'),
             link_id=CONNECTOR_LINK_ID,
@@ -856,7 +878,7 @@ def anchor_centroids(arcs, centroids, max_dist_m, precision=3):
             to_node=node,
             length=d,
             t0=t0,
-            capacity=CONNECTOR_CAPACITY_VPH,
+            capacity=connector_capacity_vph,
             scope=CONNECTOR_LINK_ID,
             params={},
             sources={},
@@ -870,7 +892,7 @@ def anchor_centroids(arcs, centroids, max_dist_m, precision=3):
             to_node=(CONNECTOR_LINK_ID, zone_id),
             length=d,
             t0=t0,
-            capacity=CONNECTOR_CAPACITY_VPH,
+            capacity=connector_capacity_vph,
             scope=CONNECTOR_LINK_ID,
             params={},
             sources={},

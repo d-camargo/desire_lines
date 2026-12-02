@@ -84,7 +84,7 @@ Quando utilizada a opção *Usar uma camada existente*, a área de estudo també
 
 A aba **Capacidade** ("Capacity") reúne as configurações operacionais e geométricas para o cálculo de capacidade HCM e parâmetros da rede viária.
 
-O grupo *Parâmetros HCM (padrão, ou sobrescrever globalmente / por campo)* ("HCM parameters (default, or override globally / by field)") traz a tabela de parâmetros para os 18 parâmetros operacionais do sistema (tipo de segmento, faixas, terreno, % de veículos pesados, FFS, PHF, largura de faixa e acostamento, ultrapassagem proibida, densidade de acessos, divisão direcional, alfa e beta do BPR, capacidade informada, tempo livre e mão única).
+O grupo *Parâmetros HCM (padrão, ou sobrescrever globalmente / por campo)* ("HCM parameters (default, or override globally / by field)") traz a tabela com 13 parâmetros operacionais do HCM (tipo de segmento, faixas, pavimentado, trecho urbano, terreno, % de veículos pesados, FFS, PHF, largura de faixa e acostamento, ultrapassagem proibida, densidade de acessos e divisão direcional). Alfa e beta do BPR, capacidade informada, tempo livre e mão única ficam na aba **Alocação**, no grupo [Parâmetros de alocação](#grupo-parametros-de-alocacao-bpr-fluxo-livre-e-topologia). O FFS aparece nas duas abas: é o **mesmo valor** da aba Alocação (editar um atualiza o outro), pois alimenta tanto a capacidade-base do HCM quanto o tempo de fluxo livre.
 
 Cada linha da tabela é composta por quatro colunas:
 
@@ -105,14 +105,6 @@ Localizado logo abaixo da tabela de parâmetros, o grupo **Dados complementares 
 * **Distância máxima** ("Max. distance"): Raio de busca em metros (padrão **30 m**). O plugin avalia o ponto médio geométrico de cada link rodoviário e busca a feição complementar mais próxima dentro do raio configurado (medido no CRS métrico da malha).
 
 Os atributos da feição complementar encontrada passam por tradução automática (`oficiais.traduz`) e busca por candidatos padrão, e os parâmetros absorvidos recebem a proveniência **`complementar`** (etapa 5 da cascata).
-
-### Parâmetros Especiais de Rede e a Sentinela `0`
-
-Três parâmetros permitem incorporar diretamente atributos conhecidos de malhas já calibradas (como redes municipais ou benchmarks tipo Sioux Falls):
-
-* **Capacidade por sentido (0 = HCM)** (`capacidade`): Capacidade por sentido em veíc/h. A sentinela **`0`** indica cálculo automático pelo procedimento do HCM 6ª edição (Cap. 15 pista simples ou Cap. 12 pista dupla/freeway). Qualquer valor **`> 0`** substitui a capacidade do HCM.
-* **Tempo de fluxo livre (0 = comprimento ÷ FFS)** (`tempo_livre`): Tempo em fluxo livre em minutos. A sentinela **`0`** calcula o tempo com base no comprimento geométrico e na velocidade livre (`comprimento ÷ vel_livre`). Qualquer valor **`> 0`** substitui o tempo calculado.
-* **Mão única (sentido da geometria)** (`mao_unica`): Booleano. Se verdadeiro (`True`, `1`, `'sim'`, `'yes'`), gera apenas o arco no sentido da geometria (`fw`), omitindo o reverso (`bw`). Se falso (`False`), gera os dois arcos direcionados (`fw` e `bw`).
 
 ### Precedência e Cascata de Resolução (Decisões D4 e D7)
 
@@ -142,7 +134,7 @@ O botão **Calcular capacidade** ("Compute capacity"), localizado no rodapé da 
 monta os arcos a partir da malha, resolve os parâmetros operacionais e publica a camada
 **`capacidade_hcm`**, com `volume = 0` no GeoPackage de saída compartilhado. Serve para conferir a capacidade e a
 proveniência **antes** de gastar tempo com a alocação — e não exige matriz nem
-centroides, só a rede. Arcos cuja capacidade sai **zero ou inválida** são descartados.
+centroides, só a rede. Arcos cuja capacidade sai **zero ou inválida** são descartados. O botão também lê a capacidade informada e a mão única do grupo *Parâmetros de alocação* da aba **Alocação**.
 
 ## Aba Alocação
 
@@ -158,12 +150,31 @@ O grupo *Alocação* ("Assignment") pede a matriz e os centroides:
 | *Centroides* ("Centroids") | Camada de centroides |
 | *ID de Tráfego* ("Traffic id") | Campo dos centroides com o mesmo id usado em Origem/Destino |
 | *Conector máximo (m)* ("Max connector (m)") | Distância máxima aceita entre um centroide e a malha rodoviária (`max_dist_m`, padrão 5000 m) |
+| *Velocidade do conector (km/h)* ("Connector speed (km/h)") | Velocidade do conector (padrão **999 km/h**) |
+| *Capacidade do conector (veic/h)* ("Connector capacity (veh/h)") | Capacidade do conector (padrão **999999 veic/h**) |
 
 Cada centroide é ligado à malha por um **conector** de ida e volta (os conectores ligam o centroide à malha para o cálculo, mas **não aparecem** na camada de saída), com
 capacidade alta e custo desprezível — ele existe só para injetar a demanda na
-rede, não representa via nenhuma. A âncora é o ponto mais próximo **do link** (o link é
+rede, não representa via nenhuma. A velocidade e a capacidade do conector são configuráveis (padrões 999 km/h e 999999 veic/h; antes eram constantes fixas de 200 km/h e 99999 veic/h), para que o conector não pese no custo da rota nem congestione. A âncora é o ponto mais próximo **do link** (o link é
 dividido ali). Centroide cuja distância à malha está além do
 *Conector máximo (m)* fica **fora** da alocação, e o plugin diz quantos.
+
+### Grupo Parâmetros de alocação (BPR, fluxo livre e topologia)
+
+Abaixo do grupo *Alocação*, o grupo *Parâmetros de alocação (BPR, fluxo livre e topologia)* ("Assignment parameters (BPR, free flow and topology)") traz 6 linhas, nesta ordem: FFS (`vel_livre`), alfa do BPR, beta do BPR, capacidade informada (`capacidade`), tempo de fluxo livre (`tempo_livre`) e mão única (`mao_unica`).
+
+A tabela tem as mesmas quatro colunas (*Parâmetro*, *Valor onde não há dado*, *Fixar*, *Campo da camada*) e a mesma cascata de resolução da aba Capacidade — ver a [tabela de quatro colunas](#aba-capacidade) e a [cascata](#precedencia-e-cascata-de-resolucao-decisoes-d4-e-d7) acima. O FFS é espelhado com a aba Capacidade: é o mesmo valor, e alterar valor, *Fixar* ou campo da camada em uma aba altera na outra.
+
+!!! note "Calcular capacidade também lê este grupo"
+    O botão **Calcular capacidade** (aba Capacidade) lê a capacidade informada e a mão única das linhas deste grupo.
+
+### Parâmetros Especiais de Rede e a Sentinela `0`
+
+Três parâmetros deste grupo (`capacidade`, `tempo_livre` e `mao_unica`) permitem incorporar diretamente atributos conhecidos de malhas já calibradas (como redes municipais ou benchmarks tipo Sioux Falls):
+
+* **Capacidade por sentido (0 = HCM)** (`capacidade`): Capacidade por sentido em veíc/h. A sentinela **`0`** indica cálculo automático pelo procedimento do HCM 6ª edição (Cap. 15 pista simples ou Cap. 12 pista dupla/freeway). Qualquer valor **`> 0`** substitui a capacidade do HCM.
+* **Tempo de fluxo livre (0 = comprimento ÷ FFS)** (`tempo_livre`): Tempo em fluxo livre em minutos. A sentinela **`0`** calcula o tempo com base no comprimento geométrico e na velocidade livre (`comprimento ÷ vel_livre`). Qualquer valor **`> 0`** substitui o tempo calculado.
+* **Mão única (sentido da geometria)** (`mao_unica`): Booleano. Se verdadeiro (`True`, `1`, `'sim'`, `'yes'`), gera apenas o arco no sentido da geometria (`fw`), omitindo o reverso (`bw`). Se falso (`False`), gera os dois arcos direcionados (`fw` e `bw`).
 
 ### Método: AoN, Equilíbrio MSA ou Equilíbrio Frank-Wolfe
 
@@ -239,6 +250,18 @@ Ao concluir, a barra de mensagens do QGIS apresenta o diagnóstico geral:
 > `Calibração: N postos (k sem trecho a até X m) — A p% · A+B q% · %RMSE r — Critério DNIT (≥60% A, ≥95% A+B): atendido (ou não atendido) (fator f)`
 
 A notificação é exibida em verde (*success*) quando o critério oficial do DNIT é satisfeito e em amarelo (*warning*) caso não seja atendido. Adicionalmente, o **Registro de Mensagens** do QGIS (*Message Log*, aba *Desire Lines*) relaciona os 10 postos com maior valor de GEH (posto, contagem, modelado e GEH), orientando onde concentrar ajustes de capacidade, zoneamento ou geração de viagens.
+
+### Botão Exportar matriz OD calibrada
+
+O botão **Exportar matriz OD calibrada** ("Export calibrated OD matrix"), ao lado de **Calibrar**, grava a matriz OD já multiplicada pelo fator de calibração.
+
+* **O que é a matriz calibrada**: cada linha da matriz OD selecionada na aba Alocação, com a demanda multiplicada pelo *fator modelo → contagem* da última calibração bem-sucedida da sessão. A calibração **não estima** uma matriz (não há ODME): o resultado é a matriz × fator.
+* **Formato**: CSV em UTF-8, separador `,`, ponto decimal e demanda com 4 casas decimais, no mesmo formato longo da entrada. As três colunas têm exatamente os nomes dos campos escolhidos em *Origem*, *Destino* e *Demanda* da aba Alocação, de modo que o arquivo pode ser carregado de volta como matriz OD da aba Alocação sem remapear campos.
+* **Quando fica habilitado**: só depois de uma calibração terminar com sucesso **e** com a aba Alocação tendo uma matriz OD com Origem, Destino e Demanda escolhidos.
+* **Linhas ignoradas**: linhas com demanda nula ou não numérica são puladas e contadas na mensagem de sucesso, que informa o caminho do arquivo, o número de pares, o fator e as linhas ignoradas.
+
+!!! warning "Com MSA ou Frank-Wolfe o volume não é proporcional à demanda"
+    Nos métodos de equilíbrio os volumes alocados não são exatamente proporcionais à demanda. Rode a alocação de novo com a matriz exportada para conferir.
 
 ## O resultado
 

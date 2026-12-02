@@ -173,7 +173,7 @@ Para obter estimativas de capacidade de alta fidelidade no estado de São Paulo,
 
 ### 4.1 Mapeamento Direto por Campo na Interface (Decisão D7)
 
-No painel **Alocação em rodovias**, na aba **Capacidade**, a tabela de parâmetros dispõe de uma coluna *Campo da camada* (*Layer field*) que permite selecionar diretamente qualquer coluna da camada viária.
+No painel **Alocação em rodovias**, a tabela de parâmetros é dividida entre a aba **Capacidade** (parâmetros HCM, 13 linhas) e a aba **Alocação** (grupo *Parâmetros de alocação (BPR, fluxo livre e topologia)*: FFS, alfa e beta do BPR, `capacidade`, `tempo_livre` e `mao_unica`). O FFS aparece nas duas (mesmo valor, espelhado), e ambas usam a mesma mecânica de quatro colunas (*Valor onde não há dado* / *Fixar* / *Campo da camada*) descrita em 4.1–4.3. Cada tabela dispõe de uma coluna *Campo da camada* (*Layer field*) que permite selecionar diretamente qualquer coluna da camada viária.
 
 * **Precedência do mapeamento (D4/D7)**: Quando o usuário seleciona uma coluna no combo de um parâmetro, esse nome de campo é enviado no dicionário `field_map = {param_id: nome_do_campo}` para o método `params.resolve()`.
 * **Identificação oficial**: Qualquer valor lido com sucesso a partir da coluna mapeada é registrado com proveniência **`oficial`**, mesmo que o nome do campo na sua base seja completamente diferente dos candidatos pré-cadastrados (por exemplo, uma coluna chamada `cap_veic_hora` ou `t_zero`).
@@ -185,7 +185,7 @@ Se nenhum campo for selecionado no combo da interface, o plugin inspeciona autom
 
 ### 4.3 Fixação e Valores Globais na Interface (`usuario`)
 
-A tabela de parâmetros oferece duas formas de intervenção do usuário:
+As duas tabelas oferecem duas formas de intervenção do usuário:
 
 * **Coluna Fixar (*Fix*)**: Marcada a caixa de seleção de um parâmetro (e sem campo mapeado), o valor digitado torna-se um *override* (etapa 1 da cascata). Ele prevalece sobre atributos da camada e complementos, forçando o valor em todos os trechos com proveniência **`usuario`**.
 * **Coluna Valor onde não há dado (*Value where there is no data*)**: Sem a caixa *Fixar* marcada, o valor digitado é utilizado apenas como preenchimento residual (etapa 6 da cascata) caso a camada viária e os complementos não forneçam informação. Se for modificado em relação ao padrão de fábrica, é registrado como **`usuario`**.

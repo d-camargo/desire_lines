@@ -62,7 +62,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             self.assertTrue(scroll.widgetResizable())
 
     def test_hcm_params_group_tab_placement(self):
-        """Each tab page contains its own group and action button, and no other (D4)."""
+        """Each tab page contains its own group and action button, and no other (D3, D4)."""
         tabs = self.dialog.taTabs
         pairs = [
             (self.dialog.taNetworkGroup, self.dialog.taDownloadNetwork),
@@ -79,6 +79,116 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
                 else:
                     self.assertFalse(page.isAncestorOf(group))
                     self.assertFalse(page.isAncestorOf(button))
+            if page_idx == 2:
+                self.assertTrue(page.isAncestorOf(self.dialog.taAssignParamsGroup))
+            else:
+                self.assertFalse(page.isAncestorOf(self.dialog.taAssignParamsGroup))
+
+    def test_params_split_between_capacity_and_assignment_tabs(self):
+        """Parameters split cleanly between taParamsGroup and taAssignParamsGroup with FFS mirrored (D1–D3)."""
+        assign_keys = set(self.dialog.ASSIGNMENT_PARAM_KEYS)
+        shared_keys = set(self.dialog.SHARED_PARAM_KEYS)
+        self.assertIn('vel_livre', shared_keys)
+        self.assertIn('mao_unica', assign_keys)
+
+        for key in traffic_params.PARAMS:
+            editor, _fix, _fld = self.dialog._traffic_param_widgets[key]
+            if key not in assign_keys or key in shared_keys:
+                self.assertTrue(self.dialog.taParamsGroup.isAncestorOf(editor), key)
+                self.assertFalse(self.dialog.taAssignParamsGroup.isAncestorOf(editor), key)
+            else:
+                self.assertTrue(self.dialog.taAssignParamsGroup.isAncestorOf(editor), key)
+                self.assertFalse(self.dialog.taParamsGroup.isAncestorOf(editor), key)
+
+        self.assertIn('vel_livre', self.dialog._traffic_param_mirrors)
+        mirror_ed, mirror_fix, mirror_fld = self.dialog._traffic_param_mirrors['vel_livre']
+        for widget in (mirror_ed, mirror_fix, mirror_fld):
+            self.assertTrue(self.dialog.taAssignParamsGroup.isAncestorOf(widget))
+            self.assertFalse(self.dialog.taParamsGroup.isAncestorOf(widget))
+
+        mao_ed, mao_fix, mao_fld = self.dialog._traffic_param_widgets['mao_unica']
+        cap_page = self.dialog.taTabs.widget(1)
+        for widget in (mao_ed, mao_fix, mao_fld):
+            self.assertFalse(cap_page.isAncestorOf(widget))
+
+        # Check row counts (1 header + parameter rows) in catalogue order
+        cap_keys = [
+            k for k in traffic_params.PARAMS
+            if k not in assign_keys or k in shared_keys
+        ]
+        assign_ordered = [k for k in traffic_params.PARAMS if k in assign_keys]
+        self.assertEqual(self.dialog.taParamsGrid.rowCount(), len(cap_keys) + 1)
+        self.assertEqual(self.dialog.taAssignParamsGrid.rowCount(), len(assign_ordered) + 1)
+
+        # Shared FFS tooltip present on both tabs
+        expected_tip = self.dialog.tr(
+            'Shared with the Capacity/Assignment tab: it feeds both the HCM '
+            'base capacity and the free-flow time.'
+        )
+        ffs_cap_row = cap_keys.index('vel_livre') + 1
+        ffs_asg_row = assign_ordered.index('vel_livre') + 1
+        self.assertEqual(
+            self.dialog.taParamsGrid.itemAtPosition(ffs_cap_row, 0).widget().toolTip(),
+            expected_tip,
+        )
+        self.assertEqual(
+            self.dialog.taAssignParamsGrid.itemAtPosition(ffs_asg_row, 0).widget().toolTip(),
+            expected_tip,
+        )
+
+    def test_ffs_mirror_synchronizes_both_ways_and_single_override(self):
+        """Changing FFS value, Fix or field in either tab updates the other, and _traffic_overrides emits vel_livre once (D2)."""
+        from qgis.core import QgsProject, QgsVectorLayer
+
+        cap_ed, cap_fix, cap_fld = self.dialog._traffic_param_widgets['vel_livre']
+        asg_ed, asg_fix, asg_fld = self.dialog._traffic_param_mirrors['vel_livre']
+
+        # Value sync: Capacity -> Assignment -> Capacity
+        cap_ed.setValue(110.0)
+        self.assertAlmostEqual(asg_ed.value(), 110.0)
+        asg_ed.setValue(95.0)
+        self.assertAlmostEqual(cap_ed.value(), 95.0)
+
+        # Fix sync: Capacity -> Assignment
+        cap_fix.setChecked(True)
+        self.assertTrue(asg_fix.isChecked())
+        overrides = self.dialog._traffic_overrides()
+        self.assertEqual(list(overrides.keys()), ['vel_livre'])
+        self.assertAlmostEqual(overrides['vel_livre'], 95.0)
+
+        # Fix sync: Assignment -> Capacity (off and back on)
+        asg_fix.setChecked(False)
+        self.assertFalse(cap_fix.isChecked())
+        self.assertNotIn('vel_livre', self.dialog._traffic_overrides())
+        asg_fix.setChecked(True)
+        self.assertTrue(cap_fix.isChecked())
+        overrides = self.dialog._traffic_overrides()
+        self.assertEqual(list(overrides.keys()), ['vel_livre'])
+        self.assertAlmostEqual(overrides['vel_livre'], 95.0)
+
+        # Layer propagation and field sync in both directions
+        layer = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=vel_a:double&field=vel_b:double',
+            'roads_ffs', 'memory',
+        )
+        project = QgsProject.instance()
+        project.addMapLayers([layer])
+        self.addCleanup(lambda: project.removeMapLayers([layer.id()]))
+        self.dialog.taNetworkCombo.setLayer(layer)
+        self.assertIs(cap_fld.layer(), layer)
+        self.assertIs(asg_fld.layer(), layer)
+
+        cap_fld.setField('vel_a')
+        self.assertEqual(asg_fld.currentField(), 'vel_a')
+        self.assertEqual(self.dialog._traffic_field_map(), {'vel_livre': 'vel_a'})
+
+        asg_fld.setField('vel_b')
+        self.assertEqual(cap_fld.currentField(), 'vel_b')
+        self.assertEqual(self.dialog._traffic_field_map(), {'vel_livre': 'vel_b'})
+
+        cap_fld.setField('')
+        self.assertEqual(asg_fld.currentField(), '')
+        self.assertEqual(self.dialog._traffic_field_map(), {})
 
     def test_output_file_is_outside_tabs(self):
         """taOutputFile is shared outside taTabs and not inside any tab page (D4)."""
@@ -109,12 +219,18 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         visible_height = scroll.viewport().height()
         self.assertGreater(inner.sizeHint().height(), visible_height)
 
-        last_param_key = list(traffic_params.PARAMS)[-1]
+        cap_keys = [
+            k for k in traffic_params.PARAMS
+            if k not in self.dialog.ASSIGNMENT_PARAM_KEYS
+            or k in self.dialog.SHARED_PARAM_KEYS
+        ]
+        last_param_key = cap_keys[-1]
         self.assertIn(last_param_key, self.dialog._traffic_param_widgets)
         editor, fix_check, field_combo = self.dialog._traffic_param_widgets[last_param_key]
         self.assertIsNotNone(editor)
         self.assertIsNotNone(fix_check)
         self.assertIsNotNone(field_combo)
+        self.assertTrue(self.dialog.taParamsGroup.isAncestorOf(editor))
 
         self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
 
@@ -1657,6 +1773,252 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
                 compl_layer=compl_layer,
             )
         self.assertEqual(res, (None, [], {}, []))
+        self.assertEqual(self.dialog.last_message[0], 'critical')
+
+    # --- D4: connector speed and capacity in assignment tab -----------------
+
+    def test_d4_connector_widgets_in_assignment_tab_with_defaults(self):
+        """taConnSpeed e taConnCapacity existem na aba Alocação com defaults 999 e 999999 (D4)."""
+        tabs = self.dialog.taTabs
+        assignment_page = tabs.widget(2)
+        self.assertTrue(assignment_page.isAncestorOf(self.dialog.taConnSpeed))
+        self.assertTrue(assignment_page.isAncestorOf(self.dialog.taConnCapacity))
+        self.assertTrue(self.dialog.taAssignGroup.isAncestorOf(self.dialog.taConnSpeed))
+        self.assertTrue(self.dialog.taAssignGroup.isAncestorOf(self.dialog.taConnCapacity))
+        for idx in (0, 1, 3):
+            self.assertFalse(tabs.widget(idx).isAncestorOf(self.dialog.taConnSpeed))
+            self.assertFalse(tabs.widget(idx).isAncestorOf(self.dialog.taConnCapacity))
+        self.assertEqual(self.dialog.taConnSpeed.value(), 999.0)
+        self.assertEqual(self.dialog.taConnCapacity.value(), 999999.0)
+
+    def test_d4_build_traffic_network_forwards_connector_params(self):
+        """build_traffic_network repassa connector_ffs_kmh e connector_capacity_vph aos conectores (D4)."""
+        _g, default_arcs, _zn, _unc = self.dialog.build_traffic_network(
+            road_layer=ROADS,
+            centroids=CENTROIDS,
+            max_dist_m=50.0,
+        )
+        default_conns = [a for a in default_arcs if a.scope == network.CONNECTOR_LINK_ID]
+        self.assertEqual(len(default_conns), 4)
+        for arc in default_conns:
+            expected_t0 = network.calculate_free_flow_time(arc.length, network.CONNECTOR_FFS_KMH)
+            self.assertAlmostEqual(arc.t0, expected_t0)
+            self.assertEqual(arc.capacity, network.CONNECTOR_CAPACITY_VPH)
+
+        _g, arcs, _zn, _unc = self.dialog.build_traffic_network(
+            road_layer=ROADS,
+            centroids=CENTROIDS,
+            max_dist_m=50.0,
+            connector_ffs_kmh=50,
+            connector_capacity_vph=1234,
+        )
+        conn_arcs = [a for a in arcs if a.scope == network.CONNECTOR_LINK_ID]
+        self.assertEqual(len(conn_arcs), 4)
+        for arc in conn_arcs:
+            expected_t0 = network.calculate_free_flow_time(arc.length, 50)
+            self.assertAlmostEqual(arc.t0, expected_t0)
+            self.assertEqual(arc.capacity, 1234.0)
+
+    # --- D5: export calibrated OD matrix button in calibration tab ----------
+
+    @staticmethod
+    def _create_od_matrix_layer(rows, fields=('orig_id', 'dest_id', 'demanda_h')):
+        """Create an in-memory no-geometry OD matrix layer with given field names."""
+        from qgis.core import QgsFeature, QgsVectorLayer
+        o_fld, d_fld, v_fld = fields
+        uri = f'None?field={o_fld}:int&field={d_fld}:int&field={v_fld}:double'
+        layer = QgsVectorLayer(uri, 'od_matrix', 'memory')
+        feats = []
+        for o_val, d_val, v_val in rows:
+            feat = QgsFeature(layer.fields())
+            feat.setAttribute(o_fld, o_val)
+            feat.setAttribute(d_fld, d_val)
+            if v_val is not None:
+                feat.setAttribute(v_fld, v_val)
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        return layer
+
+    def test_d5_export_calibrated_od_starts_disabled(self):
+        """taExportCalibratedOd começa desabilitado, após taRunCalibration, com tooltip de D5."""
+        self.assertIsNone(self.dialog._last_calib_factor)
+        self.assertFalse(self.dialog.taExportCalibratedOd.isEnabled())
+
+        calib_page = self.dialog.taTabs.widget(3)
+        self.assertTrue(calib_page.isAncestorOf(self.dialog.taExportCalibratedOd))
+        layout = self.dialog.taCalibButtonsLayout
+        run_idx = layout.indexOf(self.dialog.taRunCalibration)
+        exp_idx = layout.indexOf(self.dialog.taExportCalibratedOd)
+        self.assertEqual(exp_idx, run_idx + 1)
+        self.assertEqual(
+            self.dialog.taExportCalibratedOd.toolTip(),
+            'OD matrix of the Assignment tab multiplied by the factor of the '
+            'last calibration. With MSA/Frank-Wolfe the assigned volumes are '
+            'not exactly proportional to the demand — re-run the assignment '
+            'to check.',
+        )
+
+    def test_d5_export_calibrated_od_enabled_with_factor_and_matrix(self):
+        """Com _last_calib_factor definido e matriz-tabela com os três campos, o botão habilita (D5)."""
+        from qgis.core import QgsProject
+
+        matrix_layer = self._create_od_matrix_layer([(1, 2, 100.0)])
+        project = QgsProject.instance()
+        project.addMapLayers([matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers([matrix_layer.id()]))
+
+        self.dialog.taMatrixCombo.setLayer(matrix_layer)
+        self.dialog.taOriginField.setField('orig_id')
+        self.dialog.taDestField.setField('dest_id')
+        self.dialog.taValueField.setField('demanda_h')
+        self.dialog._update_traffic_tab_state()
+        self.assertFalse(self.dialog.taExportCalibratedOd.isEnabled())
+
+        self.dialog._last_calib_factor = 1.5
+        self.dialog._update_traffic_tab_state()
+        self.assertTrue(self.dialog.taExportCalibratedOd.isEnabled())
+
+        self.dialog.taMatrixCombo.setLayer(None)
+        self.dialog._update_traffic_tab_state()
+        self.assertFalse(self.dialog.taExportCalibratedOd.isEnabled())
+
+    def test_d5_export_calibrated_od_writes_csv_with_scaled_demand_and_field_names(self):
+        """export_calibrated_od grava CSV com demanda × fator e nomes de campo da aba Alocação (D5)."""
+        import csv
+        from qgis.core import QgsProject
+
+        matrix_layer = self._create_od_matrix_layer(
+            [(1, 2, 100.0), (2, 3, 40.5), (3, 1, None)],
+            fields=('zona_o', 'zona_d', 'fluxo_vph'),
+        )
+        project = QgsProject.instance()
+        project.addMapLayers([matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers([matrix_layer.id()]))
+
+        self.dialog.taMatrixCombo.setLayer(matrix_layer)
+        self.dialog.taOriginField.setField('zona_o')
+        self.dialog.taDestField.setField('zona_d')
+        self.dialog.taValueField.setField('fluxo_vph')
+        self.dialog._last_calib_factor = 1.25
+        self.dialog._update_traffic_tab_state()
+        self.assertTrue(self.dialog.taExportCalibratedOd.isEnabled())
+
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        csv_path = os.path.join(tmpdir, 'od_calibrada.csv')
+
+        with patch('desire_lines.traffic_panel.QFileDialog.getSaveFileName',
+                   return_value=(csv_path, 'CSV files (*.csv)')):
+            self.dialog.export_calibrated_od()
+
+        self.assertTrue(os.path.exists(csv_path))
+        with open(csv_path, 'r', encoding='utf-8', newline='') as f:
+            rows = list(csv.reader(f, delimiter=','))
+
+        self.assertEqual(
+            rows,
+            [
+                ['zona_o', 'zona_d', 'fluxo_vph'],
+                ['1', '2', '125.0000'],
+                ['2', '3', '50.6250'],
+            ],
+        )
+        self.assertEqual(self.dialog.last_message[0], 'success')
+        self.assertIn(csv_path, self.dialog.last_message[1])
+        self.assertIn('2 pair(s)', self.dialog.last_message[1])
+        self.assertIn('1.25', self.dialog.last_message[1])
+        self.assertIn('1 row(s) ignored', self.dialog.last_message[1])
+
+    def test_d5_export_calibrated_od_cancel_dialog_writes_nothing(self):
+        """Cancelar o diálogo em export_calibrated_od não grava nada (D5)."""
+        from qgis.core import QgsProject
+
+        matrix_layer = self._create_od_matrix_layer([(1, 2, 100.0)])
+        project = QgsProject.instance()
+        project.addMapLayers([matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers([matrix_layer.id()]))
+
+        self.dialog.taMatrixCombo.setLayer(matrix_layer)
+        self.dialog.taOriginField.setField('orig_id')
+        self.dialog.taDestField.setField('dest_id')
+        self.dialog.taValueField.setField('demanda_h')
+        self.dialog._last_calib_factor = 2.0
+        self.dialog._update_traffic_tab_state()
+        self.dialog.last_message = None
+
+        with patch('desire_lines.traffic_panel.QFileDialog.getSaveFileName',
+                   return_value=('', '')), \
+             patch('desire_lines.traffic.calibration.escrever_matriz_od_csv') as mock_write:
+            self.dialog.export_calibrated_od()
+
+        mock_write.assert_not_called()
+        self.assertIsNone(self.dialog.last_message)
+
+    def test_d5_run_calibration_records_factor_and_enables_export(self):
+        """run_calibration bem-sucedida grava _last_calib_factor e habilita taExportCalibratedOd (D5)."""
+        from qgis.core import QgsProject, QgsVectorLayer
+
+        tmpdir = tempfile.mkdtemp()
+        gpkg_path = os.path.join(tmpdir, 'out.gpkg')
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(gpkg_path)
+
+        project = QgsProject.instance()
+        assign_layer = self._create_calib_assign_layer()
+        posts_layer = self._create_calib_posts_layer(count=750.0)
+        matrix_layer = self._create_od_matrix_layer([(1, 2, 100.0)])
+        project.addMapLayers([assign_layer, posts_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [assign_layer.id(), posts_layer.id(), matrix_layer.id()]))
+
+        self.dialog.taMatrixCombo.setLayer(matrix_layer)
+        self.dialog.taOriginField.setField('orig_id')
+        self.dialog.taDestField.setField('dest_id')
+        self.dialog.taValueField.setField('demanda_h')
+
+        self.dialog.taCalibAssignCombo.setLayer(assign_layer)
+        self.dialog.taCountsCombo.setLayer(posts_layer)
+        self.dialog.taCountField.setField('contagem')
+        self.dialog.taPostIdField.setField('posto_id')
+        self.dialog.taCalibFactor.setValue(1.5)
+
+        self.assertFalse(self.dialog.taExportCalibratedOd.isEnabled())
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            project.addMapLayers([lyr])
+            self.addCleanup(lambda: project.removeMapLayers([lyr.id()]))
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_calibration()
+
+        self.assertAlmostEqual(self.dialog._last_calib_factor, 1.5)
+        self.assertTrue(self.dialog.taExportCalibratedOd.isEnabled())
+
+    def test_d5_export_calibrated_od_io_error_pushes_critical(self):
+        """Erro de E/S ao gravar o CSV gera mensagem critical em vez de exceção silenciosa (D5)."""
+        from qgis.core import QgsProject
+
+        matrix_layer = self._create_od_matrix_layer([(1, 2, 100.0)])
+        project = QgsProject.instance()
+        project.addMapLayers([matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers([matrix_layer.id()]))
+
+        self.dialog.taMatrixCombo.setLayer(matrix_layer)
+        self.dialog.taOriginField.setField('orig_id')
+        self.dialog.taDestField.setField('dest_id')
+        self.dialog.taValueField.setField('demanda_h')
+        self.dialog._last_calib_factor = 1.5
+
+        with patch('desire_lines.traffic_panel.QFileDialog.getSaveFileName',
+                   return_value=('/nonexistent_dir_xyz/od.csv', 'CSV files (*.csv)')):
+            self.dialog.export_calibrated_od()
+
         self.assertEqual(self.dialog.last_message[0], 'critical')
 
 

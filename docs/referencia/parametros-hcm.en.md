@@ -173,7 +173,7 @@ To achieve high-fidelity capacity estimates in São Paulo state, we recommend au
 
 ### 4.1 Direct Field Mapping in the Interface (Decision D7)
 
-In the **Highway assignment** panel, on the **Capacity** tab, the parameter table provides a *Layer field* combobox allowing you to select any column from the road layer.
+In the **Highway assignment** panel, the parameter table is split between the **Capacity** tab (HCM parameters, 13 rows) and the **Assignment** tab (group *Assignment parameters (BPR, free flow and topology)*: FFS, BPR alpha and beta, `capacidade`, `tempo_livre`, and `mao_unica`). FFS appears in both (same value, mirrored), and both use the same four-column mechanics (*Value where there is no data* / *Fix* / *Layer field*) described in 4.1–4.3. Each table provides a *Layer field* combobox allowing you to select any column from the road layer.
 
 * **Mapping precedence (D4/D7)**: When the user selects a column in a parameter's combo, that field name is passed in the dictionary `field_map = {param_id: field_name}` to `params.resolve()`.
 * **Official identification**: Any value successfully read from the mapped column is recorded with provenance **`oficial`**, even if the field name differs from standard candidate names (e.g. `cap_veic_hora` or `t_zero`).
@@ -185,7 +185,7 @@ If no field is selected in the interface's combo, the plugin automatically inspe
 
 ### 4.3 Fixing and Global Values in the Interface (`usuario`)
 
-The parameter table offers two distinct modes of user intervention:
+Both tables offer two distinct modes of user intervention:
 
 * **Fix (*Fix*) column**: Ticking a parameter's checkbox (without a layer field mapped) marks the value as an *override* (cascade step 1). It takes precedence over layer attributes and complementary layers, applying the value across all segments with **`usuario`** provenance.
 * **Value where there is no data (*Value where there is no data*) column**: Without the *Fix* checkbox ticked, the entered value serves only as a residual fallback (cascade step 6) when neither the highway layer nor complementary layers provide data. If modified from factory defaults, it is recorded as **`usuario`**.
