@@ -10,6 +10,7 @@ Versão em português: [docs/changelog.md](docs/changelog.md).
 - Assignment tab: new "Assignment parameters" group with BPR alpha/beta, informed capacity, free-flow time and one-way (moved from the Capacity tab) and free-flow speed (FFS), which is now shown in both tabs and kept in sync. Values, field mapping and "Fix" behave as before.
 - Assignment tab: centroid connector speed and capacity are now user parameters (defaults 999 km/h and 999999 veh/h; previously fixed at 200 km/h and 99999 veh/h).
 - Calibration tab: new "Export calibrated OD matrix" button — writes the Assignment-tab OD matrix multiplied by the calibration factor to a CSV in the same long format.
+- Calibration tab: new "Estimate OD matrix (ODME)" — adjusts the Assignment-tab OD matrix to the traffic counts (Spiess gradient, re-assigning between rounds) and writes table matriz_od_odme plus layer alocacao_odme, reporting GEH/%RMSE before and after.
 
 ## 0.10.2
 

@@ -255,7 +255,7 @@ A notificação é exibida em verde (*success*) quando o critério oficial do DN
 
 O botão **Exportar matriz OD calibrada** ("Export calibrated OD matrix"), ao lado de **Calibrar**, grava a matriz OD já multiplicada pelo fator de calibração.
 
-* **O que é a matriz calibrada**: cada linha da matriz OD selecionada na aba Alocação, com a demanda multiplicada pelo *fator modelo → contagem* da última calibração bem-sucedida da sessão. A calibração **não estima** uma matriz (não há ODME): o resultado é a matriz × fator.
+* **O que é a matriz calibrada**: cada linha da matriz OD selecionada na aba Alocação, com a demanda multiplicada pelo *fator modelo → contagem* da última calibração bem-sucedida da sessão. O export **não estima** uma matriz: o resultado é a matriz × fator (um único fator global). Para ajustar cada célula individualmente, use o botão [Estimar matriz OD (ODME)](#estimacao-da-matriz-od-odme).
 * **Formato**: CSV em UTF-8, separador `,`, ponto decimal e demanda com 4 casas decimais, no mesmo formato longo da entrada. As três colunas têm exatamente os nomes dos campos escolhidos em *Origem*, *Destino* e *Demanda* da aba Alocação, de modo que o arquivo pode ser carregado de volta como matriz OD da aba Alocação sem remapear campos.
 * **Quando fica habilitado**: só depois de uma calibração terminar com sucesso **e** com a aba Alocação tendo uma matriz OD com Origem, Destino e Demanda escolhidos.
 * **Linhas ignoradas**: linhas com demanda nula ou não numérica são puladas e contadas na mensagem de sucesso, que informa o caminho do arquivo, o número de pares, o fator e as linhas ignoradas.
@@ -263,10 +263,34 @@ O botão **Exportar matriz OD calibrada** ("Export calibrated OD matrix"), ao la
 !!! warning "Com MSA ou Frank-Wolfe o volume não é proporcional à demanda"
     Nos métodos de equilíbrio os volumes alocados não são exatamente proporcionais à demanda. Rode a alocação de novo com a matriz exportada para conferir.
 
+### Estimação da matriz OD (ODME)
+
+O grupo *Estimação da matriz OD (ODME)* ("OD matrix estimation (ODME)") e o botão **Estimar matriz OD (ODME)** ("Estimate OD matrix (ODME)"), ao lado de **Calibrar** e **Exportar matriz OD calibrada**, ajustam **célula a célula** a matriz OD para que os volumes alocados se aproximem das contagens. O método é o gradiente multiplicativo de Spiess (1990), descrito em [Estimação da matriz OD por contagens](../referencia/metodos.md#75-estimacao-da-matriz-od-por-contagens-odme).
+
+* **Quando fica habilitado**: quando as entradas da aba Alocação estão preenchidas (as mesmas condições do botão *Alocar*: rede, centroides, matriz OD, campos Origem/Destino/Demanda, método etc.) **e** a camada de postos e o campo da contagem estão definidos. **Não** precisa da *Camada de alocação*: o ODME reconstrói a rede e aloca por conta própria, com todas as configurações da aba Alocação (método AoN/MSA/FW, iterações, conectores, parâmetros). Para casar os postos usa a *Distância máxima de casamento* e o *Campo de id do posto* da aba Calibração.
+* **Parâmetros**:
+
+| Campo | Faixa | Padrão | Descrição |
+|---|---|---|---|
+| *Iterações externas (realocação)* ("Outer iterations (re-assignment)") | 1–50 | 5 | Quantas vezes a matriz é realocada na rede. |
+| *Iterações de gradiente por alocação* ("Gradient iterations per assignment") | 1–100 | 10 | Passos de gradiente com os caminhos fixos, entre duas alocações. |
+
+* **Fator modelo → contagem (D3)**: o ODME trabalha em unidades do modelo. A meta de cada posto é `contagem / fator`, de modo que a matriz estimada **permanece na mesma unidade da matriz de entrada**. O GEH do relatório continua comparando modelado × fator com a contagem. Com fator = 1 o fator é transparente; ele precisa ser > 0.
+* **Postos excluídos**: postos `sem_link`, ou cujos arcos não estão no grafo atual, ficam de fora e são contados na mensagem.
+* **Saídas**, no GeoPackage de saída:
+    * camada **`alocacao_odme`**: alocação com a matriz estimada, com os mesmos campos e estilo de `alocacao_aon`/`msa`/`fw`; é selecionada automaticamente no combo *Camada de alocação* da aba Calibração;
+    * tabela **`matriz_od_odme`** (sem geometria), em formato longo, com colunas nomeadas exatamente como os campos Origem/Destino/Demanda escolhidos na aba Alocação. Só entram as linhas casadas: linhas com id desconhecido ou demanda inválida são omitidas e contadas na mensagem.
+* **Mensagem final**: `ODME (MÉTODO): n posto(s) (k excluído(s)) em N iteração(ões) externa(s) — %RMSE antes → depois · A x% → y% · A+B ... · viagens T0 → T1 (+d%) — Critério DNIT: atendido/não atendido`. Verde (*success*) se o critério DNIT é atendido, amarelo (*warning*) caso contrário.
+* **Como usar o resultado**: selecione `matriz_od_odme` no combo de matriz OD da aba Alocação (os campos mantêm os mesmos nomes), clique em **Alocar** e depois em **Calibrar** para conferir o GEH. Confira também a variação do total de viagens e as maiores mudanças de célula em relação à matriz original.
+* **Diferença para o export**: *Exportar matriz OD calibrada* multiplica a matriz por um único fator global (CSV); o ODME ajusta cada célula separadamente.
+
+!!! warning "O ODME ajusta a matriz às contagens"
+    Contagens ruins ou inconsistentes podem distorcer a estrutura da matriz original. Verifique sempre o total de viagens e as maiores variações antes de adotar a matriz estimada.
+
 ## O resultado
 
 Todas as camadas são gravadas no arquivo configurado em **GeoPackage de saída**:
-as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`**, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
+as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`**, a camada **`alocacao_odme`** e a tabela **`matriz_od_odme`** (geradas pelo botão *Estimar matriz OD (ODME)*), a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
 
 As camadas de arcos são estilizadas por **`vc`** em classes fixas de A a F (verde até
 0,35; roxo grosso acima de 1,00). Campos principais da alocação:

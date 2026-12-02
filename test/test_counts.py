@@ -336,3 +336,128 @@ class TestCasamentoPostos(unittest.TestCase):
                 for alias in node.names:
                     self.assertNotEqual(alias.name, 'QgsProject')
                     self.assertNotEqual(alias.name, 'iface')
+
+    def test_arc_ids_trechos_fw_bw_sobrepostos(self):
+        """Camada com arc_id/link_id/volume e trechos fw/bw sobrepostos devolve os dois arc_id."""
+        assign_layer = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=arc_id:string&field=link_id:string&field=volume:double',
+            'assign_arc_ids',
+            'memory',
+        )
+        pr_a = assign_layer.dataProvider()
+
+        f_fw = QgsFeature(assign_layer.fields())
+        f_fw.setGeometry(self.geom_line)
+        f_fw['arc_id'] = 'L1_fw'
+        f_fw['link_id'] = 'L1'
+        f_fw['volume'] = 300.0
+
+        f_bw = QgsFeature(assign_layer.fields())
+        f_bw.setGeometry(self.geom_line)
+        f_bw['arc_id'] = 'L1_bw'
+        f_bw['link_id'] = 'L1'
+        f_bw['volume'] = 200.0
+
+        # Outro link dentro de max_dist_m, mas mais distante do posto (não deve entrar)
+        geom_other = QgsGeometry.fromPolylineXY([
+            QgsPointXY(500000.0, 7400120.0),
+            QgsPointXY(501000.0, 7400120.0),
+        ])
+        f_other = QgsFeature(assign_layer.fields())
+        f_other.setGeometry(geom_other)
+        f_other['arc_id'] = 'L2_fw'
+        f_other['link_id'] = 'L2'
+        f_other['volume'] = 999.0
+
+        pr_a.addFeatures([f_fw, f_bw, f_other])
+        assign_layer.updateExtents()
+
+        posts_layer = _create_posts_layer('EPSG:31983')
+        pr_p = posts_layer.dataProvider()
+        p = QgsFeature(posts_layer.fields())
+        p.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500500.0, 7400050.0)))
+        p['contagem'] = 520.0
+        pr_p.addFeatures([p])
+        posts_layer.updateExtents()
+
+        resultados, n_invalidos = casar_postos(
+            assign_layer,
+            posts_layer,
+            count_field='contagem',
+        )
+
+        self.assertEqual(n_invalidos, 0)
+        self.assertEqual(len(resultados), 1)
+        r = resultados[0]
+        self.assertEqual(r['link_id'], 'L1')
+        self.assertEqual(r['modelado'], 500.0)
+        self.assertCountEqual(r['arc_ids'], ['L1_fw', 'L1_bw'])
+        self.assertTrue(all(isinstance(aid, str) for aid in r['arc_ids']))
+
+    def test_arc_ids_camada_sem_arc_id_retorna_lista_vazia(self):
+        """Camada de alocação sem campo arc_id devolve arc_ids == []."""
+        posts_layer = _create_posts_layer('EPSG:31983')
+        pr = posts_layer.dataProvider()
+
+        p = QgsFeature(posts_layer.fields())
+        p.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500500.0, 7400050.0)))
+        p['contagem'] = 520.0
+        pr.addFeatures([p])
+        posts_layer.updateExtents()
+
+        resultados, n_invalidos = casar_postos(
+            self.assign_layer,
+            posts_layer,
+            count_field='contagem',
+        )
+
+        self.assertEqual(n_invalidos, 0)
+        self.assertEqual(len(resultados), 1)
+        r = resultados[0]
+        self.assertEqual(r['faixa'], 'A')
+        self.assertEqual(r['arc_ids'], [])
+
+    def test_arc_ids_posto_longe_sem_link_retorna_lista_vazia(self):
+        """Posto além de max_dist_m devolve faixa='sem_link' e arc_ids == []."""
+        assign_layer = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=arc_id:string&field=link_id:string&field=volume:double',
+            'assign_arc_ids_far',
+            'memory',
+        )
+        pr_a = assign_layer.dataProvider()
+
+        f_fw = QgsFeature(assign_layer.fields())
+        f_fw.setGeometry(self.geom_line)
+        f_fw['arc_id'] = 'L1_fw'
+        f_fw['link_id'] = 'L1'
+        f_fw['volume'] = 300.0
+
+        f_bw = QgsFeature(assign_layer.fields())
+        f_bw.setGeometry(self.geom_line)
+        f_bw['arc_id'] = 'L1_bw'
+        f_bw['link_id'] = 'L1'
+        f_bw['volume'] = 200.0
+
+        pr_a.addFeatures([f_fw, f_bw])
+        assign_layer.updateExtents()
+
+        posts_layer = _create_posts_layer('EPSG:31983')
+        pr_p = posts_layer.dataProvider()
+        p = QgsFeature(posts_layer.fields())
+        p.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500500.0, 7400500.0)))
+        p['contagem'] = 520.0
+        pr_p.addFeatures([p])
+        posts_layer.updateExtents()
+
+        resultados, n_invalidos = casar_postos(
+            assign_layer,
+            posts_layer,
+            count_field='contagem',
+            max_dist_m=200.0,
+        )
+
+        self.assertEqual(n_invalidos, 0)
+        self.assertEqual(len(resultados), 1)
+        r = resultados[0]
+        self.assertEqual(r['faixa'], 'sem_link')
+        self.assertEqual(r['arc_ids'], [])

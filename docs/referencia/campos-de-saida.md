@@ -261,3 +261,26 @@ A camada de pontos `calibracao_geh` é configurada automaticamente com um render
 | **C** | `10 <= GEH < 12` | `#ff7f00` | Círculo laranja (3,0 mm) | **Divergência moderada**: alerta para checagem de parâmetros locais. |
 | **D** | `GEH >= 12` | `#d7191c` | Círculo vermelho (3,0 mm) | **Divergência acentuada**: ponto prioritário para calibração. |
 | **sem_link** | Sem link | `#808080` | Círculo cinza (3,0 mm) | **Sem trecho associado**: posto além da distância máxima configurada. |
+
+---
+
+## 8. Estimação da Matriz OD — ODME (Aba 4 — matriz_od_odme e alocacao_odme)
+
+Geradas pelo botão **Estimar matriz OD (ODME)** (*Estimate OD matrix (ODME)*) na aba Calibração. Ver o [guia](../guias/alocacao-rodovias.md#estimacao-da-matriz-od-odme) e o [método](metodos.md#75-estimacao-da-matriz-od-por-contagens-odme).
+
+### Tabela `matriz_od_odme`
+
+* **Tipo de Geometria:** nenhuma (tabela, formato longo), gravada no GeoPackage de saída.
+* **Linhas:** apenas os pares casados; linhas com id desconhecido ou demanda inválida ficam de fora e são contadas na mensagem.
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| *Origem* | Copiado da camada de entrada | Coluna com o **mesmo nome** do campo Origem escolhido na aba Alocação. |
+| *Destino* | Copiado da camada de entrada | Coluna com o **mesmo nome** do campo Destino escolhido na aba Alocação. |
+| *Demanda* | Decimal (`Double`) | Coluna com o **mesmo nome** do campo Demanda escolhido na aba Alocação; demanda estimada, na mesma unidade da matriz de entrada. |
+
+Por manter os nomes dos campos, a tabela pode ser selecionada diretamente como matriz OD na aba Alocação.
+
+### Camada `alocacao_odme`
+
+Alocação com a matriz estimada: mesma geometria (`LineString`), mesmos campos e mesmo estilo graduado por `vc` da [seção 5](#5-camada-de-alocacao-em-rodovias-reais-aba-4-aon-msa-fw). O campo `metodo` registra o método de alocação usado.

@@ -216,9 +216,44 @@ $$\%RMSE = 100 \times \frac{\sqrt{\frac{1}{n} \sum_{i=1}^n (M_i - C_i)^2}}{\frac
 
 where $n$ is the total number of posts matched to a road segment within the maximum snapping distance. Isolated posts (`faixa = 'sem_link'`) are excluded from $n$.
 
-### 7.5 What is NOT Done (Scope Limitations)
+### 7.5 OD matrix estimation from counts (ODME)
 
-To prevent methodological ambiguity, two key scope principles are emphasized:
+The **Estimate OD matrix (ODME)** button fits the OD matrix to the counts using the **Spiess (1990) multiplicative gradient**, in two levels (assignment × matrix adjustment).
 
-1. **No mathematical matrix adjustment (ODME)**: The plugin evaluates and checks the fit of the existing matrix assignment against field counts, but **does not perform reverse OD matrix estimation from counts** (*Origin-Destination Matrix Estimation* — ODME). Altering matrix cells to artificially force convergence must be performed in specialized external software if desired.
-2. **GEH measures goodness-of-fit, not a formal statistical test**: GEH is a heuristic and empirical metric standard in traffic engineering. It **does not constitute a formal statistical hypothesis test** (such as Chi-squared, ANOVA, or Student's $t$-test) and does not assume theoretical sampling distributions or probabilistic significance levels ($p$-value).
+**Objective function.** Minimize, over the posts $p$ with counts:
+
+$$Z = \tfrac{1}{2} \sum_p (v_p - \hat c_p)^2, \qquad v_p = \sum_{od} P_{od,p}\, t_{od}$$
+
+where $t_{od}$ is the demand of pair $od$, $P_{od,p}$ is the number of arcs of post $p$ used by the path of pair $od$, and $\hat c_p$ = count / factor (the fit is done in model units).
+
+**Gradient and update.**
+
+$$g_{od} = \sum_p P_{od,p}\,(v_p - \hat c_p), \qquad t_{od} \leftarrow t_{od}\,(1 - \lambda\, g_{od})$$
+
+**Optimal step.** With $v'_p = -\sum_{od} P_{od,p}\, t_{od}\, g_{od}$:
+
+$$\lambda^* = \frac{\sum_p v'_p\,(\hat c_p - v_p)}{\sum_p v'^2_p}, \qquad \lambda \le \frac{0.9}{\max(g_{od} > 0)}$$
+
+The cap ensures no cell goes to zero or negative. The inner loop stops if $\sum_p v'^2_p = 0$, if $\lambda^* \le 0$, or when the gradient-iterations count is reached.
+
+**Outer loop (bi-level).**
+
+1. The current matrix is assigned with the Assignment-tab method.
+2. With the final costs (free-flow $t_0$ for AoN; BPR at the final flows for MSA/FW), an AoN records each pair's path, giving $P$ (0/1 per path).
+3. The inner iterations run with $P$ fixed.
+4. The matrix is reassigned and the cycle repeats, up to the maximum outer iterations or until the relative %RMSE improvement falls below 0.1 %.
+
+**Limitations.**
+
+* Zero cells stay zero: the ODME does not create trips for pairs that the seed matrix does not have.
+* Pairs whose path crosses no post do not change.
+* Route proportions come from an AoN on equilibrium costs, which is an approximation (equilibrium splits a pair over several routes).
+* ODME fits the matrix to the counts and can distort the structure of the original matrix if counts are bad or inconsistent; check total trips and the largest variations.
+
+**Reference:** Spiess, H. (1990). *A gradient approach for the O-D matrix adjustment problem*. Centre de Recherche sur les Transports, Université de Montréal, publication 693.
+
+### 7.6 What is NOT Done (Scope Limitations)
+
+To prevent methodological ambiguity, one key scope principle is emphasized:
+
+* **GEH measures goodness-of-fit, not a formal statistical test**: GEH is a heuristic and empirical metric standard in traffic engineering. It **does not constitute a formal statistical hypothesis test** (such as Chi-squared, ANOVA, or Student's $t$-test) and does not assume theoretical sampling distributions or probabilistic significance levels ($p$-value).

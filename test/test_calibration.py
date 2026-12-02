@@ -15,6 +15,7 @@ from desire_lines.traffic.calibration import (
     DNIT_MIN_AB,
     geh,
     faixa_geh,
+    selecionar_no_posto,
     volume_no_posto,
     resumo,
     matriz_od_calibrada,
@@ -68,6 +69,42 @@ class TestFaixaGeh(unittest.TestCase):
         """Valores negativos levantam ValueError."""
         with self.assertRaises(ValueError):
             faixa_geh(-0.01)
+
+
+class TestSelecionarNoPosto(unittest.TestCase):
+    """Testes da seleção de índices de candidatos no posto (D4)."""
+
+    def test_lista_vazia_retorna_vazio(self):
+        """Lista vazia de candidatos retorna []."""
+        self.assertEqual(selecionar_no_posto([]), [])
+
+    def test_seleciona_fw_bw_mesmo_link_na_mesma_distancia(self):
+        """Seleciona fw e bw do mesmo link_id na mesma menor distância."""
+        candidatos = [
+            (10.0, 'link_A', 300.0),
+            (10.0, 'link_A', 250.0),
+        ]
+        self.assertEqual(selecionar_no_posto(candidatos, tol_m=1.0), [0, 1])
+
+    def test_exclui_outro_link_mais_distante(self):
+        """Exclui candidatos de outro link_id mais distantes (dentro ou fora de tol_m)."""
+        candidatos = [
+            (12.0, 'link_B', 800.0),   # outro link mais distante (fora de tol_m)
+            (10.0, 'link_A', 300.0),   # menor distância, fw
+            (10.5, 'link_C', 600.0),   # outro link mais distante (dentro de tol_m)
+            (10.0, 'link_A', 250.0),   # mesmo link na mesma distância, bw
+        ]
+        self.assertEqual(selecionar_no_posto(candidatos, tol_m=1.0), [1, 3])
+
+    def test_exclui_mesmo_link_alem_de_tol_m(self):
+        """Exclui candidatos do mesmo link_id cuja distância excede min_dist + tol_m."""
+        candidatos = [
+            (10.0, 'link_A', 300.0),   # menor distância
+            (11.0, 'link_A', 250.0),   # exatamente no limite tol_m=1.0 (incluído)
+            (11.01, 'link_A', 400.0),  # além de tol_m (excluído)
+            (15.0, 'link_A', 500.0),   # bem além de tol_m (excluído)
+        ]
+        self.assertEqual(selecionar_no_posto(candidatos, tol_m=1.0), [0, 1])
 
 
 class TestVolumeNoPosto(unittest.TestCase):

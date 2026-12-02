@@ -20,7 +20,7 @@ from qgis.core import (
     NULL,
 )
 
-from .calibration import geh, faixa_geh, volume_no_posto
+from .calibration import geh, faixa_geh, selecionar_no_posto, volume_no_posto
 
 
 def casar_postos(
@@ -59,6 +59,8 @@ def casar_postos(
                 - 'geh': estatística GEH (float, ou None se faixa == 'sem_link'),
                 - 'faixa': classificação GEH ('A', 'B', 'C', 'D' ou 'sem_link'),
                 - 'link_id': identificador do link associado (ou None se 'sem_link'),
+                - 'arc_ids': lista de arc_id (list[str]) dos trechos selecionados
+                  no posto ([] em 'sem_link' ou se a camada não tiver 'arc_id'),
                 - 'dist_m': distância em metros ao trecho (ou None se 'sem_link'),
                 - 'geometry': QgsGeometry do posto no CRS da alocação.
             - n_invalidos: quantidade de postos ignorados por contagem nula,
@@ -78,6 +80,7 @@ def casar_postos(
         raise ValueError(
             f"Camada de alocação não possui os campos obrigatórios: {', '.join(missing)}"
         )
+    has_arc_id = 'arc_id' in assign_fields
 
     if assign_layer.crs().isGeographic():
         raise RuntimeError(
@@ -128,8 +131,14 @@ def casar_postos(
         raw_link_id = feat['link_id']
         link_id = None if raw_link_id == NULL else raw_link_id
 
+        arc_id = None
+        if has_arc_id:
+            raw_arc_id = feat['arc_id']
+            if raw_arc_id is not None and raw_arc_id != NULL:
+                arc_id = str(raw_arc_id)
+
         fid = feat.id()
-        assign_features[fid] = (QgsGeometry(geom), link_id, vol)
+        assign_features[fid] = (QgsGeometry(geom), link_id, vol, arc_id)
         spatial_index.addFeature(feat)
 
     resultados = []
@@ -181,10 +190,10 @@ def casar_postos(
 
         candidatos = []
         for cand_fid in cand_fids:
-            arc_geom, arc_link_id, arc_vol = assign_features[cand_fid]
+            arc_geom, arc_link_id, arc_vol, arc_id = assign_features[cand_fid]
             dist = post_geom.distance(arc_geom)
             if dist <= max_dist_m:
-                candidatos.append((dist, arc_link_id, arc_vol))
+                candidatos.append((dist, arc_link_id, arc_vol, arc_id))
 
         if not candidatos:
             modelado = 0.0
@@ -193,11 +202,19 @@ def casar_postos(
             geh_val = None
             faixa = 'sem_link'
             link_id = None
+            arc_ids = []
             dist_m = None
         else:
             min_cand = min(candidatos, key=lambda c: c[0])
             dist_m = float(min_cand[0])
             link_id = min_cand[1]
+
+            sel_indices = selecionar_no_posto(candidatos, tol_m=1.0)
+            arc_ids = [
+                candidatos[i][3]
+                for i in sel_indices
+                if candidatos[i][3] is not None
+            ]
 
             raw_vol = volume_no_posto(candidatos, tol_m=1.0)
             modelado = float(raw_vol * fator_float)
@@ -216,6 +233,7 @@ def casar_postos(
             'geh': geh_val,
             'faixa': faixa,
             'link_id': link_id,
+            'arc_ids': arc_ids,
             'dist_m': dist_m,
             'geometry': post_geom,
         })

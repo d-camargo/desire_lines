@@ -80,6 +80,40 @@ def faixa_geh(g):
     return 'D'
 
 
+def selecionar_no_posto(candidatos, tol_m=1.0):
+    """Seleciona os índices dos trechos candidatos pertencentes ao posto.
+
+    Localiza o trecho com a menor distância ao posto e retorna os índices
+    das entradas pertencentes ao mesmo ``link_id`` cuja distância esteja
+    dentro de ``tol_m`` da menor distância encontrada. Essa seleção captura
+    os dois sentidos (fw + bw) do mesmo segmento viário e descarta trechos
+    de outros links ou candidatos do mesmo link em posições afastadas.
+
+    Args:
+        candidatos (sequence[tuple]): Sequência de tuplas cujo primeiro
+            elemento é ``dist_m`` (float) e o segundo é ``link_id``
+            (por exemplo, ``(dist_m, link_id, volume)``).
+        tol_m (float): Tolerância máxima em metros acima da menor distância
+            para considerar feições do mesmo link (padrão 1.0 m).
+
+    Returns:
+        list[int]: Índices dos candidatos selecionados na ordem de entrada
+        (``[]`` se não houver candidatos).
+    """
+    if not candidatos:
+        return []
+
+    min_cand = min(candidatos, key=lambda c: c[0])
+    min_dist = min_cand[0]
+    target_link_id = min_cand[1]
+
+    return [
+        i
+        for i, cand in enumerate(candidatos)
+        if cand[1] == target_link_id and (cand[0] - min_dist) <= tol_m
+    ]
+
+
 def volume_no_posto(candidatos, tol_m=1.0):
     """Calcula o volume modelado somado para um posto a partir dos trechos candidatos.
 
@@ -98,18 +132,15 @@ def volume_no_posto(candidatos, tol_m=1.0):
     Returns:
         float: Volume total somado no posto (0.0 se não houver candidatos).
     """
-    if not candidatos:
+    indices = selecionar_no_posto(candidatos, tol_m=tol_m)
+    if not indices:
         return 0.0
 
-    min_cand = min(candidatos, key=lambda c: c[0])
-    min_dist = min_cand[0]
-    target_link_id = min_cand[1]
-
     total_volume = 0.0
-    for dist_m, link_id, volume in candidatos:
-        if link_id == target_link_id and (dist_m - min_dist) <= tol_m:
-            if volume is not None:
-                total_volume += float(volume)
+    for i in indices:
+        volume = candidatos[i][2]
+        if volume is not None:
+            total_volume += float(volume)
 
     return float(total_volume)
 

@@ -329,7 +329,7 @@ The notification is shown in green (*success*) when the official DNIT criterion 
 
 The **Export calibrated OD matrix** button, next to **Calibrate**, writes the OD matrix already multiplied by the calibration factor.
 
-* **What the calibrated matrix is**: each row of the OD matrix selected in the Assignment tab, with the demand multiplied by the *Model → count factor* from the last successful calibration of the session. The calibration does **not** estimate a matrix (no ODME): the result is the matrix × factor.
+* **What the calibrated matrix is**: each row of the OD matrix selected in the Assignment tab, with the demand multiplied by the *Model → count factor* from the last successful calibration of the session. The export does **not** estimate a matrix: the result is the matrix × factor (a single global factor). To adjust each cell individually, use the [Estimate OD matrix (ODME)](#od-matrix-estimation-odme) button.
 * **Format**: CSV, UTF-8, `,` separator, decimal point, and demand with 4 decimals, in the same long format as the input. The three columns are named exactly as the fields chosen in *Origin*, *Destination*, and *Demand* of the Assignment tab, so the file can be loaded back as the Assignment-tab OD matrix without remapping fields.
 * **When it is enabled**: only after a calibration finishes successfully **and** the Assignment tab has an OD matrix with Origin, Destination, and Demand fields chosen.
 * **Ignored rows**: rows with null or non-numeric demand are skipped and counted in the success message, which reports the file path, the number of pairs, the factor, and the ignored rows.
@@ -337,10 +337,34 @@ The **Export calibrated OD matrix** button, next to **Calibrate**, writes the OD
 !!! warning "With MSA or Frank-Wolfe the volumes are not proportional to demand"
     With the equilibrium methods the assigned volumes are not exactly proportional to demand. Re-run the assignment with the exported matrix to check.
 
+### OD matrix estimation (ODME)
+
+The *OD matrix estimation (ODME)* group and the **Estimate OD matrix (ODME)** button, next to **Calibrate** and **Export calibrated OD matrix**, adjust the OD matrix **cell by cell** so the assigned volumes approach the counts. The method is Spiess's (1990) multiplicative gradient, described in [OD matrix estimation from counts](../referencia/metodos.en.md#75-od-matrix-estimation-from-counts-odme).
+
+* **When it is enabled**: when the Assignment-tab inputs are set (the same conditions as the *Assign* button: network, centroids, OD matrix, Origin/Destination/Demand fields, method, etc.) **and** the count posts layer and count field are set. It does **not** need the *Assignment layer*: ODME rebuilds the network and assigns on its own, using all Assignment-tab settings (AoN/MSA/FW method, iterations, connectors, parameters). To match posts it uses the Calibration tab's *Max. snapping distance* and *Post id field*.
+* **Parameters**:
+
+| Field | Range | Default | Description |
+|---|---|---|---|
+| *Outer iterations (re-assignment)* | 1–50 | 5 | How many times the matrix is re-assigned on the network. |
+| *Gradient iterations per assignment* | 1–100 | 10 | Gradient steps with fixed paths, between two assignments. |
+
+* **Model → count factor (D3)**: ODME works in model units. The target of each post is `count / factor`, so the estimated matrix **stays in the same unit as the input matrix**. The GEH in the report still compares modeled × factor against the count. With factor = 1 the factor is transparent; it must be > 0.
+* **Excluded posts**: `sem_link` posts, or posts whose arcs are not in the current graph, are left out and counted in the message.
+* **Outputs**, in the output GeoPackage:
+    * layer **`alocacao_odme`**: assignment with the estimated matrix, with the same fields and style as `alocacao_aon`/`msa`/`fw`; it is auto-selected in the Calibration tab's *Assignment layer* combo;
+    * table **`matriz_od_odme`** (no geometry), in long format, with columns named exactly as the Origin/Destination/Demand fields chosen in the Assignment tab. Only matched rows are written: rows with unknown ids or invalid demand are left out and counted in the message.
+* **Final message**: `ODME (METHOD): n post(s) (k excluded) in N outer iteration(s) — %RMSE before → after · A x% → y% · A+B ... · trips T0 → T1 (+d%) — DNIT criterion: met/not met`. Green (*success*) if the DNIT criterion is met, yellow (*warning*) otherwise.
+* **How to use the result**: select `matriz_od_odme` in the Assignment tab's OD matrix combo (the fields keep the same names), click **Assign**, then **Calibrate** to check the GEH. Also check the total trips variation and the largest cell changes against the original matrix.
+* **Difference from the export**: *Export calibrated OD matrix* multiplies the matrix by a single global factor (CSV); ODME adjusts each cell separately.
+
+!!! warning "ODME fits the matrix to the counts"
+    Bad or inconsistent counts can distort the structure of the original matrix. Always check total trips and the largest variations before adopting the estimated matrix.
+
 ## The result
 
 All layers are saved in the file configured in **Output GeoPackage**:
-the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`**, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
+the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`**, the **`alocacao_odme`** layer and the **`matriz_od_odme`** table (generated via the *Estimate OD matrix (ODME)* button), the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
 
 The arc layers are styled by **`vc`** in fixed classes from A to F (green up to
 0.35; thick purple above 1.00). Main assignment fields:

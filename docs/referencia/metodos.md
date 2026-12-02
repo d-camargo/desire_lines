@@ -216,9 +216,44 @@ $$\%RMSE = 100 \times \frac{\sqrt{\frac{1}{n} \sum_{i=1}^n (M_i - C_i)^2}}{\frac
 
 em que $n$ é o total de postos com trecho viário associado dentro da distância máxima de casamento. Postos isolados (`faixa = 'sem_link'`) não entram no cômputo de $n$.
 
-### 7.5 O que NÃO é feito (Limitações de Escopo)
+### 7.5 Estimação da matriz OD por contagens (ODME)
 
-Para evitar ambiguidades metodológicas, destacam-se duas premissas fundamentais do escopo:
+O botão **Estimar matriz OD (ODME)** ajusta a matriz OD às contagens pelo **gradiente multiplicativo de Spiess (1990)**, em dois níveis (alocação × ajuste da matriz).
 
-1. **Sem ajuste matemático de matriz (ODME)**: O plugin realiza o diagnóstico e a verificação da aderência da alocação da matriz existente em relação às contagens de campo, mas **não executa estimação/ajuste reverso de matriz OD por contagens** (*Origin-Destination Matrix Estimation* — ODME). A alteração matemática de células da matriz para forçar convergência artificial deve ser realizada em ferramentas especializadas caso desejado pelo analista.
-2. **O GEH mede aderência, não é teste estatístico formal**: O GEH é uma métrica heurística e empírica consagrada na engenharia de tráfego. Ele **não constitui um teste estatístico de hipóteses** (como qui-quadrado, ANOVA ou teste $t$ de Student) e não estabelece distribuições amostrais teóricas ou níveis de significância probabilística ($p$-valor).
+**Função objetivo.** Minimiza-se, sobre os postos $p$ com contagem:
+
+$$Z = \tfrac{1}{2} \sum_p (v_p - \hat c_p)^2, \qquad v_p = \sum_{od} P_{od,p}\, t_{od}$$
+
+em que $t_{od}$ é a demanda do par $od$, $P_{od,p}$ é o número de arcos do posto $p$ usados pelo caminho do par $od$ e $\hat c_p$ = contagem / fator (o ajuste ocorre em unidades do modelo).
+
+**Gradiente e atualização.**
+
+$$g_{od} = \sum_p P_{od,p}\,(v_p - \hat c_p), \qquad t_{od} \leftarrow t_{od}\,(1 - \lambda\, g_{od})$$
+
+**Passo ótimo.** Com $v'_p = -\sum_{od} P_{od,p}\, t_{od}\, g_{od}$:
+
+$$\lambda^* = \frac{\sum_p v'_p\,(\hat c_p - v_p)}{\sum_p v'^2_p}, \qquad \lambda \le \frac{0{,}9}{\max(g_{od} > 0)}$$
+
+O teto garante que nenhuma célula chegue a zero ou fique negativa. O laço interno para se $\sum_p v'^2_p = 0$, se $\lambda^* \le 0$ ou ao atingir o número de iterações de gradiente.
+
+**Laço externo (bi-nível).**
+
+1. Aloca-se a matriz atual com o método da aba Alocação.
+2. Com os custos finais (fluxo livre $t_0$ no AoN; BPR nos fluxos finais no MSA/FW), roda-se um AoN que registra o caminho de cada par, obtendo $P$ (0/1 por caminho).
+3. Executam-se as iterações internas com $P$ fixo.
+4. Realoca-se e repete-se, até o máximo de iterações externas ou até a melhora relativa do %RMSE ficar abaixo de 0,1 %.
+
+**Limitações.**
+
+* Células zero continuam zero: o ODME não cria viagens em pares que a matriz semente não tem.
+* Pares cujo caminho não cruza nenhum posto não mudam.
+* As proporções de rota vêm de um AoN sobre custos de equilíbrio, o que é uma aproximação (o equilíbrio divide um par entre várias rotas).
+* O ODME ajusta a matriz às contagens e pode distorcer a estrutura da matriz original se as contagens forem ruins ou inconsistentes; confira o total de viagens e as maiores variações.
+
+**Referência:** Spiess, H. (1990). *A gradient approach for the O-D matrix adjustment problem*. Centre de Recherche sur les Transports, Université de Montréal, publicação 693.
+
+### 7.6 O que NÃO é feito (Limitações de Escopo)
+
+Para evitar ambiguidades metodológicas, destaca-se uma premissa fundamental do escopo:
+
+* **O GEH mede aderência, não é teste estatístico formal**: O GEH é uma métrica heurística e empírica consagrada na engenharia de tráfego. Ele **não constitui um teste estatístico de hipóteses** (como qui-quadrado, ANOVA ou teste $t$ de Student) e não estabelece distribuições amostrais teóricas ou níveis de significância probabilística ($p$-valor).

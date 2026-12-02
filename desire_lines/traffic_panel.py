@@ -7,12 +7,15 @@ from qgis.core import (
     Qgis,
     QgsApplication,
     QgsCoordinateTransform,
+    QgsFeature,
+    QgsField,
     QgsFieldProxyModel,
     QgsMapLayerProxyModel,
     QgsMessageLog,
     QgsPointXY,
     QgsProject,
     QgsRectangle,
+    QgsVectorLayer,
 )
 from qgis.gui import QgsFieldComboBox, QgsFileWidget, QgsDockWidget
 from qgis.utils import iface
@@ -30,6 +33,7 @@ try:
         counts,
         calibration,
         complemento,
+        odme,
     )
 except ImportError:
     import aon, ui_common
@@ -44,6 +48,7 @@ except ImportError:
         counts,
         calibration,
         complemento,
+        odme,
     )
 
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
@@ -77,6 +82,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taRunAssign.clicked.connect(self.run_assignment)
         self.taRunCalibration.clicked.connect(self.run_calibration)
         self.taExportCalibratedOd.clicked.connect(self.export_calibrated_od)
+        self.taRunOdme.clicked.connect(self.run_odme)
         self.taDownloadNetwork.clicked.connect(self.run_download)
         for radio in (self.taNetFromLayer, self.taNetFromGisbr):
             radio.toggled.connect(self._update_traffic_tab_state)
@@ -507,19 +513,24 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         # D1: the runs work on the selected layer only — no layer, no run.
         network_ready = bool(self.taNetworkCombo.currentLayer())
         self.taRunCapacity.setEnabled(network_ready)
-        self.taRunAssign.setEnabled(network_ready and bool(
+        assign_ready = network_ready and bool(
             self.taMatrixCombo.currentLayer()
             and self.taCentroidsCombo.currentLayer()
             and self.taOriginField.currentField()
             and self.taDestField.currentField()
             and self.taValueField.currentField()
             and self.taZoneIdField.currentField()
-        ))
+        )
+        self.taRunAssign.setEnabled(assign_ready)
+        counts_ready = bool(
+            self.taCountsCombo.currentLayer()
+            and self.taCountField.currentField()
+        )
         self.taRunCalibration.setEnabled(bool(
             self.taCalibAssignCombo.currentLayer()
-            and self.taCountsCombo.currentLayer()
-            and self.taCountField.currentField()
+            and counts_ready
         ))
+        self.taRunOdme.setEnabled(assign_ready and counts_ready)
         self.taExportCalibratedOd.setEnabled(bool(
             self._last_calib_factor is not None
             and self.taMatrixCombo.currentLayer()
@@ -872,24 +883,33 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         return graph.build_graph(all_arcs), all_arcs, zone_node, unconnected
 
     def read_od_pairs(self, od_matrix, zone_node,
-                      origin_field=None, dest_field=None, value_field=None):
+                      origin_field=None, dest_field=None, value_field=None,
+                      with_ids=False):
         """Read the OD matrix into ``(origin node, dest node, demand)`` triples.
 
         Rows whose zone ids have no connected centroid, or whose demand is not
         a number, are counted as unmatched instead of aborting the run.
 
+        Args:
+            with_ids (bool): When True, also return a parallel list of
+                ``(orig_id, dest_id)`` tuples with the original zone ids read
+                from the matrix rows.
+
         Returns:
-            tuple: ``(od_pairs, unmatched)``.
+            tuple: ``(od_pairs, unmatched)`` when ``with_ids`` is False, or
+            ``(od_pairs, unmatched, od_ids)`` when ``with_ids`` is True.
         """
         if od_matrix is None:
-            return [], 0
+            return ([], 0, []) if with_ids else ([], 0)
         rows = (od_matrix.getFeatures() if hasattr(od_matrix, 'getFeatures')
                 else od_matrix)
 
-        od_pairs, unmatched = [], 0
+        od_pairs, od_ids, unmatched = [], [], 0
         for row in rows:
-            o_node = zone_node.get(self._zone_key(row[origin_field]))
-            d_node = zone_node.get(self._zone_key(row[dest_field]))
+            o_raw = row[origin_field]
+            d_raw = row[dest_field]
+            o_node = zone_node.get(self._zone_key(o_raw))
+            d_node = zone_node.get(self._zone_key(d_raw))
             if o_node is None or d_node is None:
                 unmatched += 1
                 continue
@@ -899,6 +919,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 unmatched += 1
                 continue
             od_pairs.append((o_node, d_node, demand))
+            if with_ids:
+                od_ids.append((o_raw, d_raw))
+        if with_ids:
+            return od_pairs, unmatched, od_ids
         return od_pairs, unmatched
 
     def _traffic_bbox(self, centroids, buffer_m):
@@ -927,11 +951,13 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         return gisbr_bridge.extensao_recorte(
             tipo, self.taRecorte.currentData()), 'EPSG:4674'
 
-    def _publish_traffic_layer(self, arcs, flows, stats, crs, table):
+    def _publish_traffic_layer(self, arcs, flows, stats, crs, table=None,
+                               layer_name=None):
         """Write the arcs+flows layer to the output GeoPackage and style it by v/c."""
+        target = layer_name if layer_name is not None else table
         mem = outputs.flows_to_layer(
-            arcs, flows, stats=stats, crs=crs, layer_name=table)
-        out_layer = self._write_layer_to_gpkg(mem, table or mem.name())
+            arcs, flows, stats=stats, crs=crs, layer_name=target)
+        out_layer = self._write_layer_to_gpkg(mem, target or mem.name())
         if out_layer:
             outputs.apply_vc_style(out_layer)
         return out_layer
@@ -1157,6 +1183,87 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 len(arcs), self._provenance_note(arcs)),
             level='success')
 
+    def _prepare_assignment(self, with_ids=False):
+        """Build the traffic network and read OD pairs from the Assignment tab (D5).
+
+        Pushes the same critical messages and returns ``None`` on any missing
+        or incompatible input (empty centroids, invalid/unconnected network,
+        or no matching OD pairs).
+
+        Args:
+            with_ids (bool): When True, also return the parallel list of
+                original ``(orig_id, dest_id)`` tuples from ``read_od_pairs``.
+
+        Returns:
+            tuple | None: ``(graph, arcs, zone_node, od_pairs, unmatched)``
+            when ``with_ids`` is False, or
+            ``(graph, arcs, zone_node, od_pairs, unmatched, od_ids)`` when
+            ``with_ids`` is True; ``None`` if preparation aborted early.
+        """
+        road_layer = self.taNetworkCombo.currentLayer()
+        cent_layer = self.taCentroidsCombo.currentLayer()
+        max_dist_m = self.taMaxDist.value()
+
+        centroids, zone_keys = (
+            self._traffic_centroid_points(
+                cent_layer, self.taZoneIdField.currentField())
+            if cent_layer is not None else ([], [])
+        )
+        if not centroids:
+            self._push_message(
+                self.tr('The centroids layer has no usable geometry.'),
+                level='critical')
+            return None
+
+        # D4: the clipping box is built from the centroids only after they
+        # are in the metric working CRS (buffer in real metres).
+        clip_buffer_m = max_dist_m
+
+        g, arcs, zone_node, _unconnected = self.build_traffic_network(
+            road_layer=road_layer,
+            centroids=centroids,
+            zone_keys=zone_keys,
+            overrides=self._traffic_overrides(),
+            field_map=self._traffic_field_map(),
+            defaults=self._traffic_defaults(),
+            max_dist_m=max_dist_m,
+            id_field=self.taIdField.currentField() or None,
+            crs=(road_layer.crs() if road_layer is not None
+                 else cent_layer.crs()),
+            centroids_crs=cent_layer.crs(),
+            clip_buffer_m=clip_buffer_m,
+            compl_layer=self.taComplCombo.currentLayer(),
+            compl_max_dist_m=self.taComplMaxDist.value(),
+            connector_ffs_kmh=self.taConnSpeed.value(),
+            connector_capacity_vph=self.taConnCapacity.value(),
+        )
+        if g is None or not zone_node:
+            return None
+
+        if with_ids:
+            od_pairs, unmatched, od_ids = self.read_od_pairs(
+                self.taMatrixCombo.currentLayer(), zone_node,
+                origin_field=self.taOriginField.currentField(),
+                dest_field=self.taDestField.currentField(),
+                value_field=self.taValueField.currentField(),
+                with_ids=True)
+        else:
+            od_pairs, unmatched = self.read_od_pairs(
+                self.taMatrixCombo.currentLayer(), zone_node,
+                origin_field=self.taOriginField.currentField(),
+                dest_field=self.taDestField.currentField(),
+                value_field=self.taValueField.currentField())
+        if not od_pairs:
+            self._push_message(
+                self.tr('No OD pair matches the connected centroids. Check '
+                        'that Origin, Destination and Traffic id use the '
+                        'same id scheme.'), level='critical')
+            return None
+
+        if with_ids:
+            return g, arcs, zone_node, od_pairs, unmatched, od_ids
+        return g, arcs, zone_node, od_pairs, unmatched
+
     def run_assignment(self):
         """"Assign": build the network, run AoN or MSA/BPR and publish the flows.
 
@@ -1166,60 +1273,19 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         — 'n/a' under AoN, where capacity never fed back into cost, so v/c
         above 1 means overload rather than equilibrium.
         """
-        road_layer = self.taNetworkCombo.currentLayer()
-        cent_layer = self.taCentroidsCombo.currentLayer()
         method = self._traffic_method()
-        max_dist_m = self.taMaxDist.value()
 
-        centroids, zone_keys = self._traffic_centroid_points(
-            cent_layer, self.taZoneIdField.currentField())
-        if not centroids:
-            self._push_message(
-                self.tr('The centroids layer has no usable geometry.'),
-                level='critical')
-            return
-
-        # D4: the clipping box is built from the centroids only after they
-        # are in the metric working CRS (buffer in real metres).
-        bbox = None
-        clip_buffer_m = max_dist_m
-
-        progress = self._push_progress(
-            self.tr('Assigning traffic ({})…').format(method.upper()))
+        progress = (
+            self._push_progress(
+                self.tr('Assigning traffic ({})…').format(method.upper()))
+            if iface is not None else None
+        )
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            g, arcs, zone_node, _unconnected = self.build_traffic_network(
-                road_layer=road_layer,
-                centroids=centroids,
-                zone_keys=zone_keys,
-                overrides=self._traffic_overrides(),
-                field_map=self._traffic_field_map(),
-                defaults=self._traffic_defaults(),
-                max_dist_m=max_dist_m,
-                id_field=self.taIdField.currentField() or None,
-                crs=(road_layer.crs() if road_layer is not None
-                     else cent_layer.crs()),
-                centroids_crs=cent_layer.crs(),
-                clip_buffer_m=clip_buffer_m,
-                compl_layer=self.taComplCombo.currentLayer(),
-                compl_max_dist_m=self.taComplMaxDist.value(),
-                connector_ffs_kmh=self.taConnSpeed.value(),
-                connector_capacity_vph=self.taConnCapacity.value(),
-            )
-            if g is None or not zone_node:
+            prepared = self._prepare_assignment()
+            if prepared is None:
                 return
-
-            od_pairs, unmatched = self.read_od_pairs(
-                self.taMatrixCombo.currentLayer(), zone_node,
-                origin_field=self.taOriginField.currentField(),
-                dest_field=self.taDestField.currentField(),
-                value_field=self.taValueField.currentField())
-            if not od_pairs:
-                self._push_message(
-                    self.tr('No OD pair matches the connected centroids. Check '
-                            'that Origin, Destination and Traffic id use the '
-                            'same id scheme.'), level='critical')
-                return
+            g, arcs, _zone_node, od_pairs, unmatched = prepared
 
             flows, _history, stats = assignment.assign(
                 g, arcs, od_pairs, method=method,
@@ -1236,7 +1302,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return
         finally:
             QApplication.restoreOverrideCursor()
-            iface.messageBar().popWidget(progress)
+            if iface is not None and progress is not None:
+                iface.messageBar().popWidget(progress)
 
         notes = [self._provenance_note(arcs)]
         if stats['gap'] is None:
@@ -1400,3 +1467,286 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 '{} row(s) ignored (null or non-numeric demand)'
             ).format(ignored)
         self._push_message(msg, level='success')
+
+    @staticmethod
+    def _clone_od_field(src_layer, field_name):
+        """Clone a QgsField (name and type) from ``src_layer`` (Qt5/Qt6 safe)."""
+        if src_layer is not None:
+            idx = src_layer.fields().indexFromName(field_name)
+            if idx >= 0:
+                return QgsField(src_layer.fields().at(idx))
+        return outputs._create_field(field_name, 'string')
+
+    @classmethod
+    def _build_odme_matrix_layer(
+        cls,
+        matrix_layer,
+        origin_field,
+        dest_field,
+        value_field,
+        od_ids,
+        demands,
+        layer_name='matriz_od_odme',
+    ):
+        """Build a no-geometry memory table for the ODME-estimated OD matrix (D5).
+
+        Origin and destination field names and types are copied from
+        ``matrix_layer``; the demand field keeps ``value_field`` as ``double``.
+        Only matched rows (parallel ``od_ids`` and ``demands``) are populated.
+        """
+        layer = QgsVectorLayer('None', layer_name, 'memory')
+        provider = layer.dataProvider()
+        fields = [
+            cls._clone_od_field(matrix_layer, origin_field),
+            cls._clone_od_field(matrix_layer, dest_field),
+            outputs._create_field(value_field, 'double'),
+        ]
+        provider.addAttributes(fields)
+        layer.updateFields()
+
+        layer_fields = layer.fields()
+        features = []
+        for (orig_id, dest_id), demand in zip(od_ids, demands):
+            feat = QgsFeature(layer_fields)
+            feat.setAttributes([orig_id, dest_id, float(demand)])
+            features.append(feat)
+        if features:
+            provider.addFeatures(features)
+        return layer
+
+    @staticmethod
+    def _odme_post_summary(flows, postos_arcos, contagens, fator):
+        """Compute GEH/%RMSE/DNIT summary on the matched ODME posts (D3, D5)."""
+        rows = []
+        for arcos_posto, contagem in zip(postos_arcos, contagens):
+            modelado = max(0.0, sum(flows[i] for i in arcos_posto) * fator)
+            g_val = calibration.geh(modelado, contagem)
+            rows.append({
+                'contagem': contagem,
+                'modelado': modelado,
+                'geh': g_val,
+                'faixa': calibration.faixa_geh(g_val),
+            })
+        return calibration.resumo(rows)
+
+    def run_odme(self):
+        """Estimate the OD matrix from traffic counts via bi-level Spiess ODME (D3, D5)."""
+        method = self._traffic_method()
+        max_iter = self.taMaxIter.value()
+        gap_tol = self.taGapTol.value()
+        matrix_layer = self.taMatrixCombo.currentLayer()
+        origin_field = self.taOriginField.currentField()
+        dest_field = self.taDestField.currentField()
+        value_field = self.taValueField.currentField()
+
+        posts_layer = self.taCountsCombo.currentLayer()
+        count_field = self.taCountField.currentField()
+        post_id_field = self.taPostIdField.currentField() or None
+        max_dist_m = self.taCalibMaxDist.value()
+        fator = self.taCalibFactor.value()
+        max_outer = self.taOdmeOuterIter.value()
+        max_inner = self.taOdmeInnerIter.value()
+
+        if fator <= 0.0:
+            self._push_message(
+                self.tr('Model → count factor must be positive.'),
+                level='critical',
+            )
+            return
+
+        progress = (
+            self._push_progress(self.tr('Estimating OD matrix (ODME)…'))
+            if iface is not None and iface.messageBar() is not None else None
+        )
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            # 1. Build network and read OD pairs + original zone ids
+            prepared = self._prepare_assignment(with_ids=True)
+            if prepared is None:
+                return
+            g, arcs, _zone_node, od_pairs, unmatched, od_ids = prepared
+
+            # 2. Initial assignment + in-memory layer (not written to GPKG)
+            assign_kwargs = {'max_iter': max_iter, 'gap_tol': gap_tol}
+            flows_before, _history_init, stats_init = assignment.assign(
+                g, arcs, od_pairs, method=method, **assign_kwargs
+            )
+            mem_init_layer = outputs.flows_to_layer(
+                arcs, flows_before, stats=stats_init, crs=self.traffic_crs
+            )
+
+            # 3. Match count posts on the initial layer with fator=1 to get arc_ids
+            try:
+                resultados_init, n_invalidos = counts.casar_postos(
+                    assign_layer=mem_init_layer,
+                    posts_layer=posts_layer,
+                    count_field=count_field,
+                    id_field=post_id_field,
+                    max_dist_m=max_dist_m,
+                    fator=1.0,
+                    transform_context=QgsProject.instance().transformContext(),
+                )
+            except (ValueError, RuntimeError) as err:
+                self._push_message(str(err), level='critical')
+                return
+
+            if not resultados_init:
+                self._push_message(
+                    self.tr('No valid count posts found.'), level='critical'
+                )
+                return
+
+            # 4. Build postos_arcos and targets in model units (D3, D4)
+            arc_idx_by_id = {str(arc.arc_id): i for i, arc in enumerate(arcs)}
+            postos_arcos = []
+            alvos = []
+            contagens_usadas = []
+            for r in resultados_init:
+                if r.get('faixa') == 'sem_link':
+                    continue
+                indices = {
+                    arc_idx_by_id[aid]
+                    for aid in (r.get('arc_ids') or [])
+                    if aid in arc_idx_by_id
+                }
+                if not indices:
+                    continue
+                contagem = float(r['contagem'])
+                postos_arcos.append(indices)
+                alvos.append(contagem / fator)
+                contagens_usadas.append(contagem)
+
+            if not postos_arcos:
+                self._push_message(
+                    self.tr(
+                        'No count post matched the highway network within {:.0f} m.'
+                    ).format(max_dist_m),
+                    level='critical',
+                )
+                return
+
+            # 5. Run bi-level Spiess ODME
+            od_est, flows_after, hist_odme, stats_final = odme.estimar_matriz(
+                g,
+                arcs,
+                od_pairs,
+                postos_arcos,
+                alvos,
+                method=method,
+                max_outer=max_outer,
+                max_inner=max_inner,
+                assign_kwargs=assign_kwargs,
+                progress=lambda _k, _m: QApplication.processEvents(),
+            )
+
+            # 6. Publish final assigned layer as alocacao_odme and point combo to it
+            assigned_layer = self._publish_traffic_layer(
+                arcs,
+                flows_after,
+                stats_final,
+                self.traffic_crs,
+                layer_name='alocacao_odme',
+            )
+            if assigned_layer is not None:
+                self.taCalibAssignCombo.setLayer(assigned_layer)
+
+            # 7. Write estimated OD matrix table matriz_od_odme to GPKG
+            od_demands = [dem for _o, _d, dem in od_est]
+            od_mem_layer = self._build_odme_matrix_layer(
+                matrix_layer,
+                origin_field,
+                dest_field,
+                value_field,
+                od_ids,
+                od_demands,
+                layer_name='matriz_od_odme',
+            )
+            self._write_layer_to_gpkg(od_mem_layer, 'matriz_od_odme')
+        except Exception as err:
+            self._push_message(
+                self.tr('ODME failed: {}').format(err), level='critical'
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+            if (iface is not None and progress is not None
+                    and iface.messageBar() is not None):
+                iface.messageBar().popWidget(progress)
+
+        # 8. Final report: before -> after GEH/%RMSE/DNIT and trip totals
+        resumo_before = self._odme_post_summary(
+            flows_before, postos_arcos, contagens_usadas, fator
+        )
+        resumo_after = self._odme_post_summary(
+            flows_after, postos_arcos, contagens_usadas, fator
+        )
+        n_used = len(postos_arcos)
+        n_excluded = (len(resultados_init) - n_used) + n_invalidos
+        n_outer = len(hist_odme)
+
+        rmse_before_str = (
+            f"{resumo_before['rmse_pct']:.1f}%"
+            if resumo_before['rmse_pct'] is not None else 'n/a'
+        )
+        rmse_after_str = (
+            f"{resumo_after['rmse_pct']:.1f}%"
+            if resumo_after['rmse_pct'] is not None else 'n/a'
+        )
+        a_before = resumo_before['pct_a'] * 100.0
+        a_after = resumo_after['pct_a'] * 100.0
+        ab_before = resumo_before['pct_ab'] * 100.0
+        ab_after = resumo_after['pct_ab'] * 100.0
+        trips_before = sum(dem for _o, _d, dem in od_pairs)
+        trips_after = sum(dem for _o, _d, dem in od_est)
+        trips_delta_str = (
+            f" ({(trips_after - trips_before) / trips_before * 100.0:+.1f}%)"
+            if trips_before > 0.0 else ''
+        )
+        excluded_str = (
+            self.tr(' ({} excluded)').format(n_excluded)
+            if n_excluded else ''
+        )
+        unmatched_str = (
+            '; ' + self.tr(
+                '{} matrix rows ignored (unknown ids or invalid demand)'
+            ).format(unmatched)
+            if unmatched else ''
+        )
+        dnit_status = (
+            self.tr('met') if resumo_after['atende_dnit'] else self.tr('not met')
+        )
+        level = 'success' if resumo_after['atende_dnit'] else 'warning'
+
+        msg = self.tr(
+            'ODME ({method}): {n_used} post(s){excluded} in {n_outer} outer iteration(s) — '
+            '%RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · '
+            'A+B {ab_b:.1f}% → {ab_a:.1f}% · '
+            'trips {t_b:.1f} → {t_a:.1f}{t_delta} — '
+            'DNIT criterion: {status}{unmatched}'
+        ).format(
+            method=method.upper(),
+            n_used=n_used,
+            excluded=excluded_str,
+            n_outer=n_outer,
+            rmse_b=rmse_before_str,
+            rmse_a=rmse_after_str,
+            a_b=a_before,
+            a_a=a_after,
+            ab_b=ab_before,
+            ab_a=ab_after,
+            t_b=trips_before,
+            t_a=trips_after,
+            t_delta=trips_delta_str,
+            status=dnit_status,
+            unmatched=unmatched_str,
+        )
+        self._push_message(msg, level=level)
+
+        if n_invalidos:
+            QgsMessageLog.logMessage(
+                self.tr(
+                    '{} count posts ignored (null, non-numeric or negative count)'
+                ).format(n_invalidos),
+                'Desire Lines',
+                Qgis.MessageLevel.Warning,
+            )

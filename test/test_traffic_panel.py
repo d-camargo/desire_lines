@@ -2021,6 +2021,510 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
 
         self.assertEqual(self.dialog.last_message[0], 'critical')
 
+    # --- D5 (ODME): _prepare_assignment, read_od_pairs(with_ids=...), _publish_traffic_layer(layer_name=...) ---
+
+    def test_read_od_pairs_with_ids_returns_original_int_and_str_ids_and_unmatched(self):
+        """read_od_pairs(with_ids=True) devolve ids originais (int e str) paralelos aos pares e conta não casados (D5)."""
+        _g, _arcs, zone_node_int, _unc = self.dialog.build_traffic_network(
+            road_layer=ROADS, centroids=CENTROIDS, zone_keys=[1, 2],
+            max_dist_m=50.0)
+        int_rows = [
+            {'origem': 1, 'destino': 2, 'fluxo': 250},
+            {'origem': 999, 'destino': 2, 'fluxo': 50},
+            {'origem': 1, 'destino': 2, 'fluxo': 'invalido'},
+            {'origem': 2, 'destino': 1, 'fluxo': 100},
+        ]
+
+        # Sem kwarg: dupla de sempre
+        res_default = self.dialog.read_od_pairs(
+            int_rows, zone_node_int,
+            origin_field='origem', dest_field='destino', value_field='fluxo')
+        self.assertEqual(len(res_default), 2)
+        self.assertEqual(
+            res_default[0],
+            [(zone_node_int[1], zone_node_int[2], 250.0),
+             (zone_node_int[2], zone_node_int[1], 100.0)],
+        )
+        self.assertEqual(res_default[1], 2)
+
+        # Com with_ids=True e ids int
+        od_pairs, unmatched, od_ids = self.dialog.read_od_pairs(
+            int_rows, zone_node_int,
+            origin_field='origem', dest_field='destino', value_field='fluxo',
+            with_ids=True)
+        self.assertEqual(od_pairs, res_default[0])
+        self.assertEqual(unmatched, 2)
+        self.assertEqual(od_ids, [(1, 2), (2, 1)])
+        for o_id, d_id in od_ids:
+            self.assertIsInstance(o_id, int)
+            self.assertIsInstance(d_id, int)
+
+        # Com with_ids=True e ids str numéricos (preserva str original, sem coagir)
+        str_num_rows = [
+            {'origem': '01', 'destino': '02', 'fluxo': 40},
+            {'origem': '99', 'destino': '02', 'fluxo': 10},
+        ]
+        pairs_snum, unm_snum, ids_snum = self.dialog.read_od_pairs(
+            str_num_rows, zone_node_int,
+            origin_field='origem', dest_field='destino', value_field='fluxo',
+            with_ids=True)
+        self.assertEqual(pairs_snum, [(zone_node_int[1], zone_node_int[2], 40.0)])
+        self.assertEqual(unm_snum, 1)
+        self.assertEqual(ids_snum, [('01', '02')])
+        self.assertIsInstance(ids_snum[0][0], str)
+        self.assertIsInstance(ids_snum[0][1], str)
+
+        # Com with_ids=True e ids str textuais
+        _g2, _arcs2, zone_node_str, _unc2 = self.dialog.build_traffic_network(
+            road_layer=ROADS, centroids=CENTROIDS, zone_keys=['ZA', 'ZB'],
+            max_dist_m=50.0)
+        str_rows = [
+            {'origem': 'ZA', 'destino': 'ZB', 'fluxo': 80},
+            {'origem': 'ZZ', 'destino': 'ZB', 'fluxo': 15},
+        ]
+        pairs_str, unm_str, ids_str = self.dialog.read_od_pairs(
+            str_rows, zone_node_str,
+            origin_field='origem', dest_field='destino', value_field='fluxo',
+            with_ids=True)
+        self.assertEqual(pairs_str, [(zone_node_str['ZA'], zone_node_str['ZB'], 80.0)])
+        self.assertEqual(unm_str, 1)
+        self.assertEqual(ids_str, [('ZA', 'ZB')])
+        self.assertIsInstance(ids_str[0][0], str)
+        self.assertIsInstance(ids_str[0][1], str)
+
+        # Matriz None
+        self.assertEqual(self.dialog.read_od_pairs(None, zone_node_int), ([], 0))
+        self.assertEqual(
+            self.dialog.read_od_pairs(None, zone_node_int, with_ids=True),
+            ([], 0, []),
+        )
+
+    def test_publish_traffic_layer_accepts_optional_layer_name(self):
+        """_publish_traffic_layer aceita layer_name opcional e mantém comportamento quando None (D5)."""
+        self.dialog._write_layer_to_gpkg = MagicMock(return_value=None)
+        self.dialog._publish_traffic_layer(
+            arcs=[], flows=[], stats={'metodo': 'fw'}, crs=None,
+            layer_name='alocacao_odme')
+        self.dialog._write_layer_to_gpkg.assert_called_once()
+        mem_layer, table_name = self.dialog._write_layer_to_gpkg.call_args[0]
+        self.assertEqual(table_name, 'alocacao_odme')
+        self.assertEqual(mem_layer.name(), 'alocacao_odme')
+
+        self.dialog._write_layer_to_gpkg.reset_mock()
+        self.dialog._publish_traffic_layer(
+            arcs=[], flows=[], stats={'metodo': 'msa'}, crs=None,
+            table=None, layer_name=None)
+        self.dialog._write_layer_to_gpkg.assert_called_once()
+        self.assertEqual(
+            self.dialog._write_layer_to_gpkg.call_args[0][1], 'alocacao_msa')
+
+    def test_prepare_assignment_builds_network_reads_od_and_preserves_early_returns(self):
+        """_prepare_assignment monta rede e lê matriz, com os mesmos erros e retornos antecipados (D5)."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
+
+        road_layer = self._line_layer('EPSG:32614', [
+            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
+            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
+        ])
+        empty_cent = QgsVectorLayer('Point?crs=EPSG:32614&field=zone_id:int', 'empty_cent', 'memory')
+        cent_layer = QgsVectorLayer('Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
+        c_feats = []
+        for zid, (x, y) in [(1, (700000.0, 4830005.0)), (2, (700100.0, 4830050.0))]:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+
+        bad_matrix = self._create_od_matrix_layer([(99, 100, 50.0)], fields=('origem', 'destino', 'fluxo'))
+        ok_matrix = self._create_od_matrix_layer([(1, 2, 100.0), (99, 2, 5.0)], fields=('origem', 'destino', 'fluxo'))
+
+        project = QgsProject.instance()
+        layers = [road_layer, empty_cent, cent_layer, bad_matrix, ok_matrix]
+        project.addMapLayers(layers)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in layers]))
+
+        self.dialog.taNetFromLayer.setChecked(True)
+        self.dialog.taNetworkCombo.setLayer(road_layer)
+
+        # 1. Centroides vazios -> critical e None
+        self.dialog.taCentroidsCombo.setLayer(empty_cent)
+        self.dialog.taZoneIdField.setField('zone_id')
+        self.assertIsNone(self.dialog._prepare_assignment())
+        self.assertEqual(
+            self.dialog.last_message,
+            ('critical', 'The centroids layer has no usable geometry.'),
+        )
+
+        # 2. Nenhum par OD casa com centroides -> critical e None
+        self.dialog.taCentroidsCombo.setLayer(cent_layer)
+        self.dialog.taZoneIdField.setField('zone_id')
+        self.dialog.taMatrixCombo.setLayer(bad_matrix)
+        self.dialog.taOriginField.setField('origem')
+        self.dialog.taDestField.setField('destino')
+        self.dialog.taValueField.setField('fluxo')
+        self.assertIsNone(self.dialog._prepare_assignment())
+        self.assertEqual(self.dialog.last_message[0], 'critical')
+        self.assertIn('No OD pair matches the connected centroids', self.dialog.last_message[1])
+
+        # 3. Fluxo válido: sem with_ids e com with_ids=True
+        self.dialog.taMatrixCombo.setLayer(ok_matrix)
+        self.dialog.taOriginField.setField('origem')
+        self.dialog.taDestField.setField('destino')
+        self.dialog.taValueField.setField('fluxo')
+
+        prepared = self.dialog._prepare_assignment()
+        self.assertIsNotNone(prepared)
+        self.assertEqual(len(prepared), 5)
+        g, arcs, zone_node, od_pairs, unmatched = prepared
+        self.assertIsNotNone(g)
+        self.assertGreater(len(arcs), 0)
+        self.assertEqual(sorted(zone_node), [1, 2])
+        self.assertEqual(od_pairs, [(zone_node[1], zone_node[2], 100.0)])
+        self.assertEqual(unmatched, 1)
+
+        prepared_ids = self.dialog._prepare_assignment(with_ids=True)
+        self.assertIsNotNone(prepared_ids)
+        self.assertEqual(len(prepared_ids), 6)
+        _g2, _arcs2, zn2, pairs2, unm2, od_ids = prepared_ids
+        self.assertEqual(pairs2, [(zn2[1], zn2[2], 100.0)])
+        self.assertEqual(unm2, 1)
+        self.assertEqual(od_ids, [(1, 2)])
+
+    # --- D3, D5 (ODME): UI widgets, enabling rule and run_odme() ------------
+
+    @staticmethod
+    def _create_sioux_falls_centroids_layer(crs_auth='EPSG:32614'):
+        """Create an in-memory point layer with the 24 Sioux Falls centroids."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem,
+            QgsCoordinateTransform,
+            QgsFeature,
+            QgsGeometry,
+            QgsPointXY,
+            QgsProject,
+            QgsVectorLayer,
+        )
+        from test import sioux_falls
+
+        layer = QgsVectorLayer(
+            f'Point?crs={crs_auth}&field=zone_id:int',
+            'sioux_falls_centroids',
+            'memory',
+        )
+        src_crs = QgsCoordinateReferenceSystem('EPSG:4326')
+        dst_crs = QgsCoordinateReferenceSystem(crs_auth)
+        xform = QgsCoordinateTransform(src_crs, dst_crs, QgsProject.instance())
+        feats = []
+        for nid, (x, y) in sorted(sioux_falls.load_nodes().items()):
+            pt = xform.transform(QgsPointXY(x, y))
+            feat = QgsFeature(layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(pt))
+            feat.setAttribute('zone_id', nid)
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        layer.updateExtents()
+        return layer
+
+    @staticmethod
+    def _create_posts_layer(points_and_counts, crs_auth='EPSG:32614',
+                            count_field='contagem', id_field='posto_id'):
+        """Create an in-memory point layer of traffic count posts."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
+
+        uri = f'Point?crs={crs_auth}&field={id_field}:string&field={count_field}:double'
+        layer = QgsVectorLayer(uri, 'count_posts', 'memory')
+        feats = []
+        for pid, (x, y), val in points_and_counts:
+            feat = QgsFeature(layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute(id_field, pid)
+            feat.setAttribute(count_field, float(val))
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        layer.updateExtents()
+        return layer
+
+    def test_odme_widgets_in_calibration_tab_with_defaults_and_tooltip(self):
+        """taOdmeGroup e taRunOdme ficam só na aba Calibração, com defaults 5/10 e tooltip de D5."""
+        tabs = self.dialog.taTabs
+        calib_page = tabs.widget(3)
+        self.assertTrue(calib_page.isAncestorOf(self.dialog.taOdmeGroup))
+        self.assertTrue(calib_page.isAncestorOf(self.dialog.taRunOdme))
+        self.assertTrue(self.dialog.taOdmeGroup.isAncestorOf(self.dialog.taOdmeOuterIter))
+        self.assertTrue(self.dialog.taOdmeGroup.isAncestorOf(self.dialog.taOdmeInnerIter))
+        for idx in (0, 1, 2):
+            self.assertFalse(tabs.widget(idx).isAncestorOf(self.dialog.taOdmeGroup))
+            self.assertFalse(tabs.widget(idx).isAncestorOf(self.dialog.taRunOdme))
+
+        self.assertEqual(self.dialog.taOdmeOuterIter.value(), 5)
+        self.assertEqual(self.dialog.taOdmeOuterIter.minimum(), 1)
+        self.assertEqual(self.dialog.taOdmeOuterIter.maximum(), 50)
+        self.assertEqual(self.dialog.taOdmeInnerIter.value(), 10)
+        self.assertEqual(self.dialog.taOdmeInnerIter.minimum(), 1)
+        self.assertEqual(self.dialog.taOdmeInnerIter.maximum(), 100)
+
+        layout = self.dialog.taCalibButtonsLayout
+        exp_idx = layout.indexOf(self.dialog.taExportCalibratedOd)
+        odme_idx = layout.indexOf(self.dialog.taRunOdme)
+        self.assertEqual(odme_idx, exp_idx + 1)
+        self.assertEqual(
+            self.dialog.taRunOdme.toolTip(),
+            'Adjusts the Assignment-tab OD matrix so that assigned volumes '
+            'match the counts (Spiess gradient). Empty cells stay empty and '
+            'pairs that cross no count post are unchanged. Writes table '
+            'matriz_od_odme and layer alocacao_odme.',
+        )
+
+    def test_odme_button_enabling_rule_with_sioux_falls_fixtures(self):
+        """taRunOdme começa desabilitado e habilita com entradas de Alocação + postos + campo de contagem, sem exigir taCalibAssignCombo (D5)."""
+        from qgis.core import QgsProject
+        from test import sioux_falls
+
+        self.assertFalse(self.dialog.taRunOdme.isEnabled())
+
+        sf_roads = sioux_falls.road_layer('EPSG:32614', tntp_attrs=True)
+        sf_cents = self._create_sioux_falls_centroids_layer('EPSG:32614')
+        sf_matrix = self._create_od_matrix_layer(
+            sioux_falls.load_trips()[:10],
+            fields=('zona_orig', 'zona_dest', 'viagens_h'),
+        )
+        sf_posts = self._create_posts_layer(
+            [('P1', (682000.0, 4820000.0), 1000.0)],
+            crs_auth='EPSG:32614',
+        )
+
+        project = QgsProject.instance()
+        layers = [sf_roads, sf_cents, sf_matrix, sf_posts]
+        project.addMapLayers(layers)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in layers]))
+
+        # Entradas da aba Alocação sem postos -> ainda desabilitado
+        self.dialog.taNetFromLayer.setChecked(True)
+        self.dialog.taNetworkCombo.setLayer(sf_roads)
+        self.dialog.taCentroidsCombo.setLayer(sf_cents)
+        self.dialog.taZoneIdField.setField('zone_id')
+        self.dialog.taMatrixCombo.setLayer(sf_matrix)
+        self.dialog.taOriginField.setField('zona_orig')
+        self.dialog.taDestField.setField('zona_dest')
+        self.dialog.taValueField.setField('viagens_h')
+        self.dialog.taCalibAssignCombo.setLayer(None)
+        self.dialog.taCountsCombo.setLayer(None)
+        self.dialog._update_traffic_tab_state()
+        self.assertTrue(self.dialog.taRunAssign.isEnabled())
+        self.assertFalse(self.dialog.taRunOdme.isEnabled())
+
+        # Adiciona postos + campo de contagem (sem taCalibAssignCombo) -> habilita
+        self.dialog.taCountsCombo.setLayer(sf_posts)
+        self.dialog.taCountField.setField('contagem')
+        self.dialog._update_traffic_tab_state()
+        self.assertIsNone(self.dialog.taCalibAssignCombo.currentLayer())
+        self.assertFalse(self.dialog.taRunCalibration.isEnabled())
+        self.assertTrue(self.dialog.taRunOdme.isEnabled())
+
+        # Remove a matriz -> desabilita
+        self.dialog.taMatrixCombo.setLayer(None)
+        self.dialog._update_traffic_tab_state()
+        self.assertFalse(self.dialog.taRunOdme.isEnabled())
+
+    def test_odme_sioux_falls_end_to_end_factor_invariance_and_reload(self):
+        """Ponta a ponta em Sioux Falls: alocacao_odme, matriz_od_odme, %RMSE antes->depois, fator=2 (D3) e recarga no taMatrixCombo."""
+        from qgis.core import QgsProject, QgsVectorLayer, Qgis
+        from desire_lines.traffic import assignment, counts, outputs
+        from test import sioux_falls
+
+        sioux_falls.init_processing()
+
+        tmpdir = tempfile.mkdtemp()
+        gpkg_path = os.path.join(tmpdir, 'odme_sf.gpkg')
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(gpkg_path)
+
+        sf_roads = sioux_falls.road_layer('EPSG:32614', tntp_attrs=True)
+        sf_cents = self._create_sioux_falls_centroids_layer('EPSG:32614')
+        ref_trips = sioux_falls.load_trips()
+        seed_trips = [(o, d, dem * 0.7) for o, d, dem in ref_trips]
+        fields = ('zona_orig', 'zona_dest', 'viagens_h')
+        ref_matrix = self._create_od_matrix_layer(ref_trips, fields=fields)
+        seed_matrix = self._create_od_matrix_layer(seed_trips, fields=fields)
+
+        project = QgsProject.instance()
+        base_layers = [sf_roads, sf_cents, ref_matrix, seed_matrix]
+        project.addMapLayers(base_layers)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in base_layers]))
+
+        # Configura painel para AoN e calcula volumes de referência para montar ~10 postos
+        self.dialog.taNetFromLayer.setChecked(True)
+        self.dialog.taNetworkCombo.setLayer(sf_roads)
+        self.dialog.taCentroidsCombo.setLayer(sf_cents)
+        self.dialog.taZoneIdField.setField('zone_id')
+        self.dialog.taMatrixCombo.setLayer(ref_matrix)
+        self.dialog.taOriginField.setField('zona_orig')
+        self.dialog.taDestField.setField('zona_dest')
+        self.dialog.taValueField.setField('viagens_h')
+        self.dialog.taMethod.setCurrentIndex(0)  # AoN
+
+        g_ref, arcs_ref, _zn_ref, od_ref, _unm_ref = self.dialog._prepare_assignment()
+        flows_ref, _, stats_ref = assignment.assign(
+            g_ref, arcs_ref, od_ref, method='aon'
+        )
+        ref_assign_layer = outputs.flows_to_layer(
+            arcs_ref, flows_ref, stats=stats_ref, crs=self.dialog.traffic_crs
+        )
+
+        # Escolhe ~10 links distintos com volume > 0 nos pontos médios
+        cand_points = []
+        seen_midpoints = set()
+        for feat in ref_assign_layer.getFeatures():
+            if (feat['volume'] or 0.0) <= 0.0:
+                continue
+            geom = feat.geometry()
+            mid = geom.interpolate(geom.length() * 0.5).asPoint()
+            key = (round(mid.x(), 1), round(mid.y(), 1))
+            if key in seen_midpoints:
+                continue
+            seen_midpoints.add(key)
+            cand_points.append((mid.x(), mid.y()))
+        step = max(1, len(cand_points) // 10)
+        chosen_pts = cand_points[::step][:10]
+        self.assertEqual(len(chosen_pts), 10)
+
+        probe_layer = self._create_posts_layer(
+            [(f'P{i+1}', pt, 1.0) for i, pt in enumerate(chosen_pts)],
+            crs_auth=self.dialog.traffic_crs.authid(),
+        )
+        ref_matched, _ = counts.casar_postos(
+            assign_layer=ref_assign_layer,
+            posts_layer=probe_layer,
+            count_field='contagem',
+            id_field='posto_id',
+            max_dist_m=200.0,
+            fator=1.0,
+            transform_context=project.transformContext(),
+        )
+        posts_data_f1 = [
+            (r['posto'], chosen_pts[i], r['modelado'])
+            for i, r in enumerate(ref_matched)
+            if r['faixa'] != 'sem_link' and r['modelado'] > 0.0
+        ]
+        self.assertGreaterEqual(len(posts_data_f1), 8)
+
+        posts_f1 = self._create_posts_layer(
+            posts_data_f1, crs_auth=self.dialog.traffic_crs.authid()
+        )
+        posts_f2 = self._create_posts_layer(
+            [(pid, pt, val * 2.0) for pid, pt, val in posts_data_f1],
+            crs_auth=self.dialog.traffic_crs.authid(),
+        )
+        project.addMapLayers([posts_f1, posts_f2])
+        self.addCleanup(lambda: project.removeMapLayers([posts_f1.id(), posts_f2.id()]))
+
+        # Configura matriz semente (0.7x) e postos com fator=1
+        self.dialog.taMatrixCombo.setLayer(seed_matrix)
+        self.dialog.taOriginField.setField('zona_orig')
+        self.dialog.taDestField.setField('zona_dest')
+        self.dialog.taValueField.setField('viagens_h')
+        self.dialog.taCountsCombo.setLayer(posts_f1)
+        self.dialog.taCountField.setField('contagem')
+        self.dialog.taPostIdField.setField('posto_id')
+        self.dialog.taCalibFactor.setValue(1.0)
+        self.dialog.taOdmeOuterIter.setValue(5)
+        self.dialog.taOdmeInnerIter.setValue(10)
+
+        added_layers = {}
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            project.addMapLayers([lyr])
+            self.addCleanup(lambda lid=lyr.id(): project.removeMapLayers([lid]))
+            added_layers[name] = lyr
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_odme()
+
+        # Saídas alocacao_odme e matriz_od_odme presentes e válidas
+        self.assertIn('alocacao_odme', added_layers)
+        self.assertIn('matriz_od_odme', added_layers)
+        aloc_layer = added_layers['alocacao_odme']
+        mat_layer_f1 = added_layers['matriz_od_odme']
+        self.assertTrue(aloc_layer.isValid())
+        self.assertTrue(mat_layer_f1.isValid())
+        self.assertEqual(self.dialog.taCalibAssignCombo.currentLayer(), aloc_layer)
+
+        # matriz_od_odme não tem geometria e preserva os mesmos nomes de campo da entrada
+        no_geom = (
+            Qgis.GeometryType.Null
+            if hasattr(Qgis, 'GeometryType')
+            else 4
+        )
+        self.assertEqual(mat_layer_f1.geometryType(), no_geom)
+        mat_field_names = [f.name() for f in mat_layer_f1.fields()]
+        for fname in fields:
+            self.assertIn(fname, mat_field_names)
+
+        # Total de viagens sobe em relação à semente (0.7x)
+        seed_total = sum(d for _, _, d in seed_trips)
+        rows_f1 = {
+            (int(f['zona_orig']), int(f['zona_dest'])): float(f['viagens_h'])
+            for f in mat_layer_f1.getFeatures()
+        }
+        self.assertEqual(len(rows_f1), len(seed_trips))
+        self.assertGreater(sum(rows_f1.values()), seed_total)
+
+        # Mensagem success/warning contém %RMSE antes -> depois
+        level, msg = self.dialog.last_message
+        self.assertIn(level, ('success', 'warning'))
+        self.assertIn('%RMSE', msg)
+        self.assertIn('→', msg)
+
+        # D3: fator=2 e contagens x 2 produzem a mesma matriz estimada
+        gpkg_path_f2 = os.path.join(tmpdir, 'odme_sf_f2.gpkg')
+        self.dialog.taOutputFile.setFilePath(gpkg_path_f2)
+        self.dialog.taCountsCombo.setLayer(posts_f2)
+        self.dialog.taCountField.setField('contagem')
+        self.dialog.taCalibFactor.setValue(2.0)
+        added_layers.clear()
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_odme()
+
+        self.assertIn('matriz_od_odme', added_layers)
+        mat_layer_f2 = added_layers['matriz_od_odme']
+        rows_f2 = {
+            (int(f['zona_orig']), int(f['zona_dest'])): float(f['viagens_h'])
+            for f in mat_layer_f2.getFeatures()
+        }
+        self.assertEqual(set(rows_f2.keys()), set(rows_f1.keys()))
+        for pair, val1 in rows_f1.items():
+            self.assertAlmostEqual(rows_f2[pair], val1, places=4)
+
+        # Recarregar matriz_od_odme no taMatrixCombo e rodar run_assignment funciona
+        gpkg_path_re = os.path.join(tmpdir, 'odme_reload.gpkg')
+        self.dialog.taOutputFile.setFilePath(gpkg_path_re)
+        self.dialog.taMatrixCombo.setLayer(mat_layer_f1)
+        self.dialog.taOriginField.setField('zona_orig')
+        self.dialog.taDestField.setField('zona_dest')
+        self.dialog.taValueField.setField('viagens_h')
+        self.dialog._update_traffic_tab_state()
+        self.assertEqual(self.dialog.taMatrixCombo.currentLayer(), mat_layer_f1)
+        self.assertTrue(self.dialog.taRunAssign.isEnabled())
+
+        added_layers.clear()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_assignment()
+
+        self.assertEqual(self.dialog.last_message[0], 'success')
+        self.assertIn('alocacao_aon', added_layers)
+        self.assertTrue(added_layers['alocacao_aon'].isValid())
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(TrafficAssignmentPanelTest)

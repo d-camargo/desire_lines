@@ -673,6 +673,55 @@
           </widget>
          </item>
          <item>
+          <widget class="QGroupBox" name="taOdmeGroup">
+           <property name="title">
+            <string>OD matrix estimation (ODME)</string>
+           </property>
+           <layout class="QGridLayout" name="taOdmeGrid" columnstretch="0,1">
+            <item row="0" column="0">
+             <widget class="QLabel" name="taLabelOdmeOuter">
+              <property name="text">
+               <string>Outer iterations (re-assignment)</string>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="1">
+             <widget class="QSpinBox" name="taOdmeOuterIter">
+              <property name="minimum">
+               <number>1</number>
+              </property>
+              <property name="maximum">
+               <number>50</number>
+              </property>
+              <property name="value">
+               <number>5</number>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="0">
+             <widget class="QLabel" name="taLabelOdmeInner">
+              <property name="text">
+               <string>Gradient iterations per assignment</string>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="1">
+             <widget class="QSpinBox" name="taOdmeInnerIter">
+              <property name="minimum">
+               <number>1</number>
+              </property>
+              <property name="maximum">
+               <number>100</number>
+              </property>
+              <property name="value">
+               <number>10</number>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
           <layout class="QHBoxLayout" name="taCalibButtonsLayout">
            <item>
             <spacer name="taCalibButtonsSpacer">
@@ -701,6 +750,16 @@
              </property>
              <property name="toolTip">
               <string>OD matrix of the Assignment tab multiplied by the factor of the last calibration. With MSA/Frank-Wolfe the assigned volumes are not exactly proportional to the demand — re-run the assignment to check.</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="taRunOdme">
+             <property name="text">
+              <string>Estimate OD matrix (ODME)</string>
+             </property>
+             <property name="toolTip">
+              <string>Adjusts the Assignment-tab OD matrix so that assigned volumes match the counts (Spiess gradient). Empty cells stay empty and pairs that cross no count post are unchanged. Writes table matriz_od_odme and layer alocacao_odme.</string>
              </property>
             </widget>
            </item>
