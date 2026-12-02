@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera docs/changelog.md e docs/changelog.en.md a partir do campo multilinha changelog= em desire_lines/metadata.txt."""
+"""Gera docs/changelog.md, docs/changelog.en.md e CHANGELOG.md a partir do campo multilinha changelog= em desire_lines/metadata.txt."""
 
 import argparse
 from pathlib import Path
@@ -74,9 +74,19 @@ def build_changelog_markdown(
 ) -> str:
     """Gera o texto em Markdown a partir dos blocos de versão.
 
-    lang="pt" usa PTBR_NOTES quando existir; lang="en" mantém o texto inglês do metadata.txt.
+    lang="pt" usa PTBR_NOTES quando existir; lang="en" e lang="root" mantêm o texto inglês do metadata.txt.
     """
-    if lang == "en":
+    if lang == "root":
+        md_lines = [
+            "# Changelog",
+            "",
+            "All notable changes to the Desire Lines QGIS plugin are listed here, newest first.",
+            "Versão em português: [docs/changelog.md](docs/changelog.md).",
+            "",
+            "<!-- WARNING: This file is generated automatically by scripts/build_changelog_page.py from desire_lines/metadata.txt. DO NOT EDIT DIRECTLY. -->",
+            "",
+        ]
+    elif lang == "en":
         md_lines = [
             "# Changelog",
             "",
@@ -91,10 +101,11 @@ def build_changelog_markdown(
             "",
         ]
 
+    use_en_body = lang in ("en", "root")
     for version, lines in entries:
         md_lines.append(f"## {version}")
         md_lines.append("")
-        for line in (lines if lang == "en" else PTBR_NOTES.get(version, lines)):
+        for line in (lines if use_en_body else PTBR_NOTES.get(version, lines)):
             md_lines.append(line)
         md_lines.append("")
 
@@ -102,7 +113,9 @@ def build_changelog_markdown(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Gera docs/changelog.md a partir de metadata.txt")
+    parser = argparse.ArgumentParser(
+        description="Gera docs/changelog.md, docs/changelog.en.md e CHANGELOG.md a partir de metadata.txt"
+    )
     parser.add_argument(
         "-o", "--origem",
         type=Path,
@@ -114,6 +127,12 @@ def main() -> None:
         type=Path,
         default=Path(__file__).resolve().parent.parent / "docs" / "changelog.md",
         help="Caminho de saída do changelog.md"
+    )
+    parser.add_argument(
+        "-r", "--raiz",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent / "CHANGELOG.md",
+        help="Caminho de saída do CHANGELOG.md na raiz"
     )
 
     args = parser.parse_args()
@@ -135,6 +154,10 @@ def main() -> None:
     destino_en = args.destino.with_suffix(".en.md")
     destino_en.write_text(build_changelog_markdown(entries, "en"), encoding="utf-8")
     print(f"Changelog (EN) gerado com sucesso em: {destino_en}")
+
+    args.raiz.parent.mkdir(parents=True, exist_ok=True)
+    args.raiz.write_text(build_changelog_markdown(entries, "root"), encoding="utf-8")
+    print(f"Changelog (raiz) gerado com sucesso em: {args.raiz}")
 
 
 if __name__ == "__main__":

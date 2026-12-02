@@ -71,10 +71,12 @@ class TestChangelogGenerator(unittest.TestCase):
         """Executa a geração em um diretório temporário para verificar a gravação."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             dest_file = Path(tmp_dir) / "changelog.md"
+            root_file = Path(tmp_dir) / "CHANGELOG.md"
             argv_original = sys.argv
             sys.argv = [
                 "build_changelog_page.py",
                 "--destino", str(dest_file),
+                "--raiz", str(root_file),
             ]
             try:
                 build_changelog_main()
@@ -85,6 +87,39 @@ class TestChangelogGenerator(unittest.TestCase):
             written_content = dest_file.read_text(encoding="utf-8")
             self.assertIn("# Histórico de versões", written_content)
             self.assertIn("ATENÇÃO: Esta página é gerada automaticamente", written_content)
+
+            self.assertTrue(root_file.exists())
+            root_content = root_file.read_text(encoding="utf-8")
+            self.assertTrue(root_content.startswith("# Changelog"))
+            self.assertIn("DO NOT EDIT DIRECTLY", root_content)
+
+    def test_root_changelog_in_sync(self):
+        """Confere se CHANGELOG.md na raiz está sincronizado com desire_lines/metadata.txt."""
+        root_changelog = ROOT_DIR / "CHANGELOG.md"
+        self.assertTrue(
+            root_changelog.exists(),
+            "CHANGELOG.md na raiz não existe; rode `python3 scripts/build_changelog_page.py`.",
+        )
+
+        entries = parse_metadata_changelog(self.metadata_path)
+        expected = build_changelog_markdown(entries, "root")
+        actual = root_changelog.read_text(encoding="utf-8")
+        self.assertEqual(
+            actual,
+            expected,
+            "CHANGELOG.md está fora de sincronia com desire_lines/metadata.txt; "
+            "rode `python3 scripts/build_changelog_page.py`.",
+        )
+
+        metadata_content = self.metadata_path.read_text(encoding="utf-8")
+        current_version = None
+        for line in metadata_content.splitlines():
+            if line.startswith("version="):
+                current_version = line.split("version=", 1)[1].strip()
+                break
+        self.assertIsNotNone(current_version, "versão corrente não encontrada em metadata.txt")
+        self.assertIn(f"## {current_version}", actual)
+        self.assertNotIn("%%", actual)
 
 
 class TestDocsSiteValidation(unittest.TestCase):

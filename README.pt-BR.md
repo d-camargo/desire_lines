@@ -81,7 +81,7 @@ Posts sobre o plugin em dcamargo.com.br, do mais recente ao mais antigo:
 
 - Documentação: https://desirelines.dcamargo.com.br
 - Issues: https://github.com/d-camargo/desire_lines/issues
-- Changelog: [docs/changelog.md](docs/changelog.md) (também em `desire_lines/metadata.txt`)
+- Histórico de versões: [docs/changelog.md](docs/changelog.md) (em inglês: [CHANGELOG.md](CHANGELOG.md); ambos gerados de `desire_lines/metadata.txt`)
 
 ## Licença
 
