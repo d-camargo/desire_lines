@@ -302,15 +302,17 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertFalse(self.dialog.taRunCapacity.isEnabled())
         self.assertFalse(self.dialog.taRunAssign.isEnabled())
 
-    def test_default_method_is_fw_and_enables_iteration_fields(self):
-        """Painel novo vem com 'fw' selecionado e iter/gap habilitados (D5)."""
-        self.assertEqual(self.dialog.taMethod.currentIndex(), 2)
-        self.assertEqual(self.dialog._traffic_method(), 'fw')
+    def test_default_method_is_bfw_and_enables_iteration_fields(self):
+        """Painel novo vem com 'bfw', 500 iterações, gap 1e-4 e iter/gap habilitados."""
+        self.assertEqual(self.dialog.taMethod.currentIndex(), 4)
+        self.assertEqual(self.dialog._traffic_method(), 'bfw')
         self.assertTrue(self.dialog.taMaxIter.isEnabled())
         self.assertTrue(self.dialog.taGapTol.isEnabled())
-        self.assertEqual(self.dialog.taMaxIter.value(), 100)
+        self.assertEqual(self.dialog.taMaxIter.value(), 500)
         self.assertEqual(self.dialog.taMaxIter.maximum(), 5000)
-        self.assertAlmostEqual(self.dialog.taGapTol.value(), 0.001)
+        self.assertAlmostEqual(self.dialog.taGapTol.value(), 0.0001)
+        self.assertEqual(self.dialog.taGapTol.decimals(), 6)
+        self.assertAlmostEqual(self.dialog.taGapTol.minimum(), 0.000001)
 
     def test_aon_disables_iteration_fields(self):
         """Switching the method combo to AoN greys out iterations/gap (D5, D10)."""
@@ -1221,6 +1223,95 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         reported_arcs = int(match.group(1))
 
         self.assertEqual(reported_arcs, published_layer.featureCount())
+
+    def _run_assignment_with_gap(self, final_gap, gap_tol, method_index=4):
+        """Roda run_assignment numa rede mínima com o gap final dublado em `final_gap`."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
+        from desire_lines.traffic import assignment as assignment_mod
+
+        road_layer = self._line_layer('EPSG:32614', [
+            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
+            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
+        ])
+        cent_layer = QgsVectorLayer('Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
+        c_feats = []
+        for zid, (x, y) in [(1, (700000.0, 4830005.0)), (2, (700100.0, 4830050.0))]:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        matrix_layer = QgsVectorLayer('None?field=origem:int&field=destino:int&field=fluxo:double', 'od', 'memory')
+        m_feat = QgsFeature(matrix_layer.fields())
+        m_feat.setAttribute('origem', 1)
+        m_feat.setAttribute('destino', 2)
+        m_feat.setAttribute('fluxo', 100.0)
+        matrix_layer.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers([road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+
+        self.dialog.taNetFromLayer.setChecked(True)
+        self.dialog.taNetworkCombo.setLayer(road_layer)
+        self.dialog.taCentroidsCombo.setLayer(cent_layer)
+        self.dialog.taZoneIdField.setField('zone_id')
+        self.dialog.taMatrixCombo.setLayer(matrix_layer)
+        self.dialog.taOriginField.setField('origem')
+        self.dialog.taDestField.setField('destino')
+        self.dialog.taValueField.setField('fluxo')
+        self.dialog.taMethod.setCurrentIndex(method_index)
+        self.dialog.taGapTol.setValue(gap_tol)
+
+        published_layers = []
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published_layers.append(layer)
+            return layer
+
+        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in published_layers]))
+
+        real_assign = assignment_mod.assign
+
+        def falso_assign(*args, **kwargs):
+            flows, historico, stats = real_assign(*args, **kwargs)
+            stats['gap'] = final_gap
+            return flows, historico, stats
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch.object(assignment_mod, 'assign', falso_assign):
+            self.dialog.run_assignment()
+
+    def test_methods_cfw_bfw_in_combo_behave_like_fw(self):
+        """O combo traz CFW (3) e BFW (4); ambos habilitam iterações e gap como o FW."""
+        self.assertEqual(self.dialog.TRAFFIC_METHODS, ('aon', 'msa', 'fw', 'cfw', 'bfw'))
+        self.assertEqual(self.dialog.taMethod.count(), 5)
+        for idx, mid in ((3, 'cfw'), (4, 'bfw')):
+            self.dialog.taMethod.setCurrentIndex(idx)
+            self.assertEqual(self.dialog._traffic_method(), mid)
+            self.assertTrue(self.dialog.taMaxIter.isEnabled())
+            self.assertTrue(self.dialog.taGapTol.isEnabled())
+        self.assertIn('CFW', self.dialog.taMethod.itemText(3))
+        self.assertIn('BFW', self.dialog.taMethod.itemText(4))
+
+    def test_gap_target_not_reached_warns(self):
+        """Gap final > gap-alvo: a mensagem final é 'warning' com o aviso de convergência."""
+        self._run_assignment_with_gap(final_gap=0.05, gap_tol=0.001)
+        level, text = self.dialog.last_message
+        self.assertEqual(level, 'warning')
+        self.assertIn('gap target not reached', text)
+        self.assertIn('increase the iterations', text)
+
+    def test_gap_target_reached_stays_success(self):
+        """Gap final <= gap-alvo: a mensagem segue 'success', sem o aviso."""
+        self._run_assignment_with_gap(final_gap=0.0005, gap_tol=0.001)
+        level, text = self.dialog.last_message
+        self.assertEqual(level, 'success')
+        self.assertNotIn('gap target not reached', text)
 
     @patch('desire_lines.traffic_panel.QgsMessageLog.logMessage')
     def test_report_download_separates_removed_trimmed_stitched(self, mock_log):

@@ -6,14 +6,14 @@ This page details the traffic assignment methods available in **Desire Lines**, 
 
 ## 1. Traffic Assignment Methods
 
-The plugin provides three main methods for assigning traffic onto road networks (defined in the [`traffic/assignment.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/assignment.py) module): **All-or-Nothing (AoN)**, **Method of Successive Averages equilibrium (MSA + BPR)** and **Frank-Wolfe equilibrium (FW + BPR)** (the recommended default method).
+The plugin provides five main methods for assigning traffic onto road networks (defined in the [`traffic/assignment.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/assignment.py) module): **All-or-Nothing (AoN)**, **Method of Successive Averages equilibrium (MSA + BPR)** and **Frank-Wolfe equilibrium (FW + BPR)** (the recommended default method) and its **conjugate (CFW + BPR)** and **biconjugate (BFW + BPR)** variants.
 
 ### 1.1 All-or-Nothing (AoN)
 
 The **All-or-Nothing (AoN)** method assigns 100% of the demand of each Origin/Destination (OD) pair to the shortest path in free-flow time (`t0`), computed with Dijkstra's algorithm.
 
 * **Mechanism**: Single pass (1 iteration). It does not account for the speed degradation or the increase in travel time caused by congestion.
-* **Computational cost**: **Low** (a single Dijkstra pass per origin; equilibrium methods repeat that pass at every iteration — 100 by default in the panel).
+* **Computational cost**: **Low** (a single Dijkstra pass per origin; equilibrium methods repeat that pass at every iteration — 500 by default in the panel).
 * **Interpreting the `v/c` ratio**: Since travel times are not updated in AoN, the computed capacity serves only for later evaluation. If the volume/capacity ratio is greater than 1.0 (`v/c > 1`), **this is a direct diagnosis of overload/physical capacity deficit** on the road segment, and **not** a system equilibrium state.
 
 #### When to use AoN:
@@ -41,9 +41,9 @@ The **MSA equilibrium** method iteratively distributes traffic taking into accou
 
 ---
 
-### 1.3 Frank-Wolfe + BPR Equilibrium (Default Algorithm)
+### 1.3 Frank-Wolfe + BPR Equilibrium
 
-The **Frank-Wolfe (FW)** method is the classic, well-established algorithm for solving Wardrop's User Equilibrium problem under Beckmann's mathematical formulation. It is the **default method** in Desire Lines for equilibrium assignment.
+The **Frank-Wolfe (FW)** method is the classic, well-established algorithm for solving Wardrop's User Equilibrium problem under Beckmann's mathematical formulation. It was the panel's default method until BFW (section 1.4) became the default.
 
 * **Iterative mechanism**:
     1. **Initialization**: Runs an initial AoN loading at the free-flow times `t0`, defining the base $v^{(1)}$.
@@ -55,14 +55,42 @@ The **Frank-Wolfe (FW)** method is the classic, well-established algorithm for s
           $$\frac{d}{d\lambda} \sum_a \int_0^{v_a + \lambda(y_a - v_a)} t_a(w)\,dw = \sum_a t_a(v_a + \lambda(y_a - v_a)) \cdot (y_a - v_a) = 0$$
         - Updates the volumes with the optimal step:
           $$v_a^{(k)} = v_a^{(k-1)} + \lambda \cdot (y_a - v_a^{(k-1)})$$
-* **Default convergence parameters**:
-    - **Maximum iterations**: **100** (configurable up to 5000 in the panel).
-    - **Relative gap tolerance**: **0.001**.
+* **Panel convergence parameters** (apply to FW, CFW and BFW):
+    - **Maximum iterations**: **500** by default (configurable up to 5000).
+    - **Relative gap tolerance**: **0.0001** (1e-4) by default (minimum 0.000001).
+    - **Panel default method**: **BFW** (previously: FW, 100 iterations, gap 0.001).
 * **Computational cost**: **Excellent**. Each iteration requires the same Dijkstra pass as MSA, but computing the optimal $\lambda$ speeds up the approach to equilibrium: on Sioux Falls, the same relative gap is reached with about 6 to 7× fewer iterations (FW 50 it: gap 0.0031; MSA only reaches that gap at iteration 297, and the gap of FW 100 it, 0.0014, is not reached by MSA within 300 iterations; and gap < 0.001 at iteration 132 for FW versus 915 for MSA).
 
 ---
 
-### 1.4 When to use Frank-Wolfe vs. MSA
+### 1.4 Conjugate and biconjugate Frank-Wolfe (CFW/BFW)
+
+Plain FW "zigzags" near the equilibrium: the direction $y - v$ almost always points to an extreme vertex and the gap falls slowly. The **conjugate (CFW)** and **biconjugate (BFW)** variants of Mitradjieva and Lindberg (2013) replace the target direction $y$ by a combination of $y$ and the previous target directions, weighted by the curvature (the BPR derivative $H_a$). The step is still the $\lambda$ from the FW bisection line search, now along the direction $(s - x)$, where $s$ is the chosen target direction. The cost per iteration is that of FW (one AoN) plus a few inner products over the arcs.
+
+**Notation** (per arc $a$): $x$ is the current flow; $y$ the AoN at times $t(x)$; $s$ the most recent target direction; $s_{prev}$ the one before; $H_a = t'_a(x_a) = t_0\,\alpha\,\beta\,x_a^{\beta-1}/c^{\beta}$ (0 if $x_a \le 0$ or $\beta = 0$); and $\langle u, w\rangle_H = \sum_a H_a u_a w_a$.
+
+* **FW:** $s = y$.
+* **CFW:**
+$$\text{num} = \langle s_{prev} - x,\; y - x\rangle_H, \qquad \text{den} = \langle s_{prev} - x,\; y - s_{prev}\rangle_H$$
+$$\alpha = \begin{cases} 0 & \text{if } \text{den} = 0 \\ \min\big(\max(\text{num}/\text{den},\,0),\,0.99999\big) & \text{otherwise} \end{cases} \qquad s = \alpha\, s_{prev} + (1-\alpha)\, y$$
+* **BFW**, with $\lambda$ the step of the previous iteration and $s$, $s_{prev}$ the two previous target directions:
+$$d_x = \lambda s + (1-\lambda) s_{prev} - x,\quad d_y = y - x,\quad d_z = s - x,\quad d_w = s_{prev} - s$$
+$$\mu = \max\Big(0,\; -\tfrac{\langle d_x, d_y\rangle_H}{\langle d_x, d_w\rangle_H}\Big), \qquad \nu = \max\Big(0,\; -\tfrac{\langle d_z, d_y\rangle_H}{\langle d_z, d_z\rangle_H} + \mu\,\tfrac{\lambda}{1-\lambda}\Big)$$
+  ($\mu$ and $\nu$ are 0 when their denominator is 0.)
+$$\beta_0 = \frac{1}{1+\mu+\nu},\quad \beta_1 = \nu\beta_0,\quad \beta_2 = \mu\beta_0,\qquad s_{new} = \beta_0\, y + \beta_1\, s + \beta_2\, s_{prev}$$
+  After the step, $s_{prev} \leftarrow s$ and $s \leftarrow s_{new}$.
+
+**Sequence.** Iteration 2 (the first after the initial AoN) is FW. In CFW and BFW, iteration 3 is CFW; in BFW, from iteration 4 on, the direction is BFW (CFW stays CFW).
+
+**Restart.** (a) If the line search returns $\lambda = 0$ on a conjugate direction, the iteration is redone with the FW direction ($s = y$) and the next one goes back to CFW. (b) In BFW, if the previous $\lambda$ is $\ge 1 - 10^{-6}$ (the term $\lambda/(1-\lambda)$ would blow up), the iteration uses CFW instead of BFW.
+
+The relative gap and the stopping rule are those of FW. Each history entry carries the step (`passo`) and the direction used (`direcao`: `fw`, `cfw` or `bfw`). The convergence numbers on Sioux Falls are in section 6.
+
+**Reference:** Mitradjieva, M.; Lindberg, P. O. (2013). *The Stiff Is Moving — Conjugate Direction Frank-Wolfe Methods with Applications to Traffic Assignment*. Transportation Science 47(2):280-293.
+
+---
+
+### 1.5 When to use Frank-Wolfe vs. MSA
 
 | Criterion | Frank-Wolfe + BPR (Recommended) | MSA + BPR |
 |---|---|---|
@@ -74,14 +102,14 @@ The **Frank-Wolfe (FW)** method is the classic, well-established algorithm for s
 
 ## 2. Comparison of Methods in Desire Lines
 
-| Feature | Synthetic AoN (Delaunay — Tab 3) | Highway AoN (Highway Panel) | MSA + BPR (Highway Panel) | Frank-Wolfe + BPR (Highway Panel) |
-|---|---|---|---|---|
-| **Network type** | **Synthetic** (Delaunay triangulation between centroids) | **Real** (SNV/DER road network via GISBR) | **Real** (SNV/DER road network via GISBR) | **Real** (SNV/DER road network via GISBR) |
-| **Passes / Iterations** | Single pass (1-shot) | Single pass (1-shot) | Iterative (1/k step, default 100 it) | Iterative (optimal step λ, default 100 it) |
-| **Considers capacity?** | No (abstract network with no physical attributes) | Yes (computes HCM, but does not feed back time) | Yes (computes HCM and feeds back times via BPR) | Yes (computes HCM and feeds back times via BPR) |
-| **Route redistribution?** | No | No | Yes (redistributes traffic with a 1/k step) | Yes (redistributes traffic with an optimal step) |
-| **Interpreting `v/c > 1`** | N/A | Diagnosis of local overload | Tendency toward equilibrium | Tendency toward rigorous equilibrium |
-| **Performance / Convergence** | Instantaneous | One pass (equilibrium: one per iteration) | Moderate (slow asymptotic convergence) | Fast and accurate (accelerated convergence) |
+| Feature | Synthetic AoN (Delaunay — Tab 3) | Highway AoN (Highway Panel) | MSA + BPR (Highway Panel) | Frank-Wolfe + BPR (Highway Panel) | CFW + BPR (Highway Panel) | BFW + BPR (Highway Panel) |
+|---|---|---|---|---| --- | --- |
+| **Network type** | **Synthetic** (Delaunay triangulation between centroids) | **Real** (SNV/DER road network via GISBR) | **Real** (SNV/DER road network via GISBR) | **Real** (SNV/DER road network via GISBR) | **Real** (SNV/DER road network via GISBR) | **Real** (SNV/DER road network via GISBR) |
+| **Passes / Iterations** | Single pass (1-shot) | Single pass (1-shot) | Iterative (1/k step) | Iterative (optimal step λ) | Iterative (conjugate direction, optimal step λ) | **Panel default** — iterative (two previous directions, optimal step λ), 500 it, gap 1e-4 |
+| **Considers capacity?** | No (abstract network with no physical attributes) | Yes (computes HCM, but does not feed back time) | Yes (computes HCM and feeds back times via BPR) | Yes (computes HCM and feeds back times via BPR) | Yes (computes HCM and feeds back times via BPR) | Yes (computes HCM and feeds back times via BPR) |
+| **Route redistribution?** | No | No | Yes (redistributes traffic with a 1/k step) | Yes (redistributes traffic with an optimal step) | Yes (redistributes traffic with a conjugate direction) | Yes (redistributes traffic with two previous directions) |
+| **Interpreting `v/c > 1`** | N/A | Diagnosis of local overload | Tendency toward equilibrium | Tendency toward rigorous equilibrium | Tendency toward rigorous equilibrium | Tendency toward rigorous equilibrium |
+| **Performance / Convergence** | Instantaneous | One pass (equilibrium: one per iteration) | Moderate (slow asymptotic convergence) | Fast and accurate (accelerated convergence) | Faster than FW in iterations (section 6) | At tight gaps (≤ 1e-4), fewer iterations than CFW (section 6) |
 
 ---
 
@@ -140,9 +168,9 @@ To work around the performance limitations of QGIS's native C++ network engine �
 ### Processing Capabilities and Limits
 
 * **Recommended network size**: Comfortable for networks with up to **~50,000** directed arcs.
-* **Equilibrium iterations**: Excellent performance with the default of **100 iterations** of Frank-Wolfe or MSA on state-level and regional study areas.
+* **Equilibrium iterations**: Excellent performance with the default of **500 iterations** of BFW (or with Frank-Wolfe/MSA) on state-level and regional study areas.
 * **Dijkstra per origin**: The shortest-path search runs **once per unique origin** (not per individual OD pair), drastically reducing total processing time.
-* **AoN speed-up**: Since All-or-Nothing assignment performs only a single Dijkstra pass, it is proportionally faster than the equilibrium methods, which repeat that pass at every iteration (up to **100** by default), making it possible to process larger networks in a few seconds.
+* **AoN speed-up**: Since All-or-Nothing assignment performs only a single Dijkstra pass, it is proportionally faster than the equilibrium methods, which repeat that pass at every iteration (up to **500** by default), making it possible to process larger networks in a few seconds.
 
 ---
 
@@ -163,9 +191,37 @@ $$\text{error} = \frac{|v - v_{\text{ref}}|}{v_{\text{ref}}}$$
 | TNTP cap/fft, but **each feature becomes two-way** | 73.6 % | 19.4 % | 3,743,234 |
 | **What the plugin did before** (HCM cap, t0 = geometry ÷ 80 km/h, two-way, 10 it) | 177 % | 64.9 % | 714,504,749 |
 
+### Convergence of FW, CFW and BFW (benchmark)
+
+Measured by `scripts/bench_sioux_falls.py` (same network, same matrix, BPR $\alpha = 0.15$, $\beta = 4$, cap of 5000 iterations; the times come from a development machine and are only meant to compare rows). Per-link error against the reference at the gap 1e-4 point; where a method did not reach 1e-4 within 5000 iterations, the row shows the final point (gap > 1e-4).
+
+| Method | Iterations to gap ≤ 1e-3 | ≤ 1e-4 | ≤ 1e-5 | Time to 1e-4 (s) | Mean / max error at the 1e-4 point | TSTT at the 1e-4 point |
+|---|---|---|---|---|---|---|
+| MSA | 915 | >5000 | >5000 | 6.37 (5000 it) | 0.030% / 0.173% | 7,482,921 |
+| FW | 132 | 1093 | >5000 | 2.35 | 0.041% / 0.190% | 7,479,620 |
+| CFW | 41 | 193 | 1914 | 0.40 | 0.113% / 0.418% | 7,475,663 |
+| BFW | 44 | 99 | 259 | 0.21 | 0.103% / 0.597% | 7,474,908 |
+
+Reference TSTT: 7,480,225.
+
+* In iterations to the same gap, BFW and CFW get there much earlier than FW: at 1e-4, 99 and 193 iterations against 1093 (about 11× and 6× fewer), and only CFW and BFW reach 1e-5 within the cap (1914 and 259 iterations). CFW and BFW were also faster than FW in wall-clock time, so the extra cost per iteration is small next to the AoN.
+* The regression tests (`test_sioux_falls_ue.py`) pin only what was measured: BFW with gap ≤ 1e-4 within 130 iterations and CFW within 255.
+
+**Error vs. gap.** The gap is a stopping criterion, and the per-link error against the reference depends on where each method stopped. Same network, same data:
+
+| Method | Iterations | Final gap | Mean / max error vs reference |
+|---|---|---|---|
+| BFW | 99 | 8.8e-5 | 0.103% / 0.597% |
+| BFW | 259 | 8.9e-6 | 0.015% / 0.069% |
+| BFW | 915 | 9.1e-7 | 0.002% / 0.007% |
+| FW | 1093 | 1.0e-4 | 0.041% / 0.190% |
+| FW | 3000 | 4.4e-5 | 0.013% / 0.069% |
+
+As the gap → 0, BFW converges to the reference (0.002% mean error at 9e-7) and to the same solution as FW. The error difference at the 1e-4 point is one of trajectory (where each method stopped), not a bias of the method. To reach a 0.015% mean error BFW needs 259 iterations; FW does not get there even with 3000. The table is reproduced by `scripts/bench_sioux_falls.py` (second table).
+
 ### Validation Conclusions
 
-1. **Superior convergence of Frank-Wolfe**: With **Frank-Wolfe at 300 iterations**, the engine reaches a mean error of only **0.14%** (maximum 0.7%) and a TSTT of 7,478,543, practically indistinguishable from the analytical reference (< 0.03% deviation). The new default of **100 iterations and gap 0.001** offers an excellent balance between speed and accuracy (mean error 0.46%).
+1. **Superior convergence of Frank-Wolfe**: With **Frank-Wolfe at 300 iterations**, the engine reaches a mean error of only **0.14%** (maximum 0.7%) and a TSTT of 7,478,543, practically indistinguishable from the analytical reference (< 0.03% deviation). The previous default of **100 iterations and gap 0.001** (FW) offers an excellent balance between speed and accuracy (mean error 0.46%).
 2. **MSA performance**: MSA confirms correct asymptotic convergence (mean error 0.07% at 2000 iterations), but needs about 6 to 7× more iterations than Frank-Wolfe for the same relative gap (measured on Sioux Falls: FW 50 it ≈ MSA 297 it; gap < 0.001 in 132 it for FW and 915 it for MSA).
 3. **Importance of supplied parameters and one-way links**: The main causes of divergence in calibrated networks are not the shortest-path algorithms, but imposing two-way operation where the road is one-way (`mao_unica`), or computing capacity/free-flow time with generic formulas when the real values are already known (`capacidade` and `tempo_livre`).
 

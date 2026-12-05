@@ -1,7 +1,8 @@
 # coding=utf-8
 """Módulo de alocação de tráfego em rodovias (D3, D4, D8, D10).
 
-Implementa as funções de alocação de tráfego (BPR, AoN, MSA e Frank-Wolfe).
+Implementa as funções de alocação de tráfego (BPR, AoN, MSA, Frank-Wolfe e suas
+variantes conjugada e biconjugada).
 """
 
 
@@ -458,7 +459,8 @@ def assign_fw(
         gap = (sum_v_t - sum_f_t) / sum_v_t if sum_v_t > 0.0 else 0.0
 
         if gap is not None and 0.0 <= gap <= gap_tol:
-            historico.append({'iter': k, 'max_diff': 0.0, 'gap': gap})
+            historico.append({'iter': k, 'max_diff': 0.0, 'gap': gap,
+                              'passo': 0.0, 'direcao': 'fw'})
             if callable(progress):
                 progress(k, max_iter)
             break
@@ -475,7 +477,8 @@ def assign_fw(
         max_diff = max(
             (abs(v_next[i] - v_current[i]) for i in range(num_arcs)), default=0.0
         )
-        historico.append({'iter': k, 'max_diff': max_diff, 'gap': gap})
+        historico.append({'iter': k, 'max_diff': max_diff, 'gap': gap,
+                          'passo': lam, 'direcao': 'fw'})
 
         v_current = v_next
 
@@ -492,7 +495,232 @@ def assign_fw(
     return v_current, historico, stats
 
 
-VALID_METHODS = ('aon', 'msa', 'fw')
+def _bpr_derivative(t0, v, c, alpha=0.15, beta=4.0):
+    """Derivada do tempo BPR em relação ao fluxo: t0·α·β·v^(β−1)/c^β.
+
+    Vale 0 se v <= 0 ou beta == 0. Com c <= 0 usa o mesmo valor mínimo
+    (1e-6) de `bpr_time`.
+    """
+    t0 = float(t0)
+    v = float(v)
+    c = float(c)
+    alpha = float(alpha)
+    beta = float(beta)
+    if v <= 0.0 or beta == 0.0:
+        return 0.0
+    if c <= 0.0:
+        c = 1e-6
+    return t0 * alpha * beta * (v ** (beta - 1.0)) / (c ** beta)
+
+
+def _h_dot(h, u, w):
+    """Produto interno ponderado ⟨u, w⟩_H = Σ H_a·u_a·w_a."""
+    return sum(h[i] * u[i] * w[i] for i in range(len(h)))
+
+
+CFW_ALPHA_MAX = 0.99999
+RESTART_LAMBDA = 1.0 - 1e-6
+
+
+def _cfw_alpha(x, y, s_prev, h):
+    """Coeficiente α do CFW (Mitradjieva e Lindberg, 2013).
+
+    num = ⟨s_prev − x, y − x⟩_H; den = ⟨s_prev − x, y − s_prev⟩_H.
+    Com den == 0 devolve 0; senão num/den limitado a [0, 0,99999].
+    """
+    n = len(x)
+    d_prev = [s_prev[i] - x[i] for i in range(n)]
+    num = _h_dot(h, d_prev, [y[i] - x[i] for i in range(n)])
+    den = _h_dot(h, d_prev, [y[i] - s_prev[i] for i in range(n)])
+    if den == 0.0:
+        return 0.0
+    return min(max(num / den, 0.0), CFW_ALPHA_MAX)
+
+
+def _bfw_coefs(x, y, s, s_prev, lam, h):
+    """Coeficientes (β0, β1, β2) do BFW; a nova direção é β0·y + β1·s + β2·s_prev.
+
+    `s` é a direção-alvo mais recente, `s_prev` a anterior e `lam` o passo
+    da iteração anterior (precisa ser < 1 − 1e-6).
+    """
+    n = len(x)
+    dx = [lam * s[i] + (1.0 - lam) * s_prev[i] - x[i] for i in range(n)]
+    dy = [y[i] - x[i] for i in range(n)]
+    dz = [s[i] - x[i] for i in range(n)]
+    dw = [s_prev[i] - s[i] for i in range(n)]
+
+    den_mu = _h_dot(h, dx, dw)
+    mu = -_h_dot(h, dx, dy) / den_mu if den_mu != 0.0 else 0.0
+    mu = max(0.0, mu)
+
+    den_nu = _h_dot(h, dz, dz)
+    nu = (-_h_dot(h, dz, dy) / den_nu + mu * lam / (1.0 - lam)) if den_nu != 0.0 else 0.0
+    nu = max(0.0, nu)
+
+    b0 = 1.0 / (1.0 + mu + nu)
+    return b0, nu * b0, mu * b0
+
+
+def _assign_conjugado(
+    graph,
+    arcs,
+    od_pairs,
+    zone_node,
+    max_iter,
+    gap_tol,
+    alpha,
+    beta,
+    progress,
+    bi,
+):
+    """Núcleo comum do CFW (bi=False) e do BFW (bi=True).
+
+    Sequência: iteração 2 = FW; iteração 3 = CFW; do BFW, da 4 em diante, BFW.
+    Reinício: se a busca linear devolve λ == 0 numa direção conjugada, refaz
+    a iteração com s = y (FW) e a seguinte volta a ser CFW; no BFW, se o λ
+    anterior >= 1 − 1e-6 usa-se CFW naquela iteração.
+    """
+    if arcs is None:
+        arcs = graph.arcs
+
+    num_arcs = len(arcs)
+    t0_costs = [float(arc.t0) for arc in arcs]
+    capacities = [float(arc.capacity) for arc in arcs]
+    alphas, betas = _bpr_coeffs(arcs, alpha=alpha, beta=beta)
+    nome = 'bfw' if bi else 'cfw'
+
+    x, last_stats = aon_load(
+        graph, custos=t0_costs, od_pairs=od_pairs, zone_node=zone_node
+    )
+    historico = [{'iter': 1, 'max_diff': 0.0, 'gap': None}]
+
+    if callable(progress):
+        progress(1, max_iter)
+
+    s = None          # direção-alvo mais recente
+    s_prev = None     # a anterior
+    lam_prev = 0.0
+    so_cfw = False    # True: a próxima iteração conjugada deve ser CFW
+
+    for k in range(2, max_iter + 1):
+        times = [
+            bpr_time(t0_costs[i], x[i], capacities[i], alpha=alphas[i], beta=betas[i])
+            for i in range(num_arcs)
+        ]
+        y, last_stats = aon_load(
+            graph, custos=times, od_pairs=od_pairs, zone_node=zone_node
+        )
+
+        sum_x_t = sum(x[i] * times[i] for i in range(num_arcs))
+        sum_y_t = sum(y[i] * times[i] for i in range(num_arcs))
+        gap = (sum_x_t - sum_y_t) / sum_x_t if sum_x_t > 0.0 else 0.0
+
+        if 0.0 <= gap <= gap_tol:
+            historico.append({'iter': k, 'max_diff': 0.0, 'gap': gap,
+                              'passo': 0.0, 'direcao': 'fw'})
+            if callable(progress):
+                progress(k, max_iter)
+            break
+
+        # Direção-alvo desta iteração
+        if s is None:
+            direcao = 'fw'
+            novo = list(y)
+        else:
+            h = [
+                _bpr_derivative(t0_costs[i], x[i], capacities[i], alphas[i], betas[i])
+                for i in range(num_arcs)
+            ]
+            usa_bfw = bi and s_prev is not None and not so_cfw and lam_prev < RESTART_LAMBDA
+            if usa_bfw:
+                direcao = 'bfw'
+                b0, b1, b2 = _bfw_coefs(x, y, s, s_prev, lam_prev, h)
+                novo = [b0 * y[i] + b1 * s[i] + b2 * s_prev[i] for i in range(num_arcs)]
+            else:
+                direcao = 'cfw'
+                a = _cfw_alpha(x, y, s, h)
+                novo = [a * s[i] + (1.0 - a) * y[i] for i in range(num_arcs)]
+
+        lam = _line_search_fw(
+            x, novo, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30
+        )
+        reinicio = False
+        if lam == 0.0 and direcao != 'fw':
+            # Reinício: refaz a iteração com a direção FW
+            direcao = 'fw'
+            novo = list(y)
+            lam = _line_search_fw(
+                x, novo, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30
+            )
+            reinicio = True
+
+        x_next = [x[i] + lam * (novo[i] - x[i]) for i in range(num_arcs)]
+        max_diff = max((abs(x_next[i] - x[i]) for i in range(num_arcs)), default=0.0)
+        historico.append({'iter': k, 'max_diff': max_diff, 'gap': gap,
+                          'passo': lam, 'direcao': direcao})
+
+        s_prev = s
+        s = novo
+        so_cfw = reinicio
+        lam_prev = lam
+        x = x_next
+
+        if callable(progress):
+            progress(k, max_iter)
+
+    stats = dict(last_stats)
+    stats['gap'] = historico[-1]['gap']
+    stats['method'] = nome
+    stats['metodo'] = nome
+    stats['iterations'] = len(historico)
+    stats['iteracoes'] = len(historico)
+
+    return x, historico, stats
+
+
+def assign_cfw(
+    graph,
+    arcs=None,
+    od_pairs=None,
+    zone_node=None,
+    max_iter=10,
+    gap_tol=0.01,
+    alpha=0.15,
+    beta=4.0,
+    progress=None,
+):
+    """Alocação de Equilíbrio via Frank-Wolfe conjugado (CFW) + BPR.
+
+    Mesma assinatura e mesmo retorno de `assign_fw`; o `historico` traz também
+    `'passo'` (λ) e `'direcao'` ('fw' | 'cfw'). Ver `_assign_conjugado`.
+    """
+    return _assign_conjugado(
+        graph, arcs, od_pairs, zone_node, max_iter, gap_tol, alpha, beta, progress, bi=False
+    )
+
+
+def assign_bfw(
+    graph,
+    arcs=None,
+    od_pairs=None,
+    zone_node=None,
+    max_iter=10,
+    gap_tol=0.01,
+    alpha=0.15,
+    beta=4.0,
+    progress=None,
+):
+    """Alocação de Equilíbrio via Frank-Wolfe biconjugado (BFW) + BPR.
+
+    Mesma assinatura e mesmo retorno de `assign_fw`; o `historico` traz também
+    `'passo'` (λ) e `'direcao'` ('fw' | 'cfw' | 'bfw'). Ver `_assign_conjugado`.
+    """
+    return _assign_conjugado(
+        graph, arcs, od_pairs, zone_node, max_iter, gap_tol, alpha, beta, progress, bi=True
+    )
+
+
+VALID_METHODS = ('aon', 'msa', 'fw', 'cfw', 'bfw')
 
 
 def assign(
@@ -509,7 +737,8 @@ def assign(
 ):
     """Ponto de entrada único para alocação de tráfego na rede (D10).
 
-    Despacha para `assign_aon`, `assign_msa` ou `assign_fw` conforme `method`, mas os três
+    Despacha para `assign_aon`, `assign_msa`, `assign_fw`, `assign_cfw` ou `assign_bfw`
+    conforme `method`, mas todos
     devolvem sempre a mesma tripla `(fluxos, historico, stats)` — é seguro
     trocar de método sem mudar o código que consome o resultado.
 
@@ -517,7 +746,7 @@ def assign(
         graph (Graph): Grafo direcionado.
         arcs (list | None): Lista de arcos na mesma ordem do grafo. Se None, usa `graph.arcs`.
         od_pairs (iterable | None): Pares OD com demandas.
-        method (str): Método de alocação, um de `VALID_METHODS` ('aon', 'msa' ou 'fw'). Padrão 'msa'.
+        method (str): Método de alocação, um de `VALID_METHODS` ('aon', 'msa', 'fw', 'cfw' ou 'bfw'). Padrão 'msa'.
         zone_node (dict | callable | None): Mapeamento de centróides para nós da rede.
         max_iter (int): Número máximo de iterações (para MSA e FW; ignorado no AoN).
         gap_tol (float): Tolerância de parada do gap (para MSA e FW; ignorado no AoN).
@@ -541,6 +770,20 @@ def assign(
 
     if method_norm == 'aon':
         return assign_aon(graph, arcs=arcs, od_pairs=od_pairs, zone_node=zone_node, progress=progress)
+
+    if method_norm in ('cfw', 'bfw'):
+        func = assign_cfw if method_norm == 'cfw' else assign_bfw
+        return func(
+            graph,
+            arcs=arcs,
+            od_pairs=od_pairs,
+            zone_node=zone_node,
+            max_iter=max_iter,
+            gap_tol=gap_tol,
+            alpha=alpha,
+            beta=beta,
+            progress=progress,
+        )
 
     if method_norm == 'fw':
         return assign_fw(
@@ -574,6 +817,8 @@ __all__ = [
     'assign_aon',
     'assign_msa',
     'assign_fw',
+    'assign_cfw',
+    'assign_bfw',
     'assign',
     'VALID_METHODS',
 ]

@@ -176,7 +176,7 @@ Três parâmetros deste grupo (`capacidade`, `tempo_livre` e `mao_unica`) permit
 * **Tempo de fluxo livre (0 = comprimento ÷ FFS)** (`tempo_livre`): Tempo em fluxo livre em minutos. A sentinela **`0`** calcula o tempo com base no comprimento geométrico e na velocidade livre (`comprimento ÷ vel_livre`). Qualquer valor **`> 0`** substitui o tempo calculado.
 * **Mão única (sentido da geometria)** (`mao_unica`): Booleano. Se verdadeiro (`True`, `1`, `'sim'`, `'yes'`), gera apenas o arco no sentido da geometria (`fw`), omitindo o reverso (`bw`). Se falso (`False`), gera os dois arcos direcionados (`fw` e `bw`).
 
-### Método: AoN, Equilíbrio MSA ou Equilíbrio Frank-Wolfe
+### Método: AoN, Equilíbrio MSA ou Equilíbrio Frank-Wolfe (FW, CFW, BFW)
 
 O campo *Método* ("Method") define o algoritmo de carregamento:
 
@@ -184,11 +184,19 @@ O campo *Método* ("Method") define o algoritmo de carregamento:
 |---|---|---|
 | *Tudo-ou-Nada (sem restrição de capacidade)* ("All-or-Nothing (no capacity restraint)") | Uma passada pelo caminho de menor tempo a **fluxo livre**; todo o fluxo do par vai por esse caminho | Diagnóstico de sobrecarga: onde a demanda excede a capacidade se ninguém desviar |
 | *Equilíbrio MSA + BPR* ("Equilibrium MSA + BPR") | Iterativo: o tempo de cada arco cresce com o carregamento (função **BPR**, `t = t0 · (1 + α·(v/c)^β)`) e a demanda se redistribui pela **média de sucessivas** (passo rígido $1/k$) | Estimativa de equilíbrio para estudos didáticos ou comparativo com métodos clássicos |
-| *Equilíbrio Frank-Wolfe + BPR* ("Equilibrium Frank-Wolfe + BPR") | Iterativo com passo ótimo: a cada iteração avalia a função de Beckmann e calcula o tamanho de passo ótimo $\lambda$ por **busca linear por bisseção** | **Padrão recomendado**: Equilíbrio do Usuário de Wardrop com rápida convergência a gaps rigorosos |
+| *Equilíbrio Frank-Wolfe + BPR* ("Equilibrium Frank-Wolfe + BPR") | Iterativo com passo ótimo: a cada iteração avalia a função de Beckmann e calcula o tamanho de passo ótimo $\lambda$ por **busca linear por bisseção** | Equilíbrio do Usuário de Wardrop com rápida convergência; era o padrão até a introdução do BFW |
+| *Equilíbrio Frank-Wolfe conjugado (CFW) + BPR* ("Equilibrium conjugate Frank-Wolfe (CFW) + BPR") | Como o Frank-Wolfe, mas a direção de descida combina a direção atual com a anterior (direção conjugada), mantendo a busca linear por bisseção | Gaps rigorosos com menos iterações que o Frank-Wolfe (ver [Convergência de FW, CFW e BFW](../referencia/metodos.md#convergencia-de-fw-cfw-e-bfw-benchmark)) |
+| *Equilíbrio Frank-Wolfe biconjugado (BFW) + BPR* ("Equilibrium biconjugate Frank-Wolfe (BFW) + BPR") | Combina a direção atual com as **duas** anteriores (biconjugada), com a mesma busca linear | Gaps rigorosos com o menor número de iterações medido em Sioux Falls (99 a gap 1e-4, contra 1093 do Frank-Wolfe) |
 
-*Iterações* ("Iterations", padrão **100**, configurável até 5000) e *Tolerância do gap* ("Gap tolerance", padrão **0,001**) valem para os métodos de equilíbrio (**Frank-Wolfe** e **MSA**) — com Tudo-ou-Nada selecionado, ambos os campos ficam desabilitados. O algoritmo encerra quando o gap atinge a tolerância configurada ou quando se esgota o número de iterações; a mensagem final na barra de mensagens informa o gap alcançado e o número de iterações executadas.
+*Iterações* ("Iterations", padrão **500**, configurável até 5000) e *Tolerância do gap* ("Gap tolerance", padrão **0,0001**, mínimo 0,000001) valem para os métodos de equilíbrio (**Frank-Wolfe**, **CFW**, **BFW** e **MSA**) — com Tudo-ou-Nada selecionado, ambos os campos ficam desabilitados. O algoritmo encerra quando o gap atinge a tolerância configurada ou quando se esgota o número de iterações; a mensagem final na barra de mensagens informa o gap alcançado e o número de iterações executadas.
 
-O método selecionado por padrão é o **Equilíbrio Frank-Wolfe + BPR**, pois sua convergência é substancialmente mais rápida que a do MSA, alcançando precisão superior em menos iterações.
+!!! warning "Aviso de gap-alvo não atingido"
+    Se o algoritmo termina por esgotar as iterações com o gap final acima da tolerância, a mensagem final sai como **aviso** (e não como sucesso) com o texto *"gap target not reached: final gap … > … after … iteration(s) — increase the iterations"* (em português, *"gap-alvo não atingido: …"*). O resultado foi publicado, mas não convergiu até a tolerância pedida: aumente as *Iterações* ou relaxe a *Tolerância do gap*.
+
+O método selecionado por padrão é o **Equilíbrio Frank-Wolfe biconjugado (BFW) + BPR**, com **500 iterações** e gap-alvo **0,0001**: em Sioux Falls ele chega a gap 1e-4 em 99 iterações, contra 1093 do Frank-Wolfe e mais de 5000 do MSA.
+
+!!! note "Mudança de padrão"
+    O padrão do painel passou de Frank-Wolfe / 100 iterações / gap 0,001 para **BFW / 500 iterações / gap 1e-4**. O motivo: diferenças entre cenários menores que o erro de convergência não são conclusivas, e um gap de 0,001 deixa esse erro grande demais para comparar cenários.
 
 !!! warning "Sob AoN, vc > 1 não é equilíbrio — é sobrecarga"
     No AoN a capacidade **nunca** volta para o custo, então nada impede que um

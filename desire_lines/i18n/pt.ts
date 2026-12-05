@@ -373,12 +373,12 @@
         <translation>Equilíbrio MSA + BPR</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="474"/>
+        <location filename="../traffic_panel_base.ui" line="484"/>
         <source>Iterations</source>
         <translation>Iterações</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="494"/>
+        <location filename="../traffic_panel_base.ui" line="504"/>
         <source>Gap tolerance</source>
         <translation>Tolerância de gap</translation>
     </message>
@@ -388,7 +388,7 @@
         <translation>Calcular capacidade</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="563"/>
+        <location filename="../traffic_panel_base.ui" line="573"/>
         <source>Assign</source>
         <translation>Alocar</translation>
     </message>
@@ -433,47 +433,47 @@
         <translation>Capacidade</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="587"/>
+        <location filename="../traffic_panel_base.ui" line="597"/>
         <source>Calibration</source>
         <translation>Calibração</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="597"/>
+        <location filename="../traffic_panel_base.ui" line="607"/>
         <source>Calibration with traffic counts (GEH)</source>
         <translation>Calibração com contagens de tráfego (GEH)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="603"/>
+        <location filename="../traffic_panel_base.ui" line="613"/>
         <source>Assignment layer</source>
         <translation>Camada de alocação</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="613"/>
+        <location filename="../traffic_panel_base.ui" line="623"/>
         <source>Count posts</source>
         <translation>Postos de contagem</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="623"/>
+        <location filename="../traffic_panel_base.ui" line="633"/>
         <source>Count field</source>
         <translation>Campo da contagem</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="633"/>
+        <location filename="../traffic_panel_base.ui" line="643"/>
         <source>Post id field</source>
         <translation>Campo de id do posto</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="643"/>
+        <location filename="../traffic_panel_base.ui" line="653"/>
         <source>Max. snapping distance</source>
         <translation>Distância máxima de casamento</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="666"/>
+        <location filename="../traffic_panel_base.ui" line="676"/>
         <source>Model → count factor</source>
         <translation>Fator modelo → contagem</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="759"/>
+        <location filename="../traffic_panel_base.ui" line="769"/>
         <source>Calibrate</source>
         <translation>Calibrar</translation>
     </message>
@@ -508,109 +508,119 @@
         <translation>Capacidade do conector (veic/h)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="540"/>
+        <location filename="../traffic_panel_base.ui" line="550"/>
         <source>Assignment parameters (BPR, free flow and topology)</source>
         <translation>Parâmetros de alocação (BPR, fluxo livre e topologia)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="766"/>
+        <location filename="../traffic_panel_base.ui" line="776"/>
         <source>Export calibrated OD matrix</source>
         <translation>Exportar matriz OD calibrada</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="769"/>
+        <location filename="../traffic_panel_base.ui" line="779"/>
         <source>OD matrix of the Assignment tab multiplied by the factor of the last calibration. With MSA/Frank-Wolfe the assigned volumes are not exactly proportional to the demand — re-run the assignment to check.</source>
         <translation>Matriz OD da aba Alocação multiplicada pelo fator da última calibração. Com MSA/Frank-Wolfe os volumes alocados não são exatamente proporcionais à demanda — rode a alocação de novo para conferir.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="695"/>
+        <location filename="../traffic_panel_base.ui" line="705"/>
         <source>OD matrix estimation (ODME)</source>
         <translation>Estimação da matriz OD (ODME)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="701"/>
+        <location filename="../traffic_panel_base.ui" line="711"/>
         <source>Outer iterations (re-assignment)</source>
         <translation>Iterações externas (realocação)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="721"/>
+        <location filename="../traffic_panel_base.ui" line="731"/>
         <source>Gradient iterations per assignment</source>
         <translation>Iterações de gradiente por alocação</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="776"/>
+        <location filename="../traffic_panel_base.ui" line="786"/>
         <source>Estimate OD matrix (ODME)</source>
         <translation>Estimar matriz OD (ODME)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="779"/>
+        <location filename="../traffic_panel_base.ui" line="789"/>
         <source>Adjusts the Assignment-tab OD matrix so that assigned volumes match the counts (Spiess gradient). Empty cells stay empty and pairs that cross no count post are unchanged. Writes table matriz_od_odme and layer alocacao_odme.</source>
         <translation>Ajusta a matriz OD da aba Alocação para que os volumes alocados se aproximem das contagens (gradiente de Spiess). Células vazias continuam vazias e pares que não passam por nenhum posto não mudam. Grava a tabela matriz_od_odme e a camada alocacao_odme.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="520"/>
+        <location filename="../traffic_panel_base.ui" line="530"/>
         <source>Scenario name (optional)</source>
         <translation>Nome do cenário (opcional)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="527"/>
+        <location filename="../traffic_panel_base.ui" line="537"/>
         <source>e.g. base, proposed</source>
         <translation>ex.: base, proposto</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="530"/>
+        <location filename="../traffic_panel_base.ui" line="540"/>
         <source>Appended to the output table name (alocacao_&lt;method&gt;_&lt;name&gt;), so several scenarios can live in the same GeoPackage.</source>
         <translation>Acrescentado ao nome da tabela de saída (alocacao_&lt;método&gt;_&lt;nome&gt;), para que vários cenários convivam no mesmo GeoPackage.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="803"/>
+        <location filename="../traffic_panel_base.ui" line="813"/>
         <source>Scenarios</source>
         <translation>Cenários</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="813"/>
+        <location filename="../traffic_panel_base.ui" line="823"/>
         <source>Scenario comparison</source>
         <translation>Comparação de cenários</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="819"/>
+        <location filename="../traffic_panel_base.ui" line="829"/>
         <source>Base layer</source>
         <translation>Camada base</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="829"/>
+        <location filename="../traffic_panel_base.ui" line="839"/>
         <source>Base name</source>
         <translation>Nome da base</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="860"/>
+        <location filename="../traffic_panel_base.ui" line="870"/>
         <source>empty = layer name</source>
         <translation>vazio = nome da camada</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="843"/>
+        <location filename="../traffic_panel_base.ui" line="853"/>
         <source>Proposed layer</source>
         <translation>Camada proposta</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="853"/>
+        <location filename="../traffic_panel_base.ui" line="863"/>
         <source>Proposed name</source>
         <translation>Nome do proposto</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="867"/>
+        <location filename="../traffic_panel_base.ui" line="877"/>
         <source>Rows in the largest-changes sheet</source>
         <translation>Linhas na folha de maiores variações</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="905"/>
+        <location filename="../traffic_panel_base.ui" line="915"/>
         <source>Compare and build layout</source>
         <translation>Comparar e montar layout</translation>
     </message>
     <message>
-        <location filename="../traffic_panel_base.ui" line="908"/>
+        <location filename="../traffic_panel_base.ui" line="918"/>
         <source>Compares the two assignment layers arc by arc (same arc_id) and builds a 5-sheet print layout.</source>
         <translation>Compara as duas camadas de alocação arco a arco (mesmo arc_id) e monta um layout de impressão de 5 folhas.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="471"/>
+        <source>Equilibrium conjugate Frank-Wolfe (CFW) + BPR</source>
+        <translation>Equilíbrio Frank-Wolfe conjugado (CFW) + BPR</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="476"/>
+        <source>Equilibrium biconjugate Frank-Wolfe (BFW) + BPR</source>
+        <translation>Equilíbrio Frank-Wolfe biconjugado (BFW) + BPR</translation>
     </message>
 </context>
 <context>
@@ -686,32 +696,32 @@
         <translation>Nenhum par OD corresponde aos centróides conectados. Verifique se Origem, Destino e Id de tráfego usam o mesmo esquema de identificação.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1328"/>
+        <location filename="../traffic_panel.py" line="1329"/>
         <source>Traffic assignment failed: {}</source>
         <translation>Falha ao executar a alocação de tráfego: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1339"/>
+        <location filename="../traffic_panel.py" line="1341"/>
         <source>gap: n/a — AoN does not feed capacity back into cost, so v/c above 1 diagnoses overload, not equilibrium</source>
         <translation>gap: n/a — o AoN não realimenta a capacidade no custo, então v/c acima de 1 é diagnóstico de sobrecarga, não equilíbrio</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1343"/>
+        <location filename="../traffic_panel.py" line="1353"/>
         <source>final gap: {:.4f} in {} iteration(s)</source>
         <translation>gap final: {:.4f} em {} iteração(ões)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1346"/>
+        <location filename="../traffic_panel.py" line="1356"/>
         <source>{} matrix rows had unknown ids</source>
         <translation>{} linha(s) da matriz com ids desconhecidos</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1348"/>
+        <location filename="../traffic_panel.py" line="1358"/>
         <source>{} pairs unreachable (disconnected network)</source>
         <translation>{} pares inalcançáveis (rede desconexa)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1357"/>
+        <location filename="../traffic_panel.py" line="1368"/>
         <source>{} done: {} pairs allocated over {} arcs — {}</source>
         <translation>{} concluído: {} pares alocados sobre {} arcos — {}</translation>
     </message>
@@ -866,47 +876,47 @@
         <translation>Tempos por fase: download {}, junção {:.1f}s, costura {:.1f}s, camada {:.1f}s (total {:.1f}s)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1521"/>
+        <location filename="../traffic_panel.py" line="1531"/>
         <source>Calibrating assignment…</source>
         <translation>Calibrando alocação…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1776"/>
+        <location filename="../traffic_panel.py" line="1786"/>
         <source>No valid count posts found.</source>
         <translation>Nenhum posto de contagem válido encontrado.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1566"/>
+        <location filename="../traffic_panel.py" line="1576"/>
         <source>without a link within {} m</source>
         <translation>sem trecho a até {} m</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1897"/>
+        <location filename="../traffic_panel.py" line="1907"/>
         <source>met</source>
         <translation>atendido</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1897"/>
+        <location filename="../traffic_panel.py" line="1907"/>
         <source>not met</source>
         <translation>não atendido</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1576"/>
+        <location filename="../traffic_panel.py" line="1586"/>
         <source>Calibration: {n} posts{sem_link} — A {pct_a:.1f}% · A+B {pct_ab:.1f}% · %RMSE {rmse} — DNIT criterion (≥60% A, ≥95% A+B): {status} (factor {factor})</source>
         <translation>Calibração: {n} postos{sem_link} — A {pct_a:.1f}% · A+B {pct_ab:.1f}% · %RMSE {rmse} — critério DNIT (≥60% A, ≥95% A+B): {status} (fator {factor})</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1552"/>
+        <location filename="../traffic_panel.py" line="1562"/>
         <source>Calibration failed: {}</source>
         <translation>Falha na calibração: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1928"/>
+        <location filename="../traffic_panel.py" line="1938"/>
         <source>{} count posts ignored (null, non-numeric or negative count)</source>
         <translation>{} postos de contagem ignorados (contagem nula, não numérica ou negativa)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1599"/>
+        <location filename="../traffic_panel.py" line="1609"/>
         <source>Post {}: count {}, modeled {}, GEH {:.2f}</source>
         <translation>Posto {}: contagem {}, modelado {}, GEH {:.2f}</translation>
     </message>
@@ -956,62 +966,62 @@
         <translation>Compartilhado com a aba Capacidade/Alocação: alimenta a capacidade-base do HCM e o tempo de fluxo livre.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1615"/>
+        <location filename="../traffic_panel.py" line="1625"/>
         <source>Export calibrated OD matrix</source>
         <translation>Exportar matriz OD calibrada</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1615"/>
+        <location filename="../traffic_panel.py" line="1625"/>
         <source>CSV files (*.csv)</source>
         <translation>Arquivos CSV (*.csv)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1638"/>
+        <location filename="../traffic_panel.py" line="1648"/>
         <source>Could not export calibrated OD matrix: {}</source>
         <translation>Não foi possível exportar a matriz OD calibrada: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1644"/>
+        <location filename="../traffic_panel.py" line="1654"/>
         <source>Calibrated OD matrix exported to {}: {} pair(s) (factor {})</source>
         <translation>Matriz OD calibrada exportada para {}: {} par(es) (fator {})</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1648"/>
+        <location filename="../traffic_panel.py" line="1658"/>
         <source>{} row(s) ignored (null or non-numeric demand)</source>
         <translation>{} linha(s) ignorada(s) (demanda nula ou não numérica)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1733"/>
+        <location filename="../traffic_panel.py" line="1743"/>
         <source>Model → count factor must be positive.</source>
         <translation>O fator modelo → contagem deve ser positivo.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1739"/>
+        <location filename="../traffic_panel.py" line="1749"/>
         <source>Estimating OD matrix (ODME)…</source>
         <translation>Estimando matriz OD (ODME)…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1802"/>
+        <location filename="../traffic_panel.py" line="1812"/>
         <source>No count post matched the highway network within {:.0f} m.</source>
         <translation>Nenhum posto de contagem casou com a malha rodoviária a até {:.0f} m.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1848"/>
+        <location filename="../traffic_panel.py" line="1858"/>
         <source>ODME failed: {}</source>
         <translation>Falha no ODME: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1887"/>
+        <location filename="../traffic_panel.py" line="1897"/>
         <source> ({} excluded)</source>
         <translation> ({} excluído(s))</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1891"/>
+        <location filename="../traffic_panel.py" line="1901"/>
         <source>{} matrix rows ignored (unknown ids or invalid demand)</source>
         <translation>{} linha(s) da matriz ignorada(s) (ids desconhecidos ou demanda inválida)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1902"/>
+        <location filename="../traffic_panel.py" line="1912"/>
         <source>ODME ({method}): {n_used} post(s){excluded} in {n_outer} outer iteration(s) — %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · A+B {ab_b:.1f}% → {ab_a:.1f}% · trips {t_b:.1f} → {t_a:.1f}{t_delta} — DNIT criterion: {status}{unmatched}</source>
         <translation>ODME ({method}): {n_used} posto(s){excluded} em {n_outer} iteração(ões) externa(s) — %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · A+B {ab_b:.1f}% → {ab_a:.1f}% · viagens {t_b:.1f} → {t_a:.1f}{t_delta} — critério DNIT: {status}{unmatched}</translation>
     </message>
@@ -1141,7 +1151,7 @@
         <translation>Δ (km)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1501"/>
+        <location filename="../scenario_layout.py" line="375"/>
         <source>n/a</source>
         <translation>n/d</translation>
     </message>
@@ -1316,59 +1326,64 @@
         <translation>Maiores variações</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1351"/>
+        <location filename="../traffic_panel.py" line="1361"/>
         <source>veh·h: {}; veh·km: {}</source>
         <translation>veíc·h: {}; veíc·km: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1399"/>
+        <location filename="../traffic_panel.py" line="1410"/>
         <source>Choose the base and the proposed assignment layers.</source>
         <translation>Escolha as camadas de alocação base e proposta.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1404"/>
+        <location filename="../traffic_panel.py" line="1415"/>
         <source>The base and the proposed layers must be different.</source>
         <translation>As camadas base e proposta devem ser diferentes.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1416"/>
+        <location filename="../traffic_panel.py" line="1427"/>
         <source>Layer &quot;{}&quot; is not an assignment layer: {}</source>
         <translation>A camada &quot;{}&quot; não é uma camada de alocação: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1423"/>
+        <location filename="../traffic_panel.py" line="1434"/>
         <source>Could not match the arcs: {}</source>
         <translation>Não foi possível casar os arcos: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1434"/>
+        <location filename="../traffic_panel.py" line="1445"/>
         <source>Δ volume — {}</source>
         <translation>Δ volume — {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1435"/>
+        <location filename="../traffic_panel.py" line="1446"/>
         <source>LOS change — {}</source>
         <translation>Variação de LOS — {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1470"/>
+        <location filename="../traffic_panel.py" line="1481"/>
         <source>Scenarios — {}</source>
         <translation>Cenários — {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1486"/>
+        <location filename="../traffic_panel.py" line="1497"/>
         <source>Comparison saved, but the layout was not built: {}</source>
         <translation>Comparação salva, mas o layout não foi montado: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1494"/>
+        <location filename="../traffic_panel.py" line="1505"/>
         <source>Scenario comparison failed: {}</source>
         <translation>A comparação de cenários falhou: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1505"/>
+        <location filename="../traffic_panel.py" line="1515"/>
         <source>Comparison done: Δveh·h {}; Δveh·km {}; {} new and {} removed link(s); layout &quot;{}&quot;</source>
         <translation>Comparação concluída: Δveíc·h {}; Δveíc·km {}; {} trecho(s) novo(s) e {} removido(s); layout &quot;{}&quot;</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1346"/>
+        <source>gap target not reached: final gap {} &gt; {} after {} iteration(s) — increase the iterations</source>
+        <translation>gap-alvo não atingido: gap final {} &gt; {} após {} iteração(ões) — aumente as iterações</translation>
     </message>
 </context>
 </TS>

@@ -1,5 +1,6 @@
 # coding=utf-8
 import unittest
+from unittest import mock
 from desire_lines.traffic.network import Arc
 from desire_lines.traffic.graph import build_graph
 from desire_lines.traffic.assignment import (
@@ -8,10 +9,16 @@ from desire_lines.traffic.assignment import (
     assign_aon,
     assign_msa,
     assign_fw,
+    assign_cfw,
+    assign_bfw,
     assign,
     VALID_METHODS,
     _bpr_coeffs,
+    _bpr_derivative,
+    _cfw_alpha,
+    _bfw_coefs,
 )
+from desire_lines.traffic import assignment as assignment_mod
 
 
 class TestBprTime(unittest.TestCase):
@@ -382,6 +389,148 @@ class TestBprCoeffs(unittest.TestCase):
         alphas, betas = _bpr_coeffs([arc1, arc2, arc3], alpha=0.15, beta=4.0)
         self.assertEqual(alphas, [0.25, 0.15, 0.15])
         self.assertEqual(betas, [2.0, 5.0, 4.0])
+
+
+def _rede_duas_rotas():
+    """Duas rotas paralelas com equilíbrio analítico: v1* = 2000, v2* = 1000 (t = 78,2)."""
+    nA = (0.0, 0.0)
+    nB = (10.0, 0.0)
+    arc1 = Arc("a1", "L1", nA, nB, 10.0, 23.0, 1000.0, "rodoviario", {}, {}, [])
+    arc2 = Arc("a2", "L2", nA, nB, 10.0, 68.0, 1000.0, "rodoviario", {}, {}, [])
+    return build_graph([arc1, arc2]), [(nA, nB, 3000.0)]
+
+
+def _rede_tres_rotas():
+    """Três rotas paralelas e uma rota de dois arcos: exige mais de duas iterações."""
+    nA, nB, nC = (0.0, 0.0), (10.0, 0.0), (5.0, 5.0)
+
+    def arco(i, u, v, t0, cap):
+        return Arc("a%d" % i, "L%d" % i, u, v, 10.0, t0, cap, "rodoviario", {}, {}, [])
+
+    arcs = [
+        arco(1, nA, nB, 10.0, 800.0),
+        arco(2, nA, nB, 14.0, 1000.0),
+        arco(3, nA, nB, 20.0, 1500.0),
+        arco(4, nA, nC, 5.0, 600.0),
+        arco(5, nC, nB, 6.0, 900.0),
+    ]
+    return build_graph(arcs), [(nA, nB, 6000.0)]
+
+
+class TestConjugadoBiconjugado(unittest.TestCase):
+    """Testes do Frank-Wolfe conjugado (CFW) e biconjugado (BFW) (issue #3)."""
+
+    def test_bpr_derivative(self):
+        """Derivada analítica do BPR; zero para v <= 0 ou beta == 0; c <= 0 usa 1e-6."""
+        # t0*alpha*beta*v^(beta-1)/c^beta = 10*0.15*4*(0.5^3)/1000 ... com c=1000, v=500
+        self.assertAlmostEqual(_bpr_derivative(10.0, 500.0, 1000.0), 10.0 * 0.15 * 4.0 * 500.0 ** 3 / 1000.0 ** 4)
+        self.assertEqual(_bpr_derivative(10.0, 0.0, 1000.0), 0.0)
+        self.assertEqual(_bpr_derivative(10.0, 100.0, 1000.0, beta=0.0), 0.0)
+        self.assertGreater(_bpr_derivative(10.0, 1.0, 0.0), 0.0)
+
+    def test_equilibrio_analitico_cfw_bfw(self):
+        """CFW e BFW chegam ao equilíbrio de Wardrop (tempos iguais) e batem com o FW em 1e-4."""
+        graph, od = _rede_duas_rotas()
+        f_fw, _, _ = assign(graph, od_pairs=od, method='fw', max_iter=50, gap_tol=1e-9)
+        for metodo in ('cfw', 'bfw'):
+            flows, _, stats = assign(graph, od_pairs=od, method=metodo, max_iter=50, gap_tol=1e-9)
+            self.assertEqual(stats['metodo'], metodo)
+            t1 = bpr_time(23.0, flows[0], 1000.0)
+            t2 = bpr_time(68.0, flows[1], 1000.0)
+            self.assertAlmostEqual(t1, t2, delta=1e-6)
+            self.assertAlmostEqual(flows[0], 2000.0, delta=1e-4 * 2000.0)
+            for i in range(2):
+                self.assertAlmostEqual(flows[i], f_fw[i], delta=1e-4 * max(f_fw[i], 1.0))
+
+    def test_tres_rotas_cfw_bfw_convergem(self):
+        """Na rede de 3 rotas o CFW e o BFW atingem gap 1e-6 e coincidem entre si."""
+        graph, od = _rede_tres_rotas()
+        f_cfw, _, st_cfw = assign(graph, od_pairs=od, method='cfw', max_iter=100, gap_tol=1e-6)
+        f_bfw, _, st_bfw = assign(graph, od_pairs=od, method='bfw', max_iter=100, gap_tol=1e-6)
+        self.assertLessEqual(st_cfw['gap'], 1e-6)
+        self.assertLessEqual(st_bfw['gap'], 1e-6)
+        for a, b in zip(f_cfw, f_bfw):
+            self.assertAlmostEqual(a, b, delta=1e-2 * max(a, 1.0))
+
+    def test_cfw_alpha_limitado(self):
+        """α do CFW fica em [0, 0,99999], inclusive com den == 0."""
+        x = [0.0, 0.0]
+        h = [1.0, 1.0]
+        # den == 0 (y == s_prev) -> α = 0
+        self.assertEqual(_cfw_alpha(x, [1.0, 0.0], [1.0, 0.0], h), 0.0)
+        # num=2, den=1 -> 2 -> limita em 0,99999
+        self.assertEqual(_cfw_alpha([0.0], [2.0], [1.0], [1.0]), 0.99999)
+        # num=-3, den=-4 -> 0,75 (dentro do intervalo)
+        self.assertAlmostEqual(_cfw_alpha([0.0], [3.0], [-1.0], [1.0]), 0.75)
+        # num=2, den=-2 -> -1 -> limita em 0
+        self.assertEqual(_cfw_alpha([0.0], [1.0], [2.0], [1.0]), 0.0)
+        # H todo zero -> den == 0 -> α = 0
+        self.assertEqual(_cfw_alpha([0.0], [3.0], [-1.0], [0.0]), 0.0)
+
+    def test_bfw_coefs_somam_um(self):
+        """β0 + β1 + β2 == 1 e todos os coeficientes são >= 0; denominadores nulos dão FW puro."""
+        x = [1.0, 2.0, 3.0]
+        y = [3.0, 1.0, 2.0]
+        s = [2.0, 2.0, 2.0]
+        s_prev = [1.0, 3.0, 2.0]
+        h = [0.5, 1.0, 2.0]
+        b0, b1, b2 = _bfw_coefs(x, y, s, s_prev, 0.3, h)
+        self.assertAlmostEqual(b0 + b1 + b2, 1.0)
+        self.assertGreater(b0, 0.0)
+        self.assertGreaterEqual(b1, 0.0)
+        self.assertGreaterEqual(b2, 0.0)
+        # H nulo: todos os produtos internos são 0 -> μ = ν = 0 -> direção = y
+        self.assertEqual(_bfw_coefs(x, y, s, s_prev, 0.3, [0.0, 0.0, 0.0]), (1.0, 0.0, 0.0))
+
+    def test_assign_bfw_contrato(self):
+        """`assign(method='bfw')` devolve a tripla e stats['metodo'] == 'bfw'."""
+        graph, od = _rede_tres_rotas()
+        self.assertIn('cfw', VALID_METHODS)
+        self.assertIn('bfw', VALID_METHODS)
+        flows, historico, stats = assign(graph, od_pairs=od, method='bfw', max_iter=6, gap_tol=1e-9)
+        self.assertEqual(len(flows), len(graph.arcs))
+        self.assertEqual(stats['metodo'], 'bfw')
+        self.assertEqual(stats['method'], 'bfw')
+        self.assertEqual(stats['iteracoes'], len(historico))
+        self.assertEqual(stats['gap'], historico[-1]['gap'])
+        flows_c, historico_c, stats_c = assign_cfw(graph, od_pairs=od, max_iter=6, gap_tol=1e-9)
+        self.assertEqual(stats_c['metodo'], 'cfw')
+        flows_b, _, _ = assign_bfw(graph, od_pairs=od, max_iter=6, gap_tol=1e-9)
+        self.assertEqual(len(flows_b), len(flows_c))
+
+    def test_historico_direcao_sequencia(self):
+        """Histórico traz 'passo' e 'direcao': FW, CFW, BFW...; o CFW nunca usa BFW; o FW tem 'fw'."""
+        graph, od = _rede_tres_rotas()
+        _, hist_b, _ = assign_bfw(graph, od_pairs=od, max_iter=8, gap_tol=1e-12)
+        self.assertEqual([h['direcao'] for h in hist_b[1:4]], ['fw', 'cfw', 'bfw'])
+        _, hist_c, _ = assign_cfw(graph, od_pairs=od, max_iter=8, gap_tol=1e-12)
+        self.assertEqual([h['direcao'] for h in hist_c[1:4]], ['fw', 'cfw', 'cfw'])
+        _, hist_f, _ = assign_fw(graph, od_pairs=od, max_iter=8, gap_tol=1e-12)
+        self.assertTrue(all(h['direcao'] == 'fw' for h in hist_f[1:]))
+        for h in hist_b[1:] + hist_c[1:] + hist_f[1:]:
+            self.assertIn('passo', h)
+            self.assertGreaterEqual(h['passo'], 0.0)
+            self.assertLessEqual(h['passo'], 1.0)
+
+    def test_reinicio_quando_passo_zero(self):
+        """Se a busca linear devolve λ == 0 numa direção conjugada, a iteração é refeita com FW."""
+        graph, od = _rede_tres_rotas()
+        real = assignment_mod._line_search_fw
+        chamadas = []
+
+        def falsa(*args, **kwargs):
+            chamadas.append(1)
+            # 1ª chamada = iteração 2 (FW); 2ª = iteração 3 (CFW) -> força λ = 0
+            if len(chamadas) == 2:
+                return 0.0
+            return real(*args, **kwargs)
+
+        with mock.patch.object(assignment_mod, '_line_search_fw', falsa):
+            _, hist, _ = assign_bfw(graph, od_pairs=od, max_iter=6, gap_tol=1e-12)
+        dirs = [h['direcao'] for h in hist[1:]]
+        # iteração 3 reiniciada como FW; a 4 volta a ser CFW; a 5 já é BFW
+        self.assertEqual(dirs[:4], ['fw', 'fw', 'cfw', 'bfw'])
+        self.assertGreater(hist[2]['passo'], 0.0)
 
 
 if __name__ == '__main__':

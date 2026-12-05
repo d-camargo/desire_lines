@@ -444,6 +444,39 @@ class TestEstimarMatriz(unittest.TestCase):
         # Todas as demandas estimadas continuam finitas e >= 0
         self.assertTrue(all(math.isfinite(d) and d >= 0.0 for _, _, d in od_est))
 
+    def test_bfw_rotas_alternativas_roda_e_rmse_nao_piora(self):
+        """Com method='bfw' em rotas alternativas, o ODME roda e o %RMSE final <= inicial."""
+        nA, nB, nC, nD = (0.0, 0.0), (10.0, 0.0), (5.0, 5.0), (5.0, -5.0)
+        arcs = [
+            _make_arc('a1', 'L1', nA, nC, 5.0, capacity=500.0),
+            _make_arc('a2', 'L2', nC, nB, 5.0, capacity=500.0),
+            _make_arc('a3', 'L3', nA, nD, 6.0, capacity=500.0),
+            _make_arc('a4', 'L4', nD, nB, 6.0, capacity=500.0),
+        ]
+        graph = build_graph(arcs)
+        assign_kw = {'max_iter': 20, 'gap_tol': 1e-4}
+        matriz_verdadeira = [(nA, nB, 1100.0), (nA, nC, 200.0), (nA, nD, 250.0)]
+        flows_true, _, _ = assign(
+            graph, arcs=arcs, od_pairs=matriz_verdadeira, method='bfw', **assign_kw
+        )
+        postos_arcos = [{0}, {2}]
+        alvos = [flows_true[0], flows_true[2]]
+        semente = [(o, d, dem * 0.6) for o, d, dem in matriz_verdadeira]
+        flows_ini, _, _ = assign(
+            graph, arcs=arcs, od_pairs=semente, method='bfw', **assign_kw
+        )
+        rmse_inicial = self._rmse_postos(flows_ini, postos_arcos, alvos)
+
+        od_est, flows_est, hist, stats = estimar_matriz(
+            graph, arcs, semente, postos_arcos, alvos,
+            method='bfw', max_outer=6, max_inner=10, assign_kwargs=assign_kw,
+        )
+        self.assertEqual(stats['method'], 'bfw')
+        self.assertGreaterEqual(len(hist), 1)
+        rmse_final = self._rmse_postos(flows_est, postos_arcos, alvos)
+        self.assertLessEqual(rmse_final, rmse_inicial)
+        self.assertTrue(all(math.isfinite(d) and d >= 0.0 for _, _, d in od_est))
+
     def test_parada_por_tolerancia_relativa_d1(self):
         """Para antes de max_outer quando a melhoria relativa do %RMSE fica < 0,1 %."""
         nA = (0.0, 0.0)

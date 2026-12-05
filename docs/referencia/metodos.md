@@ -6,14 +6,14 @@ Esta página detalha os métodos de alocação de tráfego disponíveis no **Des
 
 ## 1. Métodos de Alocação de Tráfego
 
-O plugin disponibiliza três métodos principais de alocação de tráfego sobre redes viárias (definidos no módulo [`traffic/assignment.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/assignment.py)): **All-or-Nothing (AoN)**, **Equilíbrio por Médias Sucessivas (MSA + BPR)** e **Equilíbrio de Frank-Wolfe (FW + BPR)** (método padrão recomendado).
+O plugin disponibiliza cinco métodos principais de alocação de tráfego sobre redes viárias (definidos no módulo [`traffic/assignment.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/assignment.py)): **All-or-Nothing (AoN)**, **Equilíbrio por Médias Sucessivas (MSA + BPR)** e **Equilíbrio de Frank-Wolfe (FW + BPR)** (método padrão recomendado) e suas variantes **conjugada (CFW + BPR)** e **biconjugada (BFW + BPR)**.
 
 ### 1.1 All-or-Nothing (AoN / Tudo-ou-Nada)
 
 O método **All-or-Nothing (AoN)** aloca 100% da demanda de cada par Origem/Destino (OD) sobre o caminho mínimo de tempo em fluxo livre (`t0`), calculado via algoritmo de Dijkstra.
 
 * **Mecanismo**: Passada única (1 iteração). Não considera a degradação de velocidade ou o aumento de tempo decorrentes do congestionamento.
-* **Custo Computacional**: **Baixo** (uma única passada de Dijkstra por origem; os métodos de equilíbrio repetem essa passada a cada iteração — 100 no padrão do painel).
+* **Custo Computacional**: **Baixo** (uma única passada de Dijkstra por origem; os métodos de equilíbrio repetem essa passada a cada iteração — 500 no padrão do painel).
 * **Interpretação da razão `v/c`**: Como os tempos de viagem não são atualizados no AoN, a capacidade calculada serve apenas para avaliação posterior. Se a razão volume/capacidade resultar maior que 1.0 (`v/c > 1`), **isso representa um diagnóstico direto de sobrecarga/déficit de capacidade física** no segmento viário, e **não** um estado de equilíbrio do sistema.
 
 #### Quando usar o AoN:
@@ -41,9 +41,9 @@ O método de **Equilíbrio MSA** distribui iterativamente o tráfego considerand
 
 ---
 
-### 1.3 Equilíbrio Frank-Wolfe + BPR (Algoritmo Padrão)
+### 1.3 Equilíbrio Frank-Wolfe + BPR
 
-O método de **Frank-Wolfe (FW)** é o algoritmo clássico e consagrado para a resolução do problema de Equilíbrio do Usuário de Wardrop sob a formulação matemática de Beckmann. É o **método padrão** do Desire Lines para alocação com equilíbrio.
+O método de **Frank-Wolfe (FW)** é o algoritmo clássico e consagrado para a resolução do problema de Equilíbrio do Usuário de Wardrop sob a formulação matemática de Beckmann. Foi o método padrão do painel até a introdução do BFW (seção 1.4), que passou a ser o padrão.
 
 * **Mecanismo Iterativo**:
     1. **Inicialização**: Executa carregamento AoN inicial nos tempos de fluxo livre `t0`, definindo a base $v^{(1)}$.
@@ -55,14 +55,42 @@ O método de **Frank-Wolfe (FW)** é o algoritmo clássico e consagrado para a r
           $$\frac{d}{d\lambda} \sum_a \int_0^{v_a + \lambda(y_a - v_a)} t_a(w)\,dw = \sum_a t_a(v_a + \lambda(y_a - v_a)) \cdot (y_a - v_a) = 0$$
         - Atualiza os volumes pelo passo ótimo:
           $$v_a^{(k)} = v_a^{(k-1)} + \lambda \cdot (y_a - v_a^{(k-1)})$$
-* **Parâmetros de Convergência Padrão**:
-    - **Iterações máximas**: **100** (configurável até 5000 no painel).
-    - **Tolerância do gap relativo**: **0,001** (0.001).
+* **Parâmetros de convergência do painel** (valem para FW, CFW e BFW):
+    - **Iterações máximas**: **500** no padrão (configurável até 5000).
+    - **Tolerância do gap relativo**: **0,0001** (1e-4) no padrão (mínimo 0,000001).
+    - **Método padrão do painel**: **BFW** (antes: FW, 100 iterações, gap 0,001).
 * **Custo Computacional**: **Excelente**. Cada iteração exige a mesma passada Dijkstra do MSA, mas o cálculo de $\lambda$ ótimo acelera a aproximação ao equilíbrio: em Sioux Falls, o mesmo gap relativo é atingido com cerca de 6 a 7× menos iterações (FW 50 it: gap 0,0031; o MSA só chega a esse gap na iteração 297, e o gap do FW 100 it, 0,0014, não é alcançado pelo MSA em 300 iterações; e gap < 0,001 na iteração 132 do FW contra 915 do MSA).
 
 ---
 
-### 1.4 Quando usar Frank-Wolfe × MSA
+### 1.4 Frank-Wolfe conjugado e biconjugado (CFW/BFW)
+
+O FW puro "ziguezagueia" perto do equilíbrio: a direção $y - v$ aponta quase sempre para um vértice extremo e o gap cai devagar. As variantes **conjugada (CFW)** e **biconjugada (BFW)** de Mitradjieva e Lindberg (2013) trocam a direção-alvo $y$ por uma combinação de $y$ com as direções-alvo anteriores, ponderada pela curvatura (a derivada $H_a$ do BPR). O passo segue sendo o $\lambda$ da busca linear por bisseção do FW, agora sobre a direção $(s - x)$, onde $s$ é a direção-alvo escolhida. O custo por iteração é o do FW (um AoN) mais alguns produtos internos sobre os arcos.
+
+**Notação** (por arco $a$): $x$ é o fluxo corrente; $y$, o AoN nos tempos $t(x)$; $s$, a direção-alvo mais recente; $s_{prev}$, a anterior; $H_a = t'_a(x_a) = t_0\,\alpha\,\beta\,x_a^{\beta-1}/c^{\beta}$ (0 se $x_a \le 0$ ou $\beta = 0$); e $\langle u, w\rangle_H = \sum_a H_a u_a w_a$.
+
+* **FW:** $s = y$.
+* **CFW:**
+$$\text{num} = \langle s_{prev} - x,\; y - x\rangle_H, \qquad \text{den} = \langle s_{prev} - x,\; y - s_{prev}\rangle_H$$
+$$\alpha = \begin{cases} 0 & \text{se } \text{den} = 0 \\ \min\big(\max(\text{num}/\text{den},\,0),\,0.99999\big) & \text{caso contrário} \end{cases} \qquad s = \alpha\, s_{prev} + (1-\alpha)\, y$$
+* **BFW**, com $\lambda$ o passo da iteração anterior e $s$, $s_{prev}$ as duas direções-alvo anteriores:
+$$d_x = \lambda s + (1-\lambda) s_{prev} - x,\quad d_y = y - x,\quad d_z = s - x,\quad d_w = s_{prev} - s$$
+$$\mu = \max\Big(0,\; -\tfrac{\langle d_x, d_y\rangle_H}{\langle d_x, d_w\rangle_H}\Big), \qquad \nu = \max\Big(0,\; -\tfrac{\langle d_z, d_y\rangle_H}{\langle d_z, d_z\rangle_H} + \mu\,\tfrac{\lambda}{1-\lambda}\Big)$$
+  ($\mu$ e $\nu$ valem 0 quando o respectivo denominador é 0.)
+$$\beta_0 = \frac{1}{1+\mu+\nu},\quad \beta_1 = \nu\beta_0,\quad \beta_2 = \mu\beta_0,\qquad s_{new} = \beta_0\, y + \beta_1\, s + \beta_2\, s_{prev}$$
+  Depois do passo, $s_{prev} \leftarrow s$ e $s \leftarrow s_{new}$.
+
+**Sequência.** A iteração 2 (a primeira depois do AoN inicial) é FW. No CFW e no BFW a iteração 3 é CFW; no BFW, da iteração 4 em diante, a direção é BFW (o CFW segue CFW).
+
+**Reinício.** (a) Se a busca linear devolve $\lambda = 0$ numa direção conjugada, a iteração é refeita com a direção FW ($s = y$) e a seguinte volta a ser CFW. (b) No BFW, se o $\lambda$ anterior é $\ge 1 - 10^{-6}$ (o termo $\lambda/(1-\lambda)$ explodiria), a iteração usa CFW no lugar do BFW.
+
+O gap relativo e o critério de parada são os mesmos do FW. Cada entrada do histórico traz o passo (`passo`) e a direção usada (`direcao`: `fw`, `cfw` ou `bfw`). Os números de convergência em Sioux Falls estão na seção 6.
+
+**Referência:** Mitradjieva, M.; Lindberg, P. O. (2013). *The Stiff Is Moving — Conjugate Direction Frank-Wolfe Methods with Applications to Traffic Assignment*. Transportation Science 47(2):280-293.
+
+---
+
+### 1.5 Quando usar Frank-Wolfe × MSA
 
 | Critério | Frank-Wolfe + BPR (Recomendado) | MSA + BPR |
 |---|---|---|
@@ -74,14 +102,14 @@ O método de **Frank-Wolfe (FW)** é o algoritmo clássico e consagrado para a r
 
 ## 2. Comparativo de Métodos no Desire Lines
 
-| Característica | AoN Sintético (Delaunay — Aba 3) | AoN Rodoviário (Painel Rodovias) | MSA + BPR (Painel Rodovias) | Frank-Wolfe + BPR (Painel Rodovias) |
-|---|---|---|---|---|
-| **Tipo de Rede** | **Sintética** (Triangulação de Delaunay entre centroides) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) |
-| **Passadas / Iterações** | Passada única (1-shot) | Passada única (1-shot) | Iterativo (passo 1/k, padrão 100 it) | Iterativo (passo ótimo λ, padrão 100 it) |
-| **Considera Capacidade?** | Não (rede abstrata sem atributos físicos) | Sim (calcula HCM, mas não realimenta tempo) | Sim (calcula HCM e realimenta tempos via BPR) | Sim (calcula HCM e realimenta tempos via BPR) |
-| **Redistribuição de Rotas?** | Não | Não | Sim (redistribui tráfego com passo 1/k) | Sim (redistribui tráfego com passo ótimo) |
-| **Interpretação do `v/c > 1`** | N/A | Diagnóstico de sobrecarga local | Tendência ao equilíbrio | Tendência ao equilíbrio rigoroso |
-| **Desempenho / Convergência** | Instantâneo | Uma passada (equilíbrio: uma por iteração) | Moderado (convergência assintótica lenta) | Rápido e preciso (convergência acelerada) |
+| Característica | AoN Sintético (Delaunay — Aba 3) | AoN Rodoviário (Painel Rodovias) | MSA + BPR (Painel Rodovias) | Frank-Wolfe + BPR (Painel Rodovias) | CFW + BPR (Painel Rodovias) | BFW + BPR (Painel Rodovias) |
+|---|---|---|---|---| --- | --- |
+| **Tipo de Rede** | **Sintética** (Triangulação de Delaunay entre centroides) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) |
+| **Passadas / Iterações** | Passada única (1-shot) | Passada única (1-shot) | Iterativo (passo 1/k) | Iterativo (passo ótimo λ) | Iterativo (direção conjugada, passo ótimo λ) | **Padrão do painel** — iterativo (duas direções anteriores, passo ótimo λ), 500 it, gap 1e-4 |
+| **Considera Capacidade?** | Não (rede abstrata sem atributos físicos) | Sim (calcula HCM, mas não realimenta tempo) | Sim (calcula HCM e realimenta tempos via BPR) | Sim (calcula HCM e realimenta tempos via BPR) | Sim (calcula HCM e realimenta tempos via BPR) | Sim (calcula HCM e realimenta tempos via BPR) |
+| **Redistribuição de Rotas?** | Não | Não | Sim (redistribui tráfego com passo 1/k) | Sim (redistribui tráfego com passo ótimo) | Sim (redistribui tráfego com direção conjugada) | Sim (redistribui tráfego com duas direções anteriores) |
+| **Interpretação do `v/c > 1`** | N/A | Diagnóstico de sobrecarga local | Tendência ao equilíbrio | Tendência ao equilíbrio rigoroso | Tendência ao equilíbrio rigoroso | Tendência ao equilíbrio rigoroso |
+| **Desempenho / Convergência** | Instantâneo | Uma passada (equilíbrio: uma por iteração) | Moderado (convergência assintótica lenta) | Rápido e preciso (convergência acelerada) | Mais rápido que o FW em iterações (seção 6) | Em gaps rigorosos (≤ 1e-4), menos iterações que o CFW (seção 6) |
 
 ---
 
@@ -140,9 +168,9 @@ Para contornar as limitações de desempenho do motor de redes C++ nativo do QGI
 ### Capacidades e Limites de Processamento
 
 * **Tamanho de Malha Recomendado**: Confortável para redes contendo até **~50.000 arcos** direcionados.
-* **Iterações de Equilíbrio**: Excelente desempenho com o padrão de **100 iterações** de Frank-Wolfe ou MSA em áreas de estudo estaduais e regionais.
+* **Iterações de Equilíbrio**: Excelente desempenho com o padrão de **500 iterações** do BFW (ou com Frank-Wolfe/MSA) em áreas de estudo estaduais e regionais.
 * **Dijkstra por Origem**: A busca de menor caminho é executada **uma vez por origem única** (e não por par OD individual), reduzindo drasticamente o tempo total de processamento.
-* **Ganho do AoN**: Como a alocação All-or-Nothing realiza apenas uma passada de Dijkstra, sua execução é proporcionalmente mais rápida que os métodos de equilíbrio, que repetem essa passada a cada iteração (até **100** no padrão), permitindo processar malhas maiores em poucos segundos.
+* **Ganho do AoN**: Como a alocação All-or-Nothing realiza apenas uma passada de Dijkstra, sua execução é proporcionalmente mais rápida que os métodos de equilíbrio, que repetem essa passada a cada iteração (até **500** no padrão), permitindo processar malhas maiores em poucos segundos.
 
 ---
 
@@ -163,9 +191,37 @@ $$\text{erro} = \frac{|v - v_{\text{ref}}|}{v_{\text{ref}}}$$
 | Cap/fft TNTP, mas **cada feição vira mão dupla** | 73,6 % | 19,4 % | 3 743 234 |
 | **O que o plugin fazia antes** (cap HCM, t0 = geometria ÷ 80 km/h, mão dupla, 10 it) | 177 % | 64,9 % | 714 504 749 |
 
+### Convergência de FW, CFW e BFW (benchmark)
+
+Medido por `scripts/bench_sioux_falls.py` (mesma rede, mesma matriz, BPR $\alpha = 0,15$, $\beta = 4$, teto de 5000 iterações; o tempo é de uma máquina de desenvolvimento e serve só para comparar linhas). Erro por link contra a referência no ponto de gap 1e-4; onde o método não chegou a 1e-4 em 5000 iterações, a linha mostra o ponto final (gap > 1e-4).
+
+| Método | Iterações até gap ≤ 1e-3 | ≤ 1e-4 | ≤ 1e-5 | Tempo até 1e-4 (s) | Erro médio / máx. no ponto 1e-4 | TSTT no ponto 1e-4 |
+|---|---|---|---|---|---|---|
+| MSA | 915 | >5000 | >5000 | 6,37 (5000 it) | 0,030 % / 0,173 % | 7 482 921 |
+| FW | 132 | 1093 | >5000 | 2,35 | 0,041 % / 0,190 % | 7 479 620 |
+| CFW | 41 | 193 | 1914 | 0,40 | 0,113 % / 0,418 % | 7 475 663 |
+| BFW | 44 | 99 | 259 | 0,21 | 0,103 % / 0,597 % | 7 474 908 |
+
+TSTT de referência: 7 480 225.
+
+* Em iterações para o mesmo gap, o BFW e o CFW chegam muito antes que o FW: a 1e-4, 99 e 193 iterações contra 1093 (cerca de 11× e 6× menos), e só o CFW e o BFW alcançam 1e-5 dentro do teto (1914 e 259 iterações). O CFW e o BFW foram mais rápidos que o FW também em tempo de parede, o que mostra que o custo extra por iteração é pequeno diante do AoN.
+* Os testes de regressão (`test_sioux_falls_ue.py`) fixam apenas o que foi medido: BFW com gap ≤ 1e-4 em até 130 iterações e CFW em até 255.
+
+**Erro × gap.** O gap é um critério de parada e o erro por link contra a referência depende de onde cada método parou. Mesma rede, mesmos dados:
+
+| Método | Iterações | Gap final | Erro médio / máx. vs referência |
+|---|---|---|---|
+| BFW | 99 | 8,8e-5 | 0,103 % / 0,597 % |
+| BFW | 259 | 8,9e-6 | 0,015 % / 0,069 % |
+| BFW | 915 | 9,1e-7 | 0,002 % / 0,007 % |
+| FW | 1093 | 1,0e-4 | 0,041 % / 0,190 % |
+| FW | 3000 | 4,4e-5 | 0,013 % / 0,069 % |
+
+Com o gap → 0, o BFW converge para a referência (0,002 % de erro médio a 9e-7) e para a mesma solução do FW. A diferença de erro no ponto 1e-4 é de trajetória (onde cada método parou), não um viés do método. Para chegar a 0,015 % de erro médio o BFW precisa de 259 iterações; o FW não chega lá nem com 3000. A tabela é reproduzida por `scripts/bench_sioux_falls.py` (segunda tabela).
+
 ### Conclusões da Validação
 
-1. **Convergência Superior do Frank-Wolfe**: Com **Frank-Wolfe a 300 iterações**, o motor alcança erro médio de apenas **0,14%** (máximo de 0,7%) e TSTT de 7.478.543, praticamente indistinguível da referência analítica (< 0,03% de desvio). O novo padrão de **100 iterações e gap 0,001** oferece um equilíbrio excelente entre velocidade e precisão (erro médio de 0,46%).
+1. **Convergência Superior do Frank-Wolfe**: Com **Frank-Wolfe a 300 iterações**, o motor alcança erro médio de apenas **0,14%** (máximo de 0,7%) e TSTT de 7.478.543, praticamente indistinguível da referência analítica (< 0,03% de desvio). O padrão anterior de **100 iterações e gap 0,001** (FW) oferece um equilíbrio excelente entre velocidade e precisão (erro médio de 0,46%).
 2. **Desempenho do MSA**: O MSA confirma convergência assintótica correta (erro médio de 0,07% em 2000 iterações), mas requer cerca de 6 a 7× mais iterações que o Frank-Wolfe para o mesmo gap relativo (medido em Sioux Falls: FW 50 it ≈ MSA 297 it; gap < 0,001 em 132 it no FW e 915 it no MSA).
 3. **Importância dos Parâmetros Informados e Mão Única**: As causas principais de divergência em redes calibradas não estão nos algoritmos de caminho mínimo, mas sim em impor mão dupla onde a via é de mão única (`mao_unica`) ou calcular capacidade/tempo livre por fórmulas genéricas quando os valores reais já são conhecidos (`capacidade` e `tempo_livre`).
 

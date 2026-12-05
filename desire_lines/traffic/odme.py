@@ -381,8 +381,9 @@ def estimar_matriz(
             de conjuntos/iteráveis de índices de arco associados ao posto.
         alvos (iterable[float]): Volumes alvo ``ĉ_p`` por posto (>= 0, mesmo
             tamanho de ``postos_arcos``).
-        method (str): Método de alocação (``'aon'``, ``'msa'`` ou ``'fw'``,
-            padrão ``'msa'``).
+        method (str): Método de alocação (qualquer um de
+            ``assignment.VALID_METHODS``: ``'aon'``, ``'msa'``, ``'fw'``,
+            ``'cfw'`` ou ``'bfw'``; padrão ``'msa'``).
         max_outer (int): Máximo de iterações externas (>= 1, padrão 5).
         max_inner (int): Máximo de iterações internas de Spiess por alocação
             (>= 1, padrão 10).

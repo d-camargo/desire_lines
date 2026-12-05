@@ -180,8 +180,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return os.path.abspath(path)
         return os.path.join(os.path.expanduser('~'), 'output.gpkg')
 
-    # taMethod combo order must match: index 0 = AoN, index 1 = MSA, index 2 = FW (D5, D10).
-    TRAFFIC_METHODS = ('aon', 'msa', 'fw')
+    # taMethod combo order must match: index 0 = AoN, 1 = MSA, 2 = FW, 3 = CFW, 4 = BFW (D5, D10).
+    TRAFFIC_METHODS = ('aon', 'msa', 'fw', 'cfw', 'bfw')
 
     # Linhas do catálogo que moram na aba Alocação (custo e topologia do arco, D1).
     ASSIGNMENT_PARAM_KEYS = ('vel_livre', 'bpr_alpha', 'bpr_beta',
@@ -413,7 +413,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         }
 
     def _traffic_method(self):
-        """Return the selected assignment method id ('aon', 'msa' or 'fw')."""
+        """Return the selected assignment method id ('aon', 'msa', 'fw', 'cfw' or 'bfw')."""
         return self.TRAFFIC_METHODS[self.taMethod.currentIndex()]
 
     def _traffic_network_changed(self):
@@ -511,7 +511,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         for widget in (self.taRecorte, self.taLabelRecorte):
             widget.setEnabled(from_gisbr and is_regional)
 
-        is_equilibrium = self._traffic_method() in ('msa', 'fw')
+        is_equilibrium = self._traffic_method() != 'aon'
         for widget in (self.taMaxIter, self.taGapTol,
                        self.taLabelMaxIter, self.taLabelGapTol):
             widget.setEnabled(is_equilibrium)
@@ -1303,10 +1303,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 return
             g, arcs, _zone_node, od_pairs, unmatched = prepared
 
+            gap_tol = self.taGapTol.value()
             flows, _history, stats = assignment.assign(
                 g, arcs, od_pairs, method=method,
                 max_iter=self.taMaxIter.value(),
-                gap_tol=self.taGapTol.value())
+                gap_tol=gap_tol)
             suffix = scenarios.slug(scenario_name)
             table = (f"alocacao_{stats.get('metodo', method)}_{suffix}"
                      if suffix else None)
@@ -1335,10 +1336,19 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 iface.messageBar().popWidget(progress)
 
         notes = [self._provenance_note(arcs)]
+        gap_not_reached = False
         if stats['gap'] is None:
             notes.append(self.tr(
                 'gap: n/a — AoN does not feed capacity back into cost, so v/c '
                 'above 1 diagnoses overload, not equilibrium'))
+        elif stats['gap'] > gap_tol:
+            gap_not_reached = True
+            notes.append(self.tr(
+                'gap target not reached: final gap {} > {} after {} '
+                'iteration(s) — increase the iterations').format(
+                    scenario_layout._num(stats['gap'], 6),
+                    scenario_layout._num(gap_tol, 6),
+                    stats['iteracoes']))
         else:
             notes.append(self.tr('final gap: {:.4f} in {} iteration(s)').format(
                 stats['gap'], stats['iteracoes']))
@@ -1358,7 +1368,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self._push_message(
             self.tr('{} done: {} pairs allocated over {} arcs — {}').format(
                 method.upper(), stats['allocated'], road_arcs, '; '.join(notes)),
-            level='success')
+            level='warning' if gap_not_reached else 'success')
 
     @staticmethod
     def _scenario_meta(layer):

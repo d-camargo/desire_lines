@@ -174,6 +174,50 @@ class TestSiouxFallsUERegression(unittest.TestCase):
         # erro máx. <= 3 %
         self.assertLessEqual(max_err, 0.03, f"Erro máx MSA ({max_err*100:.3f}%) excedeu 3.0%")
 
+    def _erros_por_link(self, flows):
+        """Erro relativo por link contra flow_ue.csv: (médio, máximo)."""
+        errors = []
+        for i, arc in enumerate(self.arcs):
+            vol_ref, _ = self.ref_flows[(arc.from_node, arc.to_node)]
+            errors.append(abs(flows[i] - vol_ref) / vol_ref)
+        return sum(errors) / len(errors), max(errors)
+
+    def test_bfw_gap_1e4_within_130_iterations(self):
+        """BFW atinge gap <= 1e-4 em até 130 iterações (medido: 99; +~30 % de folga).
+
+        Erro médio por link <= o do FW com 300 iterações do teste existente.
+        """
+        graph = build_graph(self.arcs)
+        flows_fw, _, _ = assign(
+            graph, arcs=self.arcs, od_pairs=self.trips, method='fw', max_iter=300, gap_tol=1e-9
+        )
+        mean_fw, _ = self._erros_por_link(flows_fw)
+
+        graph = build_graph(self.arcs)
+        flows, historico, stats = assign(
+            graph, arcs=self.arcs, od_pairs=self.trips, method='bfw', max_iter=130, gap_tol=1e-4
+        )
+        self.assertEqual(stats['method'], 'bfw')
+        self.assertEqual(stats['allocated'], 528)
+        self.assertLessEqual(stats['gap'], 1e-4)
+        self.assertLessEqual(stats['iteracoes'], 130)
+        mean_bfw, _ = self._erros_por_link(flows)
+        self.assertLessEqual(mean_bfw, mean_fw)
+
+    def test_cfw_gap_1e4_within_255_iterations(self):
+        """CFW atinge gap <= 1e-4 em até 255 iterações (medido: 193; +~30 % de folga)."""
+        graph = build_graph(self.arcs)
+        flows, historico, stats = assign(
+            graph, arcs=self.arcs, od_pairs=self.trips, method='cfw', max_iter=255, gap_tol=1e-4
+        )
+        self.assertEqual(stats['method'], 'cfw')
+        self.assertEqual(stats['allocated'], 528)
+        self.assertLessEqual(stats['gap'], 1e-4)
+        self.assertLessEqual(stats['iteracoes'], 255)
+        mean_err, max_err = self._erros_por_link(flows)
+        self.assertLessEqual(mean_err, 0.005)
+        self.assertLessEqual(max_err, 0.02)
+
 
 if __name__ == '__main__':
     unittest.main()

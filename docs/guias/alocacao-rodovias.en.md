@@ -237,7 +237,7 @@ Sioux Falls):
 * **Free-flow time (0 = length ÷ FFS)** (`tempo_livre`): Free-flow time in minutes. The **`0`** sentinel computes the time from the geometric length and the free-flow speed (`comprimento ÷ vel_livre`). Any value **`> 0`** overrides the computed time.
 * **One-way (direction of the geometry)** (`mao_unica`): Boolean. If true (`True`, `1`, `'sim'`, `'yes'`), generates only the arc in the direction of the geometry (`fw`), omitting the reverse (`bw`). If false (`False`), generates both directed arcs (`fw` and `bw`).
 
-### Method: AoN, MSA Equilibrium or Frank-Wolfe Equilibrium
+### Method: AoN, MSA Equilibrium or Frank-Wolfe Equilibrium (FW, CFW, BFW)
 
 The *Method* field defines the loading algorithm:
 
@@ -245,18 +245,26 @@ The *Method* field defines the loading algorithm:
 |---|---|---|
 | *All-or-Nothing (no capacity restraint)* | A single pass along the shortest path at **free-flow** time; all the flow of the pair takes that path | Overload diagnosis: where demand exceeds capacity if nobody diverts |
 | *Equilibrium MSA + BPR* | Iterative: the time of each arc grows with its loading (**BPR** function, `t = t0 · (1 + α·(v/c)^β)`) and demand is redistributed by the **method of successive averages** (fixed step $1/k$) | Equilibrium estimate for teaching purposes or comparison with classical methods |
-| *Equilibrium Frank-Wolfe + BPR* | Iterative with optimal step: at each iteration it evaluates the Beckmann function and computes the optimal step size $\lambda$ by **bisection line search** | **Recommended default**: Wardrop user equilibrium with fast convergence to tight gaps |
+| *Equilibrium Frank-Wolfe + BPR* | Iterative with optimal step: at each iteration it evaluates the Beckmann function and computes the optimal step size $\lambda$ by **bisection line search** | Wardrop user equilibrium with fast convergence; it was the default until BFW was introduced |
+| *Equilibrium conjugate Frank-Wolfe (CFW) + BPR* | Like Frank-Wolfe, but the descent direction combines the current direction with the previous one (conjugate direction), keeping the bisection line search | Tight gaps in fewer iterations than Frank-Wolfe (see [Convergence of FW, CFW and BFW](../referencia/metodos.en.md#convergence-of-fw-cfw-and-bfw-benchmark)) |
+| *Equilibrium biconjugate Frank-Wolfe (BFW) + BPR* | Combines the current direction with the **two** previous ones (biconjugate), with the same line search | Tight gaps in the fewest iterations measured on Sioux Falls (99 at gap 1e-4, against 1093 for Frank-Wolfe) |
 
-*Iterations* (default **100**, configurable up to 5000) and *Gap tolerance*
-(default **0.001**) apply to the equilibrium methods (**Frank-Wolfe** and
+*Iterations* (default **500**, configurable up to 5000) and *Gap tolerance*
+(default **0.0001**, minimum 0.000001) apply to the equilibrium methods (**Frank-Wolfe**, **CFW**, **BFW** and
 **MSA**) — with All-or-Nothing selected, both fields are disabled. The
 algorithm stops when the gap reaches the configured tolerance or when the
 number of iterations is exhausted; the final message in the message bar
 reports the gap reached and the number of iterations run.
 
-The method selected by default is **Equilibrium Frank-Wolfe + BPR**, because
-its convergence is substantially faster than that of MSA, reaching higher
-precision in fewer iterations.
+!!! warning "Gap target not reached"
+    If the algorithm ends because the iterations ran out with the final gap above the tolerance, the final message is shown as a **warning** (not as success) reading *"gap target not reached: final gap … > … after … iteration(s) — increase the iterations"*. The result was published, but it did not converge to the requested tolerance: raise *Iterations* or relax the *Gap tolerance*.
+
+The method selected by default is **Equilibrium biconjugate Frank-Wolfe (BFW) + BPR**,
+with **500 iterations** and a target gap of **0.0001**: on Sioux Falls it reaches gap 1e-4
+in 99 iterations, against 1093 for Frank-Wolfe and more than 5000 for MSA.
+
+!!! note "Default change"
+    The panel default changed from Frank-Wolfe / 100 iterations / gap 0.001 to **BFW / 500 iterations / gap 1e-4**. The reason: differences between scenarios smaller than the convergence error are not conclusive, and a gap of 0.001 leaves that error too large to compare scenarios.
 
 !!! warning "Under AoN, vc > 1 is not equilibrium — it is overload"
     In AoN capacity **never** feeds back into the cost, so nothing prevents an
