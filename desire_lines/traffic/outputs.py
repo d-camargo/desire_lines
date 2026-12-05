@@ -1,6 +1,8 @@
 # coding=utf-8
 """Módulo de saída e estilização de camadas para alocação de tráfego (D8, D15)."""
 
+from datetime import datetime
+
 from qgis.core import (
     QgsVectorLayer,
     QgsFeature,
@@ -19,6 +21,7 @@ from .hcm import level_of_service
 from .assignment import bpr_time
 from .params import PARAMS
 from .network import CONNECTOR_LINK_ID
+from .scenarios import INDICADORES
 
 
 def _create_field(name, field_type):
@@ -428,6 +431,286 @@ def apply_geh_style(layer):
     layer.triggerRepaint()
 
 
+# --- Camadas de cenário (issue #2) -----------------------------------------
+
+CAMPOS_REGISTRO = (
+    'arc_id', 'link_id', 'sentido', 'comp_m', 'volume', 'vc', 'los',
+    'tempo_h', 'atraso_h', 'escopo',
+)
+
+
+def registros_da_camada(layer):
+    """Lê uma camada de alocação e devolve registros e geometrias por arc_id.
+
+    Args:
+        layer (QgsVectorLayer): Camada gerada por `flows_to_layer` (ou cópia).
+
+    Returns:
+        tuple: (registros, geometrias) — lista de dicts com `CAMPOS_REGISTRO`
+            (NULL vira None) e dict {arc_id: QgsGeometry}.
+
+    Raises:
+        ValueError: se faltarem campos de `CAMPOS_REGISTRO` na camada.
+    """
+    nomes = [f.name() for f in layer.fields()]
+    faltam = [c for c in CAMPOS_REGISTRO if c not in nomes]
+    if faltam:
+        raise ValueError(
+            f"A camada '{layer.name()}' não tem os campos: {', '.join(faltam)}")
+    registros = []
+    geometrias = {}
+    for feat in layer.getFeatures():
+        reg = {}
+        for campo in CAMPOS_REGISTRO:
+            valor = feat[campo]
+            reg[campo] = None if (valor is None or valor == NULL) else valor
+        registros.append(reg)
+        geom = feat.geometry()
+        if geom is not None and not geom.isNull():
+            geometrias[str(reg['arc_id'])] = QgsGeometry(geom)
+    return registros, geometrias
+
+
+def resumo_to_layer(ind, stats, cenario, camada):
+    """Materializa os indicadores de um cenário numa tabela sem geometria.
+
+    Campos: `chave` (string), `valor` (double), `texto` (string). Uma linha por
+    indicador escalar de `INDICADORES`, mais linhas de metadados: `metodo`,
+    `iteracoes`, `gap` (NULL se None), `cenario`, `camada` e `data` (ISO).
+
+    Args:
+        ind (dict): Retorno de `scenarios.indicadores`.
+        stats (dict): Estatísticas da alocação.
+        cenario (str): Nome do cenário.
+        camada (str): Nome da camada/tabela de alocação.
+
+    Returns:
+        QgsVectorLayer: Tabela em memória (`<camada>_resumo`).
+    """
+    stats = stats or {}
+    layer = QgsVectorLayer('None', f'{camada}_resumo', 'memory')
+    provider = layer.dataProvider()
+    provider.addAttributes([
+        _create_field('chave', 'string'),
+        _create_field('valor', 'double'),
+        _create_field('texto', 'string'),
+    ])
+    layer.updateFields()
+
+    linhas = []
+    for chave, _rotulo, _unidade in INDICADORES:
+        linhas.append((chave, ind.get(chave), None))
+    metodo = stats.get('metodo', stats.get('method'))
+    iteracoes = stats.get('iteracoes', stats.get('iterations'))
+    linhas.extend([
+        ('metodo', None, None if metodo is None else str(metodo)),
+        ('iteracoes', iteracoes, None),
+        ('gap', stats.get('gap'), None),
+        ('cenario', None, str(cenario or '')),
+        ('camada', None, str(camada or '')),
+        ('data', None, datetime.now().isoformat(timespec='seconds')),
+    ])
+    feats = []
+    for chave, valor, texto in linhas:
+        feat = QgsFeature(layer.fields())
+        feat.setAttributes([
+            chave,
+            None if valor is None else float(valor),
+            texto,
+        ])
+        feats.append(feat)
+    provider.addFeatures(feats)
+    layer.updateExtents()
+    return layer
+
+
+def ler_resumo(layer_resumo):
+    """Inverso de `resumo_to_layer`: dict chave → texto (se houver) ou valor."""
+    meta = {}
+    for feat in layer_resumo.getFeatures():
+        texto = feat['texto']
+        valor = feat['valor']
+        if texto is not None and texto != NULL and texto != '':
+            meta[feat['chave']] = str(texto)
+        elif valor is None or valor == NULL:
+            meta[feat['chave']] = None
+        else:
+            meta[feat['chave']] = float(valor)
+    return meta
+
+
+def comparacao_to_layer(linhas, geoms_base, geoms_prop, crs=None,
+                        layer_name='comparacao'):
+    """Materializa a comparação base × proposto numa camada LineString.
+
+    A geometria vem do proposto; na falta dela, da base. Valores None viram
+    NULL.
+
+    Args:
+        linhas (list[dict]): Retorno de `scenarios.comparar`.
+        geoms_base (dict): {arc_id: QgsGeometry} do base.
+        geoms_prop (dict): {arc_id: QgsGeometry} do proposto.
+        crs: CRS (QgsCoordinateReferenceSystem | str | None).
+        layer_name (str): Nome da camada.
+
+    Returns:
+        QgsVectorLayer: Camada em memória.
+    """
+    if crs and hasattr(crs, 'authid') and callable(crs.authid) and crs.isValid():
+        crs_auth = crs.authid()
+    elif crs and hasattr(crs, 'authid') and not callable(crs.authid):
+        crs_auth = str(crs.authid)
+    elif crs:
+        crs_auth = str(crs)
+    else:
+        crs_auth = 'EPSG:4326'
+
+    layer = QgsVectorLayer(f'LineString?crs={crs_auth}', layer_name, 'memory')
+    provider = layer.dataProvider()
+    spec = [
+        ('arc_id', 'string'), ('link_id', 'string'), ('sentido', 'string'),
+        ('status', 'string'), ('comp_m', 'double'), ('vol_base', 'double'),
+        ('vol_prop', 'double'), ('dvol', 'double'), ('dvol_pct', 'double'),
+        ('vc_base', 'double'), ('vc_prop', 'double'), ('dvc', 'double'),
+        ('los_base', 'string'), ('los_prop', 'string'),
+        ('mudanca_los', 'string'),
+    ]
+    provider.addAttributes([_create_field(n, t) for n, t in spec])
+    layer.updateFields()
+
+    feats = []
+    for linha in (linhas or []):
+        feat = QgsFeature(layer.fields())
+        arc_id = linha['arc_id']
+        geom = (geoms_prop or {}).get(arc_id)
+        if geom is None:
+            geom = (geoms_base or {}).get(arc_id)
+        if geom is not None:
+            feat.setGeometry(QgsGeometry(geom))
+        valores = []
+        for nome, tipo in spec:
+            val = linha.get(nome)
+            if val is None:
+                valores.append(None)
+            elif tipo == 'double':
+                valores.append(float(val))
+            else:
+                valores.append(str(val))
+        feat.setAttributes(valores)
+        feats.append(feat)
+    provider.addFeatures(feats)
+    layer.updateExtents()
+    return layer
+
+
+def _linha_simbolo(cor, largura, tracejado=False):
+    """Símbolo de linha simples, opcionalmente tracejado."""
+    props = {'color': cor, 'width': str(largura)}
+    if tracejado:
+        props['line_style'] = 'dash'
+    return QgsLineSymbol.createSimple(props)
+
+
+def _fmt_limite(valor):
+    """Formata um limite de classe como '{:+,.0f}'."""
+    return '{:+,.0f}'.format(valor)
+
+
+def _rot(rotulos, texto):
+    """Rótulo traduzido de `texto` (a própria chave em inglês) ou o original."""
+    return (rotulos or {}).get(texto, texto)
+
+
+def apply_delta_style(layer, rotulos=None):
+    """Estilo rule-based da variação de volume (proposto − base).
+
+    Trechos só no proposto: verde tracejado; só na base: cinza tracejado.
+    Trechos em ambos: 5 classes de `dvol` em torno de M = max |dvol|
+    (ou uma única regra cinza 'No change' se M == 0).
+
+    Args:
+        layer (QgsVectorLayer): Camada de `comparacao_to_layer`.
+        rotulos (dict | None): troca opcional dos rótulos fixos em inglês
+            ('New link', 'Removed link', 'No change'); as chaves são os
+            próprios textos em inglês. Os rótulos numéricos não mudam.
+    """
+    if not layer or not layer.isValid():
+        return
+
+    m = 0.0
+    for feat in layer.getFeatures():
+        if feat['status'] == 'ambos':
+            dvol = feat['dvol']
+            if dvol is not None and dvol != NULL:
+                m = max(m, abs(float(dvol)))
+
+    root = QgsRuleBasedRenderer.Rule(None)
+    root.appendChild(QgsRuleBasedRenderer.Rule(
+        _linha_simbolo('#1a9641', 1.2, True),
+        filterExp='"status" = \'so_proposto\'', label=_rot(rotulos, 'New link')))
+    root.appendChild(QgsRuleBasedRenderer.Rule(
+        _linha_simbolo('#969696', 1.2, True),
+        filterExp='"status" = \'so_base\'',
+        label=_rot(rotulos, 'Removed link')))
+
+    ambos = '"status" = \'ambos\''
+    if m == 0.0:
+        root.appendChild(QgsRuleBasedRenderer.Rule(
+            _linha_simbolo('#bdbdbd', 0.4),
+            filterExp=ambos, label=_rot(rotulos, 'No change')))
+    else:
+        l1, l2 = _fmt_limite(-0.5 * m), _fmt_limite(-0.1 * m)
+        l3, l4 = _fmt_limite(0.1 * m), _fmt_limite(0.5 * m)
+        lmin, lmax = _fmt_limite(-m), _fmt_limite(m)
+        classes = [
+            (f'{ambos} AND "dvol" < {-0.5 * m!r}',
+             f'{lmin} to {l1}', '#2166ac', 2.0),
+            (f'{ambos} AND "dvol" >= {-0.5 * m!r} AND "dvol" < {-0.1 * m!r}',
+             f'{l1} to {l2}', '#67a9cf', 1.2),
+            (f'{ambos} AND "dvol" >= {-0.1 * m!r} AND "dvol" <= {0.1 * m!r}',
+             f'{l2} to {l3}', '#bdbdbd', 0.4),
+            (f'{ambos} AND "dvol" > {0.1 * m!r} AND "dvol" <= {0.5 * m!r}',
+             f'{l3} to {l4}', '#ef8a62', 1.2),
+            (f'{ambos} AND "dvol" > {0.5 * m!r}',
+             f'{l4} to {lmax}', '#b2182b', 2.0),
+        ]
+        for filtro, rotulo, cor, largura in classes:
+            root.appendChild(QgsRuleBasedRenderer.Rule(
+                _linha_simbolo(cor, largura),
+                filterExp=filtro, label=rotulo))
+
+    layer.setRenderer(QgsRuleBasedRenderer(root))
+    layer.triggerRepaint()
+
+
+LOS_CHANGE_CLASSES = [
+    ('piorou', 'Worse LOS', '#d7191c', 1.6, False),
+    ('melhorou', 'Better LOS', '#2c7bb6', 1.6, False),
+    ('igual', 'Same LOS', '#cccccc', 0.4, False),
+    ('novo', 'New link', '#1a9641', 1.2, True),
+    ('removido', 'Removed link', '#969696', 1.2, True),
+]
+
+
+def apply_los_change_style(layer, rotulos=None):
+    """Estilo categorizado da mudança de nível de serviço (`mudanca_los`).
+
+    Args:
+        layer (QgsVectorLayer): Camada de `comparacao_to_layer`.
+        rotulos (dict | None): troca opcional dos rótulos em inglês ('Worse
+            LOS', 'Better LOS', 'Same LOS', 'New link', 'Removed link').
+    """
+    if not layer or not layer.isValid():
+        return
+    categorias = [
+        QgsRendererCategory(valor, _linha_simbolo(cor, largura, tracejado),
+                            _rot(rotulos, rotulo))
+        for valor, rotulo, cor, largura, tracejado in LOS_CHANGE_CLASSES
+    ]
+    layer.setRenderer(QgsCategorizedSymbolRenderer('mudanca_los', categorias))
+    layer.triggerRepaint()
+
+
 __all__ = [
     'flows_to_layer',
     'apply_vc_style',
@@ -436,4 +719,11 @@ __all__ = [
     'provenance_summary',
     'urban_arc_count',
     'GEH_CLASSES',
+    'CAMPOS_REGISTRO',
+    'registros_da_camada',
+    'resumo_to_layer',
+    'ler_resumo',
+    'comparacao_to_layer',
+    'apply_delta_style',
+    'apply_los_change_style',
 ]

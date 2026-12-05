@@ -287,6 +287,34 @@ O grupo *Estimação da matriz OD (ODME)* ("OD matrix estimation (ODME)") e o bo
 !!! warning "O ODME ajusta a matriz às contagens"
     Contagens ruins ou inconsistentes podem distorcer a estrutura da matriz original. Verifique sempre o total de viagens e as maiores variações antes de adotar a matriz estimada.
 
+## Comparação de cenários
+
+A aba **Cenários** compara duas alocações da mesma malha — por exemplo, a situação atual e uma proposta de intervenção — e monta um **layout de impressão de 5 folhas** (A4 paisagem). Exige o QGIS 3.12 ou mais novo para o layout; em versões anteriores a camada de comparação é gravada, mas o layout não.
+
+**Fluxo de trabalho**
+
+1. Na aba **Alocação**, preencha **Nome do cenário (opcional)** ("Scenario name (optional)"), por exemplo `base`. A tabela de saída passa a se chamar `alocacao_<método>_<nome>` (ex.: `alocacao_fw_base`); sem nome, continua `alocacao_<método>`. O nome é reduzido a minúsculas, sem acentos e com `_` no lugar de qualquer outro caractere.
+2. Clique em **Alocar**. Além da camada, o plugin grava a tabela `<tabela>_resumo` (sem geometria) com os indicadores do cenário, o método, as iterações, o gap, o nome e a data. A mensagem de sucesso passa a trazer também `veíc·h` e `veíc·km`.
+3. Faça uma **cópia da malha** e edite a cópia (novo trecho, duplicação, remoção). **Não mude o `link_id`** dos trechos que continuam existindo: o casamento entre cenários é pelo `arc_id` (ver [Comparação de cenários](../referencia/metodos.md#8-comparacao-de-cenarios)).
+4. Rode a alocação de novo sobre a cópia, com **outro nome de cenário** (ex.: `proposto`) e os mesmos parâmetros de método.
+5. Abra a aba **Cenários**. Escolha a **Camada base** e a **Camada proposta** (camadas de linhas geradas pela alocação), opcionalmente os nomes de exibição (vazio = nome da camada) e o número de linhas da folha 5 (5–40, padrão 20).
+6. Clique em **Comparar e montar layout** ("Compare and build layout").
+
+As duas camadas precisam ser diferentes e conter os campos da camada de alocação; caso contrário o plugin avisa e não faz nada. O botão grava a tabela `comparacao_<base>_x_<proposto>` (cortada em 60 caracteres) no GeoPackage de saída, carrega duas camadas dela (**Δ volume — …**, estilizada pela variação de volume, e **Variação de LOS — …**, estilizada pela mudança de nível de serviço), cria o layout **Cenários — <base> × <proposto>** (um layout de mesmo nome é substituído) e o abre no designer. A mensagem final traz Δveíc·h e Δveíc·km (com a variação percentual), os trechos novos e removidos e o nome do layout.
+
+**As 5 folhas do layout** (cada uma com título, subtítulo "Base: … × Proposto: …" e rodapé com a versão do plugin, a data e "Folha i/5")
+
+| Folha | Conteúdo |
+|---|---|
+| 1. Resumo | Tabela de indicadores (extensão, veíc·km, veíc·h, atraso total, velocidade média, extensão com v/c > 1, v/c máximo) com base, proposto, Δ e Δ%; tabela de extensão por LOS (A–F); uma caixa por cenário (camada, método, iterações, gap final, arcos) com a contagem de trechos novos e removidos; e observações: volumes na unidade da matriz OD, diferenças menores que o gap não são conclusivas, e avisos se os métodos diferem ou se um deles é AoN |
+| 2. Base × Proposto: v/c | Dois mapas lado a lado, com a **mesma extensão**, mostrando o v/c (LOS) de cada cenário; legenda única, barra de escala e seta de norte |
+| 3. Variação de volume | Mapa grande da variação de volume (proposto − base) em 5 classes, com trechos novos (verde tracejado) e removidos (cinza tracejado); legenda, escala e norte |
+| 4. Variação do nível de serviço | Mapa dos trechos em que o LOS piorou, melhorou ou ficou igual, mais uma tabela com o número de arcos e os km de cada mudança |
+| 5. Maiores variações | Tabela com os trechos de maior \|Δ volume\|: trecho, sentido, volume base e proposto, Δ, Δ%, v/c base e proposto, LOS base→proposto |
+
+!!! warning "Só compare o que é comparável"
+    Use os mesmos parâmetros, o mesmo método e a mesma matriz OD nos dois cenários, e confira o gap final na folha 1: variações menores que o erro de convergência não são conclusivas. Veja as limitações em [Comparação de cenários](../referencia/metodos.md#8-comparacao-de-cenarios).
+
 ## O resultado
 
 Todas as camadas são gravadas no arquivo configurado em **GeoPackage de saída**:

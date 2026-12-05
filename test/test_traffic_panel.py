@@ -51,9 +51,9 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             self.assertEqual(len(triple), 3)
 
     def test_all_tab_pages_are_resizable_scroll_areas(self):
-        """All 4 pages of taTabs are (or contain) a QScrollArea with widgetResizable (D4)."""
+        """All 5 pages of taTabs are (or contain) a QScrollArea with widgetResizable (D4)."""
         tabs = self.dialog.taTabs
-        self.assertEqual(tabs.count(), 4)
+        self.assertEqual(tabs.count(), 5)
         for i in range(tabs.count()):
             page = tabs.widget(i)
             scroll = page if isinstance(page, QScrollArea) else page.findChild(QScrollArea)
@@ -69,6 +69,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             (self.dialog.taParamsGroup, self.dialog.taRunCapacity),
             (self.dialog.taAssignGroup, self.dialog.taRunAssign),
             (self.dialog.taCalibGroup, self.dialog.taRunCalibration),
+            (self.dialog.taScenGroup, self.dialog.taScenRunButton),
         ]
         for page_idx in range(tabs.count()):
             page = tabs.widget(page_idx)
@@ -200,10 +201,10 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             self.assertFalse(page.isAncestorOf(output_file))
 
     def test_tab_titles_untranslated(self):
-        """The 4 tab titles are Network, Capacity, Assignment, Calibration without translation (D4)."""
+        """The 5 tab titles are Network, Capacity, Assignment, Calibration, Scenarios without translation (D4)."""
         tabs = self.dialog.taTabs
         titles = [tabs.tabText(i) for i in range(tabs.count())]
-        self.assertEqual(titles, ['Network', 'Capacity', 'Assignment', 'Calibration'])
+        self.assertEqual(titles, ['Network', 'Capacity', 'Assignment', 'Calibration', 'Scenarios'])
 
     def test_scroll_area_overflow_and_last_param_reachable(self):
         """When resized small, scroll inner height exceeds viewport and vbar max > 0."""
@@ -1641,7 +1642,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
     def test_d6_compl_group_tab_placement(self):
         """(c) taComplGroup fica na página do índice 1 do taTabs (D6)."""
         tabs = self.dialog.taTabs
-        self.assertEqual(tabs.count(), 4)
+        self.assertEqual(tabs.count(), 5)
         capacity_page = tabs.widget(1)
         self.assertTrue(capacity_page.isAncestorOf(self.dialog.taComplGroup))
 
@@ -2524,6 +2525,123 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(self.dialog.last_message[0], 'success')
         self.assertIn('alocacao_aon', added_layers)
         self.assertTrue(added_layers['alocacao_aon'].isValid())
+
+    # --- Scenarios (issue #2) ------------------------------------------
+
+    def _prepared_assignment(self):
+        """Rede e pares OD mínimos, no formato de retorno de _prepare_assignment."""
+        g, arcs, zone_node, _unc = self.dialog.build_traffic_network(
+            road_layer=ROADS, centroids=CENTROIDS, zone_keys=[1, 2],
+            max_dist_m=50.0)
+        od_pairs, unmatched = self.dialog.read_od_pairs(
+            [{'origem': 1, 'destino': 2, 'fluxo': 500}], zone_node,
+            origin_field='origem', dest_field='destino', value_field='fluxo')
+        return g, arcs, zone_node, od_pairs, unmatched
+
+    def _run_assignment_headless(self, scenario_name, tmpdir):
+        """Roda run_assignment sem iface, com _write_layer_to_gpkg dublado."""
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        self.dialog.taScenarioName.setText(scenario_name)
+        self.dialog.taMethod.setCurrentIndex(0)
+        self.dialog._write_layer_to_gpkg = MagicMock(return_value=None)
+        self.dialog._prepare_assignment = MagicMock(
+            return_value=self._prepared_assignment())
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri') as mock_write:
+            self.dialog.run_assignment()
+        return mock_write
+
+    def test_scenario_name_sets_table_name(self):
+        """Com nome de cenário a tabela vira alocacao_<metodo>_<slug>; sem nome, alocacao_<metodo>."""
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        self._run_assignment_headless('Proposto – Duplicação!', tmpdir)
+        self.assertEqual(self.dialog.last_message[0], 'success')
+        self.assertEqual(
+            self.dialog._write_layer_to_gpkg.call_args[0][1],
+            'alocacao_aon_proposto_duplicacao')
+        self._run_assignment_headless('', tmpdir)
+        self.assertEqual(
+            self.dialog._write_layer_to_gpkg.call_args[0][1], 'alocacao_aon')
+
+    def test_assignment_writes_resumo_table(self):
+        """A tabela <tabela>_resumo é gravada no GPKG e a mensagem traz veh·h e veh·km."""
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        mock_write = self._run_assignment_headless('base', tmpdir)
+        mock_write.assert_called_once()
+        args = mock_write.call_args[0]
+        self.assertEqual(args[0].name(), 'alocacao_aon_base_resumo')
+        self.assertEqual(args[1], os.path.join(tmpdir, 'out.gpkg'))
+        self.assertEqual(args[2], 'alocacao_aon_base_resumo')
+        self.assertIn('veh·h', self.dialog.last_message[1])
+        self.assertIn('veh·km', self.dialog.last_message[1])
+
+    def _scenario_layers(self, drop_field=None):
+        """Duas camadas de alocação (base e proposto) no projeto."""
+        from qgis.core import QgsProject
+        from desire_lines.traffic import outputs
+        g, arcs, _zn, od_pairs, _u = self._prepared_assignment()
+        flows, _h, stats = assignment.assign(
+            g, arcs, od_pairs, method='aon', max_iter=1, gap_tol=0.01)
+        layers = []
+        for nome, fator in (('cen_base', 1.0), ('cen_prop', 1.5)):
+            layer = outputs.flows_to_layer(
+                arcs, [f * fator for f in flows], stats=stats,
+                crs='EPSG:31983', layer_name=nome)
+            if drop_field and nome == 'cen_prop':
+                idx = layer.fields().indexFromName(drop_field)
+                layer.dataProvider().deleteAttributes([idx])
+                layer.updateFields()
+            QgsProject.instance().addMapLayer(layer)
+            self.addCleanup(QgsProject.instance().removeMapLayer, layer.id())
+            layers.append(layer)
+        return layers
+
+    def test_scenario_comparison_builds_five_page_layout(self):
+        """Comparação headless com duas camadas cria o layout de 5 páginas."""
+        from qgis.core import QgsProject
+        base, prop = self._scenario_layers()
+        self.dialog.taScenBaseCombo.setLayer(base)
+        self.dialog.taScenPropCombo.setLayer(prop)
+        self.dialog.taOutputFile.setFilePath(
+            os.path.join(tempfile.mkdtemp(), 'out.gpkg'))
+        self.dialog._write_layer_to_gpkg = MagicMock(return_value=None)
+        self.dialog.run_scenario_comparison()
+        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
+        layout = self.dialog.last_scenario_layout
+        self.assertIsNotNone(layout)
+        self.assertEqual(layout.pageCollection().pageCount(), 5)
+        self.assertEqual(
+            self.dialog._write_layer_to_gpkg.call_args[0][1],
+            'comparacao_cen_base_x_cen_prop')
+        self.assertIsNotNone(
+            QgsProject.instance().layoutManager().layoutByName(layout.name()))
+        QgsProject.instance().layoutManager().removeLayout(layout)
+        for lyr in QgsProject.instance().mapLayersByName('LOS change — cen_base × cen_prop'):
+            QgsProject.instance().removeMapLayer(lyr.id())
+        for lyr in QgsProject.instance().mapLayersByName('Δ volume — cen_base × cen_prop'):
+            QgsProject.instance().removeMapLayer(lyr.id())
+
+    def test_scenario_comparison_same_layer_warns(self):
+        """A mesma camada nos dois combos só gera warning, sem layout."""
+        base, _prop = self._scenario_layers()
+        self.dialog.taScenBaseCombo.setLayer(base)
+        self.dialog.taScenPropCombo.setLayer(base)
+        self.dialog.last_scenario_layout = None
+        self.dialog.run_scenario_comparison()
+        self.assertEqual(self.dialog.last_message[0], 'warning')
+        self.assertIsNone(self.dialog.last_scenario_layout)
+
+    def test_scenario_comparison_missing_fields_is_critical(self):
+        """Camada sem os campos do registro dá critical citando a camada."""
+        base, prop = self._scenario_layers(drop_field='vc')
+        self.dialog.taScenBaseCombo.setLayer(base)
+        self.dialog.taScenPropCombo.setLayer(prop)
+        self.dialog.run_scenario_comparison()
+        self.assertEqual(self.dialog.last_message[0], 'critical')
+        self.assertIn('cen_prop', self.dialog.last_message[1])
+        self.assertIsNone(self.dialog.last_scenario_layout)
 
 
 if __name__ == "__main__":

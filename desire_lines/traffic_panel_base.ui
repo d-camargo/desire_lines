@@ -514,6 +514,23 @@
               </property>
              </widget>
             </item>
+            <item row="8" column="0">
+             <widget class="QLabel" name="taLabelScenarioName">
+              <property name="text">
+               <string>Scenario name (optional)</string>
+              </property>
+             </widget>
+            </item>
+            <item row="8" column="1" colspan="3">
+             <widget class="QLineEdit" name="taScenarioName">
+              <property name="placeholderText">
+               <string>e.g. base, proposed</string>
+              </property>
+              <property name="toolTip">
+               <string>Appended to the output table name (alocacao_&lt;method&gt;_&lt;name&gt;), so several scenarios can live in the same GeoPackage.</string>
+              </property>
+             </widget>
+            </item>
            </layout>
           </widget>
          </item>
@@ -767,6 +784,135 @@
          </item>
          <item>
           <spacer name="tabCalibrationSpacer">
+           <property name="orientation">
+            <enum>Qt::Vertical</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>40</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </widget>
+      </widget>
+      <widget class="QScrollArea" name="tabScenariosScroll">
+       <attribute name="title">
+        <string>Scenarios</string>
+       </attribute>
+       <property name="widgetResizable">
+        <bool>true</bool>
+       </property>
+       <widget class="QWidget" name="tabScenariosContents">
+        <layout class="QVBoxLayout" name="tabScenariosLayout">
+         <item>
+          <widget class="QGroupBox" name="taScenGroup">
+           <property name="title">
+            <string>Scenario comparison</string>
+           </property>
+           <layout class="QGridLayout" name="taScenGrid">
+            <item row="0" column="0">
+             <widget class="QLabel" name="taLabelScenBase">
+              <property name="text">
+               <string>Base layer</string>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="1">
+             <widget class="QgsMapLayerComboBox" name="taScenBaseCombo"/>
+            </item>
+            <item row="1" column="0">
+             <widget class="QLabel" name="taLabelScenBaseName">
+              <property name="text">
+               <string>Base name</string>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="1">
+             <widget class="QLineEdit" name="taScenBaseName">
+              <property name="placeholderText">
+               <string>empty = layer name</string>
+              </property>
+             </widget>
+            </item>
+            <item row="2" column="0">
+             <widget class="QLabel" name="taLabelScenProp">
+              <property name="text">
+               <string>Proposed layer</string>
+              </property>
+             </widget>
+            </item>
+            <item row="2" column="1">
+             <widget class="QgsMapLayerComboBox" name="taScenPropCombo"/>
+            </item>
+            <item row="3" column="0">
+             <widget class="QLabel" name="taLabelScenPropName">
+              <property name="text">
+               <string>Proposed name</string>
+              </property>
+             </widget>
+            </item>
+            <item row="3" column="1">
+             <widget class="QLineEdit" name="taScenPropName">
+              <property name="placeholderText">
+               <string>empty = layer name</string>
+              </property>
+             </widget>
+            </item>
+            <item row="4" column="0">
+             <widget class="QLabel" name="taLabelScenTopN">
+              <property name="text">
+               <string>Rows in the largest-changes sheet</string>
+              </property>
+             </widget>
+            </item>
+            <item row="4" column="1">
+             <widget class="QSpinBox" name="taScenTopN">
+              <property name="minimum">
+               <number>5</number>
+              </property>
+              <property name="maximum">
+               <number>40</number>
+              </property>
+              <property name="value">
+               <number>20</number>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="taScenButtonsLayout">
+           <item>
+            <spacer name="taScenButtonsSpacer">
+             <property name="orientation">
+              <enum>Qt::Horizontal</enum>
+             </property>
+             <property name="sizeHint" stdset="0">
+              <size>
+               <width>40</width>
+               <height>20</height>
+              </size>
+             </property>
+            </spacer>
+           </item>
+           <item>
+            <widget class="QPushButton" name="taScenRunButton">
+             <property name="text">
+              <string>Compare and build layout</string>
+             </property>
+             <property name="toolTip">
+              <string>Compares the two assignment layers arc by arc (same arc_id) and builds a 5-sheet print layout.</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <spacer name="tabScenariosSpacer">
            <property name="orientation">
             <enum>Qt::Vertical</enum>
            </property>

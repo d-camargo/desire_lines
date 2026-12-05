@@ -21,8 +21,9 @@ from qgis.gui import QgsFieldComboBox, QgsFileWidget, QgsDockWidget
 from qgis.utils import iface
 
 try:
-    from . import aon, ui_common
+    from . import aon, scenario_layout, ui_common
     from .traffic import (
+        scenarios,
         params,
         network,
         graph,
@@ -36,8 +37,9 @@ try:
         odme,
     )
 except ImportError:
-    import aon, ui_common
+    import aon, scenario_layout, ui_common
     from traffic import (
+        scenarios,
         params,
         network,
         graph,
@@ -63,6 +65,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self._download_task = None
         # D5: factor of the last successful calibration; gates calibrated OD export.
         self._last_calib_factor = None
+        # Memory layer of the last published assignment (source of the
+        # scenario records) and the last layout built by the Scenarios tab.
+        self._last_assignment_mem = None
+        self.last_scenario_layout = None
 
         self._build_traffic_params_ui()
         # QGIS 4/Qt6 can emit layerChanged before currentLayer() reflects the
@@ -83,6 +89,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taRunCalibration.clicked.connect(self.run_calibration)
         self.taExportCalibratedOd.clicked.connect(self.export_calibrated_od)
         self.taRunOdme.clicked.connect(self.run_odme)
+        self.taScenRunButton.clicked.connect(self.run_scenario_comparison)
         self.taDownloadNetwork.clicked.connect(self.run_download)
         for radio in (self.taNetFromLayer, self.taNetFromGisbr):
             radio.toggled.connect(self._update_traffic_tab_state)
@@ -132,6 +139,12 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             if hasattr(QgsMapLayerProxyModel, 'Filter')
             else QgsMapLayerProxyModel.VectorLayer
         )
+        for combo in (self.taScenBaseCombo, self.taScenPropCombo):
+            combo.setFilters(
+                QgsMapLayerProxyModel.Filter.LineLayer
+                if hasattr(QgsMapLayerProxyModel, 'Filter')
+                else QgsMapLayerProxyModel.LineLayer
+            )
         self.taComplCombo.setAllowEmptyLayer(True)
         self.taComplCombo.setLayer(None)
         self.taComplCombo.layerChanged.connect(self._update_traffic_tab_state)
@@ -957,6 +970,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         target = layer_name if layer_name is not None else table
         mem = outputs.flows_to_layer(
             arcs, flows, stats=stats, crs=crs, layer_name=target)
+        self._last_assignment_mem = mem
         out_layer = self._write_layer_to_gpkg(mem, target or mem.name())
         if out_layer:
             outputs.apply_vc_style(out_layer)
@@ -1274,6 +1288,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         above 1 means overload rather than equilibrium.
         """
         method = self._traffic_method()
+        scenario_name = self.taScenarioName.text().strip()
+        ind = None
 
         progress = (
             self._push_progress(
@@ -1291,10 +1307,23 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 g, arcs, od_pairs, method=method,
                 max_iter=self.taMaxIter.value(),
                 gap_tol=self.taGapTol.value())
+            suffix = scenarios.slug(scenario_name)
+            table = (f"alocacao_{stats.get('metodo', method)}_{suffix}"
+                     if suffix else None)
             assigned_layer = self._publish_traffic_layer(
-                arcs, flows, stats, self.traffic_crs, None)
+                arcs, flows, stats, self.traffic_crs, table)
             if assigned_layer is not None:
                 self.taCalibAssignCombo.setLayer(assigned_layer)
+            # Scenario summary (<table>_resumo): indicators of the published
+            # arcs, taken from the memory layer, never recomputed by hand.
+            mem = self._last_assignment_mem
+            records, _geoms = outputs.registros_da_camada(mem)
+            ind = scenarios.indicadores(records)
+            summary = outputs.resumo_to_layer(
+                ind, stats, scenario_name or None, table or mem.name())
+            ui_common.write_layer_to_gpkg_file(
+                summary, self._output_path(), f'{table or mem.name()}_resumo',
+                QgsProject.instance().transformContext())
         except Exception as err:
             self._push_message(
                 self.tr('Traffic assignment failed: {}').format(err),
@@ -1318,6 +1347,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         if stats['unreachable']:
             notes.append(self.tr('{} pairs unreachable (disconnected network)')
                          .format(stats['unreachable']))
+        if ind is not None:
+            notes.append(self.tr('veh·h: {}; veh·km: {}').format(
+                scenario_layout._num(ind['veic_h']),
+                scenario_layout._num(ind['veic_km'])))
         road_arcs = sum(
             1 for a in arcs
             if getattr(a, 'scope', None) != network.CONNECTOR_LINK_ID
@@ -1325,6 +1358,155 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self._push_message(
             self.tr('{} done: {} pairs allocated over {} arcs — {}').format(
                 method.upper(), stats['allocated'], road_arcs, '; '.join(notes)),
+            level='success')
+
+    @staticmethod
+    def _scenario_meta(layer):
+        """Read the ``<table>_resumo`` summary stored next to a GPKG layer.
+
+        Returns:
+            dict | None: ``outputs.ler_resumo`` of the summary table, or None
+            when the layer is not a GeoPackage layer or has no valid summary.
+        """
+        if layer.providerType() != 'ogr':
+            return None
+        source = layer.source()
+        path = source.split('|', 1)[0]
+        if not path.lower().endswith('.gpkg'):
+            return None
+        table = None
+        for part in source.split('|')[1:]:
+            if part.startswith('layername='):
+                table = part[len('layername='):]
+        if not table:
+            return None
+        summary = QgsVectorLayer(
+            f'{path}|layername={table}_resumo', f'{table}_resumo', 'ogr')
+        if not summary.isValid():
+            return None
+        return outputs.ler_resumo(summary)
+
+    def run_scenario_comparison(self):
+        """"Compare and build layout": base x proposed, arc by arc, plus a 5-sheet layout.
+
+        Matches arcs by ``arc_id``, writes the comparison table to the output
+        GeoPackage, loads the delta and LOS-change layers styled, and builds
+        the print layout. The comparison layer is kept even when the layout
+        cannot be built (QGIS older than 3.12).
+        """
+        base_layer = self.taScenBaseCombo.currentLayer()
+        prop_layer = self.taScenPropCombo.currentLayer()
+        if base_layer is None or prop_layer is None:
+            self._push_message(
+                self.tr('Choose the base and the proposed assignment layers.'),
+                level='warning')
+            return
+        if base_layer.id() == prop_layer.id():
+            self._push_message(
+                self.tr('The base and the proposed layers must be different.'),
+                level='warning')
+            return
+
+        try:
+            records = {}
+            geoms = {}
+            for side, layer in (('base', base_layer), ('proposto', prop_layer)):
+                try:
+                    records[side], geoms[side] = outputs.registros_da_camada(layer)
+                except ValueError as err:
+                    self._push_message(
+                        self.tr('Layer "{}" is not an assignment layer: {}')
+                        .format(layer.name(), err), level='critical')
+                    return
+            try:
+                lines = scenarios.comparar(records['base'], records['proposto'])
+            except ValueError as err:
+                self._push_message(
+                    self.tr('Could not match the arcs: {}').format(err),
+                    level='critical')
+                return
+
+            name_base = self.taScenBaseName.text().strip() or base_layer.name()
+            name_prop = self.taScenPropName.text().strip() or prop_layer.name()
+            slug_base = scenarios.slug(name_base) or 'base'
+            slug_prop = scenarios.slug(name_prop) or 'proposto'
+            table = f'comparacao_{slug_base}_x_{slug_prop}'[:60]
+            pair = f'{name_base} × {name_prop}'
+            delta_name = self.tr('Δ volume — {}').format(pair)
+            los_name = self.tr('LOS change — {}').format(pair)
+            labels = scenario_layout.rotulos_traduzidos()
+
+            crs = base_layer.crs()
+            mem = outputs.comparacao_to_layer(
+                lines, geoms['base'], geoms['proposto'], crs=crs,
+                layer_name=table)
+            written = self._write_layer_to_gpkg(mem, table)
+            project = QgsProject.instance()
+            if (iface is not None and isinstance(written, QgsVectorLayer)
+                    and written.isValid()):
+                delta_layer = written
+                delta_layer.setName(delta_name)
+                los_layer = QgsVectorLayer(
+                    written.source(), los_name, written.providerType())
+                project.addMapLayer(los_layer)
+            else:
+                delta_layer = outputs.comparacao_to_layer(
+                    lines, geoms['base'], geoms['proposto'], crs=crs,
+                    layer_name=delta_name)
+                los_layer = outputs.comparacao_to_layer(
+                    lines, geoms['base'], geoms['proposto'], crs=crs,
+                    layer_name=los_name)
+                project.addMapLayer(delta_layer)
+                project.addMapLayer(los_layer)
+            outputs.apply_delta_style(delta_layer, rotulos=labels)
+            outputs.apply_los_change_style(los_layer, rotulos=labels)
+
+            ind_base = scenarios.indicadores(records['base'])
+            ind_prop = scenarios.indicadores(records['proposto'])
+            diffs = {d['chave']: d for d in
+                     scenarios.diferenca_indicadores(ind_base, ind_prop)}
+            n_new = sum(1 for l in lines if l['status'] == 'so_proposto')
+            n_removed = sum(1 for l in lines if l['status'] == 'so_base')
+
+            layout_name = self.tr('Scenarios — {}').format(pair)
+            scenario_info = {
+                'base': {'nome': name_base, 'camada': base_layer,
+                         'meta': self._scenario_meta(base_layer)},
+                'proposto': {'nome': name_prop, 'camada': prop_layer,
+                             'meta': self._scenario_meta(prop_layer)},
+            }
+            layout = None
+            try:
+                layout = scenario_layout.criar_layout_cenarios(
+                    project, layout_name,
+                    {'base': base_layer, 'proposto': prop_layer,
+                     'delta': delta_layer, 'los': los_layer},
+                    scenario_info, ind_base, ind_prop, lines,
+                    self.taScenTopN.value())
+            except RuntimeError as err:
+                self._push_message(
+                    self.tr('Comparison saved, but the layout was not built: {}')
+                    .format(err), level='warning')
+                return
+            self.last_scenario_layout = layout
+            if iface is not None:
+                iface.openLayoutDesigner(layout)
+        except Exception as err:
+            self._push_message(
+                self.tr('Scenario comparison failed: {}').format(err),
+                level='critical')
+            return
+
+        def _fmt(chave):
+            d = diffs[chave]
+            return '{} ({})'.format(scenario_layout._delta(d['delta']),
+                                    scenario_layout._pct(d['delta_pct']))
+
+        self._push_message(
+            self.tr('Comparison done: Δveh·h {}; Δveh·km {}; {} new and {} '
+                    'removed link(s); layout "{}"').format(
+                        _fmt('veic_h'), _fmt('veic_km'), n_new, n_removed,
+                        layout_name),
             level='success')
 
     def run_calibration(self):

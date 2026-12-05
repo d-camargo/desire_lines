@@ -361,6 +361,34 @@ The *OD matrix estimation (ODME)* group and the **Estimate OD matrix (ODME)** bu
 !!! warning "ODME fits the matrix to the counts"
     Bad or inconsistent counts can distort the structure of the original matrix. Always check total trips and the largest variations before adopting the estimated matrix.
 
+## Scenario comparison
+
+The **Scenarios** tab compares two assignments of the same network — for instance, the current situation and an intervention proposal — and builds a **5-sheet print layout** (A4 landscape). The layout needs QGIS 3.12 or newer; on older versions the comparison layer is still written, but the layout is not built.
+
+**Workflow**
+
+1. In the **Assignment** tab, fill in **Scenario name (optional)**, for example `base`. The output table is then named `alocacao_<method>_<name>` (e.g. `alocacao_fw_base`); without a name it stays `alocacao_<method>`. The name is lower-cased, stripped of accents, and any other character becomes `_`.
+2. Click **Assign**. Besides the layer, the plugin writes the `<table>_resumo` table (no geometry) with the scenario's indicators, method, iterations, gap, name and date. The success message now also shows `veh·h` and `veh·km`.
+3. Make a **copy of the network** and edit the copy (new link, widening, removal). **Do not change the `link_id`** of links that remain: scenarios are matched by `arc_id` (see [Scenario comparison](../referencia/metodos.en.md#8-scenario-comparison)).
+4. Run the assignment again on the copy, with **another scenario name** (e.g. `proposed`) and the same method parameters.
+5. Open the **Scenarios** tab. Pick the **Base layer** and the **Proposed layer** (line layers produced by the assignment), optionally the display names (empty = layer name) and the number of rows of sheet 5 (5–40, default 20).
+6. Click **Compare and build layout**.
+
+The two layers must be different and carry the assignment-layer fields; otherwise the plugin warns and does nothing. The button writes the `comparacao_<base>_x_<proposed>` table (cut to 60 characters) to the output GeoPackage, loads two layers from it (**Δ volume — …**, styled by volume change, and **LOS change — …**, styled by level-of-service change), creates the **Scenarios — <base> × <proposed>** layout (a layout with the same name is replaced) and opens it in the designer. The final message gives Δveh·h and Δveh·km (with the percentage change), the new and removed links and the layout name.
+
+**The 5 layout sheets** (each with a title, a "Base: … × Proposed: …" subtitle and a footer with the plugin version, the date and "Sheet i/5")
+
+| Sheet | Contents |
+|---|---|
+| 1. Summary | Indicator table (length, veh·km, veh·h, total delay, average speed, length with v/c > 1, maximum v/c) with base, proposed, Δ and Δ%; length-by-LOS table (A–F); one box per scenario (layer, method, iterations, final gap, arcs) with the count of new and removed links; and notes: volumes are in the OD-matrix unit, differences smaller than the gap are not conclusive, and warnings if the methods differ or one of them is AoN |
+| 2. Base × Proposed: v/c | Two side-by-side maps with the **same extent**, showing the v/c (LOS) of each scenario; a single legend, scale bar and north arrow |
+| 3. Volume change | Large map of the volume change (proposed − base) in 5 classes, with new links (dashed green) and removed links (dashed grey); legend, scale and north |
+| 4. Level-of-service change | Map of the links whose LOS got worse, better or stayed the same, plus a table with the number of arcs and km of each change |
+| 5. Largest changes | Table with the links of largest \|Δ volume\|: link, direction, base and proposed volume, Δ, Δ%, base and proposed v/c, LOS base→proposed |
+
+!!! warning "Compare only what is comparable"
+    Use the same parameters, the same method and the same OD matrix in both scenarios, and check the final gap on sheet 1: changes smaller than the convergence error are not conclusive. See the limitations in [Scenario comparison](../referencia/metodos.en.md#8-scenario-comparison).
+
 ## The result
 
 All layers are saved in the file configured in **Output GeoPackage**:

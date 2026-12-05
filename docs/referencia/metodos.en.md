@@ -257,3 +257,37 @@ The cap ensures no cell goes to zero or negative. The inner loop stops if $\sum_
 To prevent methodological ambiguity, one key scope principle is emphasized:
 
 * **GEH measures goodness-of-fit, not a formal statistical test**: GEH is a heuristic and empirical metric standard in traffic engineering. It **does not constitute a formal statistical hypothesis test** (such as Chi-squared, ANOVA, or Student's $t$-test) and does not assume theoretical sampling distributions or probabilistic significance levels ($p$-value).
+
+---
+
+## 8. Scenario comparison
+
+The **Scenarios** tab compares two assignment layers arc by arc. This section defines the indicators and the limits of the comparison; the usage flow is in [Highway Assignment](../guias/alocacao-rodovias.en.md#scenario-comparison).
+
+### 8.1 System indicators
+
+For the published directed arcs $i$ (centroid connectors are left out), with volume $v_i$, length $L_i$ (km), travel time $t_i$ (h), delay $d_i$ (h) and ratio $v/c$:
+
+| Indicator | Definition | Unit |
+|---|---|---|
+| Network length | $\sum_i L_i$ | km |
+| Vehicle-kilometres | $\sum_i v_i L_i$ | veh·km |
+| Vehicle-hours | $\sum_i v_i t_i$ | veh·h |
+| Total delay | $\sum_i v_i d_i$ | veh·h |
+| Average speed | $\sum_i v_i L_i \,/\, \sum_i v_i t_i$ (empty if veh·h = 0) | km/h |
+| Length with v/c > 1 | $\sum L_i$ of the arcs with $v/c > 1$ | km |
+| Maximum v/c | $\max_i (v/c)_i$ | — |
+
+Plus the length by LOS (A–F). Null values count as 0. **Length is counted per directed arc**: a dual-carriageway link with both directions published adds its length twice, and the layout's "km" tables follow the same convention. Since volumes are in the OD-matrix unit (usually peak-hour veh/h), veh·km and veh·h are **per peak hour**, not daily.
+
+### 8.2 Matching by `arc_id`
+
+Base and proposed are matched by `arc_id`. Each arc gets the status `ambos` (both), `so_base` (removed link) or `so_proposto` (new link). For arcs in both, the plugin computes $\Delta v$, $\Delta v\%$ (empty if the base volume is 0), $\Delta (v/c)$ and the LOS change (worse, better or same, in A–F order). A repeated `arc_id` on either side — from the second occurrence on — aborts the comparison with an error naming the side and the id.
+
+### 8.3 Limitations
+
+* **The `arc_id` changes if the `link_id` changes.** Renumbering links in the network copy makes the same link appear as removed and new. Keep the `link_id` of links that do not change.
+* **Arc split by a connector.** When a centroid connector anchors at an interior point of a link, the arc is split; if the connector position changes between scenarios, the original arc shows up in one and the split arcs in the other, and matching fails on that link.
+* **Convergence noise.** With MSA/Frank-Wolfe the volumes are only known up to the gap. Differences smaller than the convergence error are not conclusive; compare using the same method, iterations and matrix.
+* **AoN ignores congestion.** With AoN the times do not feed back into route choice; the layout warns when one scenario uses AoN or when the methods differ.
+* **Approximate LOS.** The LOS change inherits the v/c-range approximation of [section 3](#3-approximate-level-of-service-los-classification).

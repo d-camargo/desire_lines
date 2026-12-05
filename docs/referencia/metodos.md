@@ -257,3 +257,37 @@ O teto garante que nenhuma célula chegue a zero ou fique negativa. O laço inte
 Para evitar ambiguidades metodológicas, destaca-se uma premissa fundamental do escopo:
 
 * **O GEH mede aderência, não é teste estatístico formal**: O GEH é uma métrica heurística e empírica consagrada na engenharia de tráfego. Ele **não constitui um teste estatístico de hipóteses** (como qui-quadrado, ANOVA ou teste $t$ de Student) e não estabelece distribuições amostrais teóricas ou níveis de significância probabilística ($p$-valor).
+
+---
+
+## 8. Comparação de cenários
+
+A aba **Cenários** compara duas camadas de alocação arco a arco. Esta seção define os indicadores e os limites da comparação; o fluxo de uso está em [Alocação em rodovias](../guias/alocacao-rodovias.md#comparacao-de-cenarios).
+
+### 8.1 Indicadores de sistema
+
+Para os arcos dirigidos $i$ publicados (conectores de centroide ficam de fora), com volume $v_i$, comprimento $L_i$ (km), tempo de viagem $t_i$ (h), atraso $d_i$ (h) e razão $v/c$:
+
+| Indicador | Definição | Unidade |
+|---|---|---|
+| Extensão da rede | $\sum_i L_i$ | km |
+| Veículos·km | $\sum_i v_i L_i$ | veíc·km |
+| Veículos·hora | $\sum_i v_i t_i$ | veíc·h |
+| Atraso total | $\sum_i v_i d_i$ | veíc·h |
+| Velocidade média | $\sum_i v_i L_i \,/\, \sum_i v_i t_i$ (vazio se veíc·h = 0) | km/h |
+| Extensão com v/c > 1 | $\sum L_i$ dos arcos com $v/c > 1$ | km |
+| v/c máximo | $\max_i (v/c)_i$ | — |
+
+Mais a extensão por LOS (A–F). Valores nulos contam como 0. A **extensão é contada por arco dirigido**: um trecho de pista dupla com os dois sentidos publicados soma o comprimento duas vezes, e as tabelas "km" do layout seguem a mesma convenção. Como os volumes estão na unidade da matriz OD (em geral veíc/h de pico), veíc·km e veíc·h são **por hora de pico**, não diários.
+
+### 8.2 Casamento por `arc_id`
+
+Base e proposto são casados pelo `arc_id`. Cada arco recebe o status `ambos`, `so_base` (trecho removido) ou `so_proposto` (trecho novo). Para os arcos em `ambos` calculam-se $\Delta v$, $\Delta v\%$ (vazio se o volume base for 0), $\Delta (v/c)$ e a mudança de LOS (piorou, melhorou ou igual, pela ordem A–F). Um `arc_id` repetido num dos lados — a partir da segunda ocorrência — interrompe a comparação com erro, indicando o lado e o id.
+
+### 8.3 Limitações
+
+* **O `arc_id` muda se o `link_id` mudar.** Renumerar trechos na cópia da malha faz o mesmo trecho aparecer como removido e novo. Preserve os `link_id` dos trechos que não mudam.
+* **Arco partido por conector.** Quando um conector de centroide ancora num ponto interior de um link, o arco é dividido; se a posição do conector muda entre os cenários, o arco original aparece em um e os arcos divididos em outro, e o casamento falha nesse trecho.
+* **Ruído de convergência.** Com MSA/Frank-Wolfe os volumes só são conhecidos até o gap. Diferenças menores que o erro de convergência não são conclusivas; compare usando o mesmo método, as mesmas iterações e a mesma matriz.
+* **AoN ignora congestão.** Com AoN os tempos não realimentam a escolha de rotas; o layout avisa quando um dos cenários usa AoN ou quando os métodos diferem.
+* **LOS aproximado.** A mudança de LOS herda a aproximação por faixas de v/c da [seção 3](#3-classificacao-de-nivel-de-servico-los-aproximado).
