@@ -2842,22 +2842,33 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         meta = outputs.ler_resumo(mock_write.call_args[0][0])
         self.assertEqual(meta['ucp_origem'], 'usuario')
 
-    def test_odme_blocked_in_multiclass_mode(self):
+    def test_odme_multiclass_validates_classes_and_count_rows(self):
         d = self.dialog
         d.taClassAdd.click()
         d._prepare_assignment = MagicMock()
         d.run_odme()
         d._prepare_assignment.assert_not_called()
         self.assertEqual(d.last_message[0], 'warning')
-        self.assertIn('single class', d.last_message[1])
+        self.assertIn('row 1', d.last_message[1])
 
-    def test_odme_blocked_with_daily_unit(self):
+        # Classes válidas mas tabela de contagens por classe vazia -> warning antes de preparar
+        self._multiclass_setup()
+        d.taClassPnt.click()
+        d.taOdmeCountTable.setRowCount(0)
+        d.run_odme()
+        d._prepare_assignment.assert_not_called()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('Counts by class', d.last_message[1])
+
+    def test_odme_daily_unit_requires_k(self):
         d = self.dialog
         d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.0)
         d._prepare_assignment = MagicMock()
         d.run_odme()
         d._prepare_assignment.assert_not_called()
         self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('K', d.last_message[1])
 
     def test_read_od_pairs_value_fields(self):
         zone_node = {1: 'a', 2: 'b'}
@@ -2871,6 +2882,126 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(pares['L'], [('a', 'b', 10.0), ('b', 'a', 7.0)])
         self.assertEqual(pares['P'], [('a', 'b', 2.0)])
         self.assertEqual(unmatched, 2)
+
+    def test_read_od_pairs_value_fields_with_ids(self):
+        """value_fields + with_ids=True devolve ids originais (int e str) paralelos por campo (D6)."""
+        zone_node_int = {1: 'a', 2: 'b', 3: 'c'}
+        int_rows = [
+            {'o': 1, 'd': 2, 'L': 10, 'P': 2},
+            {'o': 1, 'd': 9, 'L': 5, 'P': 1},        # zona desconhecida
+            {'o': 2, 'd': 1, 'L': 7, 'P': None},      # demanda de P inválida
+            {'o': 3, 'd': 1, 'L': 'x', 'P': 4},       # demanda de L inválida
+        ]
+        # Sem with_ids: dupla de sempre
+        res_default = self.dialog.read_od_pairs(
+            int_rows, zone_node_int, origin_field='o', dest_field='d',
+            value_fields=['L', 'P'])
+        self.assertEqual(len(res_default), 2)
+
+        # Com with_ids=True e ids int: linha inválida num campo some só daquele campo
+        by_field, unmatched, ids_by_field = self.dialog.read_od_pairs(
+            int_rows, zone_node_int, origin_field='o', dest_field='d',
+            value_fields=['L', 'P'], with_ids=True)
+        self.assertEqual(by_field, res_default[0])
+        self.assertEqual(unmatched, 3)
+        self.assertEqual(by_field['L'], [('a', 'b', 10.0), ('b', 'a', 7.0)])
+        self.assertEqual(ids_by_field['L'], [(1, 2), (2, 1)])
+        self.assertEqual(by_field['P'], [('a', 'b', 2.0), ('c', 'a', 4.0)])
+        self.assertEqual(ids_by_field['P'], [(1, 2), (3, 1)])
+        for field in ('L', 'P'):
+            self.assertEqual(len(by_field[field]), len(ids_by_field[field]))
+            for o_id, d_id in ids_by_field[field]:
+                self.assertIsInstance(o_id, int)
+                self.assertIsInstance(d_id, int)
+
+        # Com with_ids=True e ids str numéricos (preserva str original)
+        str_num_rows = [
+            {'o': '01', 'd': '02', 'L': 12, 'P': 'invalido'},
+            {'o': '02', 'd': '01', 'L': 3, 'P': 6},
+        ]
+        by_snum, unm_snum, ids_snum = self.dialog.read_od_pairs(
+            str_num_rows, zone_node_int, origin_field='o', dest_field='d',
+            value_fields=['L', 'P'], with_ids=True)
+        self.assertEqual(unm_snum, 1)
+        self.assertEqual(by_snum['L'], [('a', 'b', 12.0), ('b', 'a', 3.0)])
+        self.assertEqual(ids_snum['L'], [('01', '02'), ('02', '01')])
+        self.assertEqual(by_snum['P'], [('b', 'a', 6.0)])
+        self.assertEqual(ids_snum['P'], [('02', '01')])
+        for field in ('L', 'P'):
+            for o_id, d_id in ids_snum[field]:
+                self.assertIsInstance(o_id, str)
+                self.assertIsInstance(d_id, str)
+
+        # Com with_ids=True e ids str textuais
+        zone_node_str = {'ZA': 'a', 'ZB': 'b'}
+        str_rows = [
+            {'o': 'ZA', 'd': 'ZB', 'L': 8, 'P': 1},
+            {'o': 'ZZ', 'd': 'ZB', 'L': 9, 'P': 2},
+            {'o': 'ZB', 'd': 'ZA', 'L': None, 'P': 5},
+        ]
+        by_str, unm_str, ids_str = self.dialog.read_od_pairs(
+            str_rows, zone_node_str, origin_field='o', dest_field='d',
+            value_fields=['L', 'P'], with_ids=True)
+        self.assertEqual(unm_str, 2)
+        self.assertEqual(by_str['L'], [('a', 'b', 8.0)])
+        self.assertEqual(ids_str['L'], [('ZA', 'ZB')])
+        self.assertEqual(by_str['P'], [('a', 'b', 1.0), ('b', 'a', 5.0)])
+        self.assertEqual(ids_str['P'], [('ZA', 'ZB'), ('ZB', 'ZA')])
+        for field in ('L', 'P'):
+            for o_id, d_id in ids_str[field]:
+                self.assertIsInstance(o_id, str)
+                self.assertIsInstance(d_id, str)
+
+        # Matriz None com value_fields
+        self.assertEqual(
+            self.dialog.read_od_pairs(None, zone_node_int, value_fields=['L', 'P']),
+            ({'L': [], 'P': []}, 0),
+        )
+        self.assertEqual(
+            self.dialog.read_od_pairs(
+                None, zone_node_int, value_fields=['L', 'P'], with_ids=True),
+            ({'L': [], 'P': []}, 0, {'L': [], 'P': []}),
+        )
+
+    def test_prepare_assignment_multiclass_with_ids(self):
+        """_prepare_assignment(with_ids=True, class_specs=...) devolve 6-tupla com ids_by_field (D6)."""
+        self._multiclass_setup()
+        d = self.dialog
+        d.taClassPnt.click()
+        specs = d._class_specs()
+
+        prepared_no_ids = d._prepare_assignment(class_specs=specs)
+        self.assertIsNotNone(prepared_no_ids)
+        self.assertEqual(len(prepared_no_ids), 5)
+
+        prepared = d._prepare_assignment(with_ids=True, class_specs=specs)
+        self.assertIsNotNone(prepared)
+        self.assertEqual(len(prepared), 6)
+        g, arcs, zone_node, classes, unmatched, ids_by_field = prepared
+        self.assertIsNotNone(g)
+        self.assertGreater(len(arcs), 0)
+        self.assertEqual(sorted(zone_node), [1, 2])
+        self.assertEqual([c.nome for c in classes], ['Matriz_L', 'Matriz_P_I', 'Matriz_P_II'])
+        self.assertEqual(unmatched, 0)
+        self.assertEqual(ids_by_field, {
+            'Matriz_L': [(1, 2)],
+            'Matriz_P_I': [(1, 2)],
+            'Matriz_P_II': [(1, 2)],
+        })
+
+    def test_build_class_matrix_layer_applies_layer_name(self):
+        """_build_class_matrix_layer usa 'matriz_od_classes' por padrão e aplica layer_name (D6)."""
+        linhas = [(1, 2, {'L': 10.0, 'P': 2.0}), (2, 1, {'L': 5.0})]
+        default_layer = self.dialog._build_class_matrix_layer(linhas, ['L', 'P'])
+        self.assertEqual(default_layer.name(), 'matriz_od_classes')
+        self.assertEqual(default_layer.featureCount(), 2)
+
+        custom_layer = self.dialog._build_class_matrix_layer(
+            linhas, ['L', 'P'], layer_name='matriz_od_odme')
+        self.assertEqual(custom_layer.name(), 'matriz_od_odme')
+        self.assertEqual(custom_layer.featureCount(), 2)
+        self.assertEqual([f.name() for f in custom_layer.fields()],
+                         ['Origem', 'Destino', 'L', 'P'])
 
     def test_matrix_layer_change_keeps_class_fields(self):
         matrix = self._multiclass_setup()
@@ -3024,6 +3155,855 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             d.taImportClassMatrices.click()
         self.assertEqual(d.last_message[0], 'critical')
         d._write_layer_to_gpkg.assert_not_called()
+
+    # --- Counts by class UI for multiclass ODME (issue #19, D3) -------------
+
+    def _multiclass_counts_layer(self, fields=('cont_leves', 'cont_pesados', 'cont_total'),
+                                 name='count_posts_mc'):
+        from qgis.core import QgsProject, QgsVectorLayer
+        field_spec = '&'.join(
+            ['field=posto_id:string'] + [f'field={f}:double' for f in fields]
+        )
+        layer = QgsVectorLayer(f'Point?crs=EPSG:32614&{field_spec}', name, 'memory')
+        project = QgsProject.instance()
+        project.addMapLayers([layer])
+        self.addCleanup(lambda: project.removeMapLayers([layer.id()]))
+        return layer
+
+    def test_odme_class_group_placement_and_enable_follows_multiclass(self):
+        """taOdmeClassGroup fica só na aba Calibração abaixo de taOdmeGroup, desabilitado em classe única e habilitado com classes (D3)."""
+        d = self.dialog
+        tabs = d.taTabs
+        calib_page = tabs.widget(3)
+        self.assertTrue(calib_page.isAncestorOf(d.taOdmeClassGroup))
+        self.assertTrue(d.taOdmeClassGroup.isAncestorOf(d.taOdmeCountTable))
+        self.assertTrue(d.taOdmeClassGroup.isAncestorOf(d.taOdmeCountAdd))
+        self.assertTrue(d.taOdmeClassGroup.isAncestorOf(d.taOdmeCountRemove))
+        for idx in (0, 1, 2, 4):
+            self.assertFalse(tabs.widget(idx).isAncestorOf(d.taOdmeClassGroup))
+
+        # Posicionado logo abaixo de taOdmeGroup
+        odme_idx = d.tabCalibrationLayout.indexOf(d.taOdmeGroup)
+        cls_idx = d.tabCalibrationLayout.indexOf(d.taOdmeClassGroup)
+        self.assertEqual(cls_idx, odme_idx + 1)
+
+        # Rótulos, hint e tooltips de D3
+        self.assertEqual(d.taOdmeClassGroup.title(), 'Counts by class (multiclass ODME)')
+        self.assertEqual(d.taOdmeCountTable.columnCount(), 2)
+        self.assertEqual(d.taOdmeCountTable.horizontalHeaderItem(0).text(), 'Count field')
+        self.assertEqual(d.taOdmeCountTable.horizontalHeaderItem(1).text(), 'Classes')
+        self.assertEqual(d.taOdmeCountAdd.text(), 'Add count field')
+        self.assertEqual(d.taOdmeCountRemove.text(), 'Remove')
+        self.assertEqual(
+            d.taOdmeClassHint.text(),
+            'One row per count field. Tick the classes the count covers '
+            '(e.g. heavy counts = P_I + P_II; total = all classes). '
+            'The aggregation is never inferred.',
+        )
+        self.assertTrue(bool(d.taOdmeCountTable.toolTip()))
+
+        # Classe única -> grupo desabilitado; com classe -> habilitado; ao remover -> desabilitado
+        self.assertFalse(d.taOdmeClassGroup.isEnabled())
+        d.taClassAdd.click()
+        self.assertTrue(d.taOdmeClassGroup.isEnabled())
+        d.taClassRemove.click()
+        self.assertFalse(d.taOdmeClassGroup.isEnabled())
+
+    def test_odme_count_combos_sync_with_classes_and_counts_layer(self):
+        """Checkable combo acompanha adição/remoção/troca/preset/importação preservando marcações; combos de campo seguem taCountsCombo (D3)."""
+        from qgis.gui import QgsCheckableComboBox, QgsFieldComboBox
+        from desire_lines.traffic import outputs
+
+        self._multiclass_setup()
+        # Acrescenta uma coluna extra na matriz para testar adição/troca de classe
+        matrix = self.dialog.taMatrixCombo.currentLayer()
+        matrix.dataProvider().addAttributes([outputs._create_field('Matriz_Extra', 'double')])
+        matrix.updateFields()
+
+        posts_a = self._multiclass_counts_layer(('cont_leves', 'cont_pesados', 'cont_total'), 'posts_a')
+        posts_b = self._multiclass_counts_layer(('cont_leves', 'cont_outro'), 'posts_b')
+
+        d = self.dialog
+        d.taClassPnt.click()
+        d.taCountsCombo.setLayer(posts_a)
+        d.taOdmeCountAdd.click()
+        d.taOdmeCountAdd.click()
+        self.assertEqual(d.taOdmeCountTable.rowCount(), 2)
+
+        fld0 = d.taOdmeCountTable.cellWidget(0, 0)
+        cls0 = d.taOdmeCountTable.cellWidget(0, 1)
+        fld1 = d.taOdmeCountTable.cellWidget(1, 0)
+        cls1 = d.taOdmeCountTable.cellWidget(1, 1)
+        self.assertIsInstance(fld0, QgsFieldComboBox)
+        self.assertIsInstance(cls0, QgsCheckableComboBox)
+
+        # Apenas campos numéricos da camada de postos (posto_id string fica fora)
+        fld_items = [fld0.itemText(i) for i in range(fld0.count())]
+        self.assertNotIn('posto_id', fld_items)
+        self.assertIn('cont_leves', fld_items)
+        self.assertIn('cont_pesados', fld_items)
+
+        # Itens iniciais refletem as 3 classes PNT
+        self.assertEqual(
+            [cls0.itemText(i) for i in range(cls0.count())],
+            ['Matriz_L', 'Matriz_P_I', 'Matriz_P_II'],
+        )
+        fld0.setField('cont_leves')
+        cls0.setCheckedItems(['Matriz_L'])
+        fld1.setField('cont_pesados')
+        cls1.setCheckedItems(['Matriz_P_I', 'Matriz_P_II'])
+
+        # Adicionar nova classe preserva marcações existentes e inclui a nova classe
+        d.taClassAdd.click()
+        d.taClassTable.cellWidget(3, 0).setField('Matriz_Extra')
+        self.assertEqual(
+            [cls0.itemText(i) for i in range(cls0.count())],
+            ['Matriz_L', 'Matriz_P_I', 'Matriz_P_II', 'Matriz_Extra'],
+        )
+        self.assertEqual(cls0.checkedItems(), ['Matriz_L'])
+        self.assertEqual(cls1.checkedItems(), ['Matriz_P_I', 'Matriz_P_II'])
+
+        # Remover Matriz_P_II (linha 2) atualiza itens e preserva demais marcações
+        d.taClassTable.setCurrentCell(2, 0)
+        d.taClassRemove.click()
+        self.assertEqual(
+            [cls1.itemText(i) for i in range(cls1.count())],
+            ['Matriz_L', 'Matriz_P_I', 'Matriz_Extra'],
+        )
+        self.assertEqual(cls0.checkedItems(), ['Matriz_L'])
+        self.assertEqual(cls1.checkedItems(), ['Matriz_P_I'])
+
+        # Trocar taCountsCombo preserva campo que existe na nova camada e limpa o ausente
+        d.taCountsCombo.setLayer(posts_b)
+        self.assertIs(fld0.layer(), posts_b)
+        self.assertIs(fld1.layer(), posts_b)
+        self.assertEqual(fld0.currentField(), 'cont_leves')
+        self.assertEqual(fld1.currentField(), '')
+
+        # Importação de classes via _fill_classes_from_import atualiza itens preservando marcações
+        d._fill_classes_from_import(['Matriz_L', 'Matriz_P_II'])
+        self.assertEqual(
+            [cls0.itemText(i) for i in range(cls0.count())],
+            ['Matriz_L', 'Matriz_P_II'],
+        )
+        self.assertEqual(cls0.checkedItems(), ['Matriz_L'])
+        self.assertEqual(cls1.checkedItems(), [])
+
+    def test_validate_odme_count_rows(self):
+        """_validate_odme_count_rows recusa tabela vazia, linha sem campo, campo repetido e linha sem classe; aceita válidas (D3)."""
+        self._multiclass_setup()
+        posts = self._multiclass_counts_layer()
+        d = self.dialog
+        d.taClassPnt.click()
+        d.taCountsCombo.setLayer(posts)
+
+        # Tabela vazia -> None + warning
+        self.assertIsNone(d._validate_odme_count_rows())
+        self.assertEqual(d.last_message[0], 'warning')
+
+        # Linha 1 sem campo -> None + warning citando row 1
+        d.taOdmeCountAdd.click()
+        d.taOdmeCountTable.cellWidget(0, 1).setCheckedItems(['Matriz_L'])
+        self.assertIsNone(d._validate_odme_count_rows())
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('row 1', d.last_message[1])
+
+        # Linha 1 com campo, linha 2 repetindo o mesmo campo -> None + warning citando campo e row 2
+        d.taOdmeCountTable.cellWidget(0, 0).setField('cont_leves')
+        d.taOdmeCountAdd.click()
+        d.taOdmeCountTable.cellWidget(1, 0).setField('cont_leves')
+        d.taOdmeCountTable.cellWidget(1, 1).setCheckedItems(['Matriz_P_I', 'Matriz_P_II'])
+        self.assertIsNone(d._validate_odme_count_rows())
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('cont_leves', d.last_message[1])
+        self.assertIn('row 2', d.last_message[1])
+
+        # Linha 2 com campo distinto mas sem classe marcada -> None + warning citando row 2 e campo
+        d.taOdmeCountTable.cellWidget(1, 0).setField('cont_pesados')
+        d.taOdmeCountTable.cellWidget(1, 1).deselectAllOptions()
+        self.assertIsNone(d._validate_odme_count_rows())
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('row 2', d.last_message[1])
+        self.assertIn('cont_pesados', d.last_message[1])
+
+        # Linhas válidas (incluindo linha agregada e contagem total = todas as classes)
+        d.taOdmeCountTable.cellWidget(1, 1).setCheckedItems(['Matriz_P_I', 'Matriz_P_II'])
+        d.taOdmeCountAdd.click()
+        d.taOdmeCountTable.cellWidget(2, 0).setField('cont_total')
+        d.taOdmeCountTable.cellWidget(2, 1).setCheckedItems(
+            ['Matriz_L', 'Matriz_P_I', 'Matriz_P_II'])
+        validated = d._validate_odme_count_rows()
+        self.assertEqual(
+            validated,
+            [
+                ('cont_leves', ['Matriz_L']),
+                ('cont_pesados', ['Matriz_P_I', 'Matriz_P_II']),
+                ('cont_total', ['Matriz_L', 'Matriz_P_I', 'Matriz_P_II']),
+            ],
+        )
+
+    def test_odme_button_enabling_rule_multiclass(self):
+        """Em multiclasse taRunOdme exige entradas da Alocação + camada de postos + >=1 linha em taOdmeCountTable (sem exigir taCountField) (D3)."""
+        self._multiclass_setup()
+        posts = self._multiclass_counts_layer()
+        d = self.dialog
+        d.taClassPnt.click()
+        d.taCalibAssignCombo.setLayer(None)
+        d.taCountsCombo.setLayer(None)
+        d._update_traffic_tab_state()
+
+        self.assertTrue(d.taRunAssign.isEnabled())
+        self.assertTrue(d.taOdmeClassGroup.isEnabled())
+        self.assertFalse(d.taRunOdme.isEnabled())
+
+        # Postos selecionados sem taCountField e 0 linhas -> ainda desabilitado
+        d.taCountsCombo.setLayer(posts)
+        d.taCountField.setField('')
+        d._update_traffic_tab_state()
+        self.assertFalse(d.taRunOdme.isEnabled())
+
+        # Adiciona 1 linha -> habilita (mesmo sem taCountField e sem taCalibAssignCombo)
+        d.taOdmeCountAdd.click()
+        self.assertTrue(d.taRunOdme.isEnabled())
+
+        # Remove a linha -> desabilita
+        d.taOdmeCountRemove.click()
+        self.assertEqual(d.taOdmeCountTable.rowCount(), 0)
+        self.assertFalse(d.taRunOdme.isEnabled())
+
+        # Com linha, mas sem camada de postos -> desabilita
+        d.taOdmeCountAdd.click()
+        self.assertTrue(d.taRunOdme.isEnabled())
+        d.taCountsCombo.setLayer(None)
+        self.assertFalse(d.taRunOdme.isEnabled())
+
+        # Com camada de postos, mas sem camada de matriz -> desabilita
+        d.taCountsCombo.setLayer(posts)
+        self.assertTrue(d.taRunOdme.isEnabled())
+        d.taMatrixCombo.setLayer(None)
+        self.assertFalse(d.taRunOdme.isEnabled())
+
+    # --- Multiclass ODME and K factor end-to-end (issue #19, D4-D6) ---------
+
+    def _create_multiclass_posts_layer(
+        self, points_and_values, count_fields, crs_auth='EPSG:32614',
+        id_field='posto_id', name='count_posts_mc',
+    ):
+        """Create an in-memory point layer with multiple numeric count columns."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
+
+        field_spec = '&'.join(
+            [f'field={id_field}:string']
+            + [f'field={f}:double' for f in count_fields]
+        )
+        layer = QgsVectorLayer(f'Point?crs={crs_auth}&{field_spec}', name, 'memory')
+        feats = []
+        for pid, (x, y), vals_map in points_and_values:
+            feat = QgsFeature(layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute(id_field, pid)
+            for fname in count_fields:
+                v = vals_map.get(fname)
+                if v is not None:
+                    feat.setAttribute(fname, float(v))
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        layer.updateExtents()
+        return layer
+
+    def _setup_sioux_falls_multiclass_odme(
+        self,
+        class_defs,
+        count_defs,
+        seed_scale=0.7,
+        unit='hora',
+        k_val=None,
+        count_scale=1.0,
+        null_first_post_field=None,
+    ):
+        """Prepare Sioux Falls multiclass ODME inputs and reference counts.
+
+        Args:
+            class_defs: list of (field_name, ucp, heavy, share_of_ref_trips).
+            count_defs: list of (count_field, [class_names]).
+            seed_scale: multiplier applied to the reference OD matrix.
+            unit: 'hora' or 'dia'.
+            k_val: K factor when unit == 'dia'.
+            count_scale: multiplier from peak-hour model flow to count values.
+            null_first_post_field: optional count_field left NULL on post 0.
+
+        Returns:
+            dict with layers, reference/seed rows, and expected post counts.
+        """
+        from qgis.core import QgsProject
+        from desire_lines.traffic import counts, multiclass, outputs
+        from test import sioux_falls
+
+        sioux_falls.init_processing()
+        project = QgsProject.instance()
+
+        sf_roads = sioux_falls.road_layer('EPSG:32614', tntp_attrs=True)
+        sf_cents = self._create_sioux_falls_centroids_layer('EPSG:32614')
+        ref_trips = sioux_falls.load_trips()
+
+        # When unit is daily, scale input OD demands by 1/K so K * daily == ref_trips
+        input_scale = (1.0 / k_val) if (unit == 'dia' and k_val) else 1.0
+        class_names = [c[0] for c in class_defs]
+        ref_linhas = [
+            (
+                o,
+                d,
+                {name: dem * share * input_scale for name, _u, _h, share in class_defs},
+            )
+            for o, d, dem in ref_trips
+        ]
+        seed_linhas = [
+            (
+                o,
+                d,
+                {
+                    name: dem * share * input_scale * seed_scale
+                    for name, _u, _h, share in class_defs
+                },
+            )
+            for o, d, dem in ref_trips
+        ]
+        ref_matrix = self.dialog._build_class_matrix_layer(
+            ref_linhas, class_names, layer_name='sf_ref_mc'
+        )
+        seed_matrix = self.dialog._build_class_matrix_layer(
+            seed_linhas, class_names, layer_name='sf_seed_mc'
+        )
+        base_layers = [sf_roads, sf_cents, ref_matrix, seed_matrix]
+        project.addMapLayers(base_layers)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in base_layers]))
+
+        d = self.dialog
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(sf_roads)
+        d.taCentroidsCombo.setLayer(sf_cents)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(ref_matrix)
+        d.taOriginField.setField('Origem')
+        d.taDestField.setField('Destino')
+        d.taMethod.setCurrentIndex(0)  # AoN
+
+        d.taClassTable.setRowCount(0)
+        for name, ucp, heavy, _share in class_defs:
+            d._add_class_row(name, '{:g}'.format(ucp), heavy)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData(unit))
+        if k_val is not None:
+            d.taPeakFactorK.setValue(k_val)
+
+        specs = d._validate_class_inputs()
+        self.assertIsNotNone(specs)
+        g_ref, arcs_ref, _zn_ref, classes_ref, _unm = d._prepare_assignment(
+            class_specs=specs
+        )
+        if unit == 'dia' and k_val:
+            classes_ref = multiclass.aplicar_fator_k(classes_ref, k_val)
+        flows_ref, _, stats_ref = multiclass.assign_multiclasse(
+            g_ref, arcs=arcs_ref, classes=classes_ref, method='aon'
+        )
+        ref_assign_layer = outputs.flows_to_layer(
+            arcs_ref, flows_ref, stats=stats_ref, crs=d.traffic_crs
+        )
+
+        # Pick ~10 distinct link midpoints with positive total volume
+        cand_points = []
+        seen_midpoints = set()
+        for feat in ref_assign_layer.getFeatures():
+            if (feat['volume'] or 0.0) <= 0.0:
+                continue
+            geom = feat.geometry()
+            mid = geom.interpolate(geom.length() * 0.5).asPoint()
+            key = (round(mid.x(), 1), round(mid.y(), 1))
+            if key in seen_midpoints:
+                continue
+            seen_midpoints.add(key)
+            cand_points.append((mid.x(), mid.y()))
+        step = max(1, len(cand_points) // 10)
+        chosen_pts = cand_points[::step][:10]
+        self.assertEqual(len(chosen_pts), 10)
+
+        probe_layer = self._create_posts_layer(
+            [(f'P{i+1}', pt, 1.0) for i, pt in enumerate(chosen_pts)],
+            crs_auth=d.traffic_crs.authid(),
+        )
+        ref_matched, _ = counts.casar_postos(
+            assign_layer=ref_assign_layer,
+            posts_layer=probe_layer,
+            count_field='contagem',
+            id_field='posto_id',
+            max_dist_m=200.0,
+            fator=1.0,
+            transform_context=project.transformContext(),
+        )
+        arc_idx_by_id = {str(arc.arc_id): idx for idx, arc in enumerate(arcs_ref)}
+        fluxos_ref_cls = stats_ref['fluxos_classe']
+
+        posts_rows = []
+        for i, r in enumerate(ref_matched):
+            if r['faixa'] == 'sem_link':
+                continue
+            indices = {
+                arc_idx_by_id[aid]
+                for aid in (r.get('arc_ids') or [])
+                if aid in arc_idx_by_id
+            }
+            if not indices:
+                continue
+            vals = {}
+            for count_field, row_classes in count_defs:
+                vol = sum(
+                    fluxos_ref_cls[cname][idx]
+                    for cname in row_classes
+                    for idx in indices
+                )
+                vals[count_field] = vol * count_scale
+            if any(v > 0.0 for v in vals.values()):
+                posts_rows.append((r['posto'], chosen_pts[i], vals))
+        self.assertGreaterEqual(len(posts_rows), 8)
+        if null_first_post_field is not None:
+            posts_rows[0][2][null_first_post_field] = None
+
+        count_fields = [cf for cf, _cls in count_defs]
+        posts_layer = self._create_multiclass_posts_layer(
+            posts_rows, count_fields, crs_auth=d.traffic_crs.authid()
+        )
+        project.addMapLayers([posts_layer])
+        self.addCleanup(lambda: project.removeMapLayers([posts_layer.id()]))
+
+        # Switch panel to seed matrix and configure counts-by-class table
+        d.taMatrixCombo.setLayer(seed_matrix)
+        d.taOriginField.setField('Origem')
+        d.taDestField.setField('Destino')
+        d.taCountsCombo.setLayer(posts_layer)
+        d.taPostIdField.setField('posto_id')
+        d.taOdmeCountTable.setRowCount(0)
+        for count_field, row_classes in count_defs:
+            d._add_odme_count_row(count_field, row_classes)
+        d.taOdmeOuterIter.setValue(5)
+        d.taOdmeInnerIter.setValue(10)
+        d._update_traffic_tab_state()
+
+        return {
+            'ref_linhas': ref_linhas,
+            'seed_linhas': seed_linhas,
+            'posts_rows': posts_rows,
+            'posts_layer': posts_layer,
+            'seed_matrix': seed_matrix,
+        }
+
+    def test_odme_sioux_falls_multiclass_two_classes_and_reload(self):
+        """2 classes (UCP 1 e 2) em Sioux Falls: alocacao_odme, matriz_od_odme_classes, GEH por linha, %RMSE cai e recarga funciona (D4, D6)."""
+        from qgis.core import (
+            Qgis,
+            QgsCategorizedSymbolRenderer,
+            QgsProject,
+            QgsVectorLayer,
+        )
+        from desire_lines.traffic import calibration
+
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_mc.gpkg'))
+
+        class_defs = [
+            ('Leves', 1.0, False, 0.8),
+            ('Pesados', 2.0, True, 0.2),
+        ]
+        count_defs = [
+            ('cont_leves', ['Leves']),
+            ('cont_pesados', ['Pesados']),
+        ]
+        fx = self._setup_sioux_falls_multiclass_odme(
+            class_defs, count_defs, seed_scale=0.7, unit='hora', count_scale=1.0
+        )
+        self.dialog.taCalibFactor.setValue(1.0)
+        self.assertTrue(self.dialog.taRunOdme.isEnabled())
+
+        project = QgsProject.instance()
+        added_layers = {}
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            project.addMapLayers([lyr])
+            self.addCleanup(lambda lid=lyr.id(): project.removeMapLayers([lid]))
+            added_layers[name] = lyr
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_odme()
+
+        # Camadas esperadas: alocacao_odme, matriz_od_odme_classes e 1 GEH por linha
+        self.assertIn('alocacao_odme', added_layers)
+        self.assertIn('matriz_od_odme_classes', added_layers)
+        self.assertIn('calibracao_geh_odme_cont_leves', added_layers)
+        self.assertIn('calibracao_geh_odme_cont_pesados', added_layers)
+
+        aloc = added_layers['alocacao_odme']
+        mat = added_layers['matriz_od_odme_classes']
+        self.assertTrue(aloc.isValid())
+        self.assertTrue(mat.isValid())
+        self.assertEqual(self.dialog.taCalibAssignCombo.currentLayer(), aloc)
+        aloc_fields = [f.name() for f in aloc.fields()]
+        for col in ('vol_leves', 'vol_pesados', 'volume_ucp', 'pct_pesados_mod'):
+            self.assertIn(col, aloc_fields)
+
+        no_geom = Qgis.GeometryType.Null if hasattr(Qgis, 'GeometryType') else 4
+        self.assertEqual(mat.geometryType(), no_geom)
+        mat_fields = [f.name() for f in mat.fields()]
+        for col in ('Origem', 'Destino', 'Leves', 'Pesados'):
+            self.assertIn(col, mat_fields)
+        self.assertEqual(mat.featureCount(), len(fx['seed_linhas']))
+
+        # Totais por classe sobem em relação à semente 0.7x
+        for cname in ('Leves', 'Pesados'):
+            seed_tot = sum(vals[cname] for _o, _d, vals in fx['seed_linhas'])
+            est_tot = sum(float(f[cname]) for f in mat.getFeatures())
+            self.assertGreater(est_tot, seed_tot)
+
+        # %RMSE por linha cai a partir de 30% (semente = 0.7 * referência)
+        for tname in ('calibracao_geh_odme_cont_leves', 'calibracao_geh_odme_cont_pesados'):
+            geh_lyr = added_layers[tname]
+            self.assertTrue(geh_lyr.isValid())
+            self.assertIsInstance(geh_lyr.renderer(), QgsCategorizedSymbolRenderer)
+            res = calibration.resumo([
+                {
+                    'contagem': float(f['contagem']),
+                    'modelado': float(f['modelado']),
+                    'geh': f['geh'],
+                    'faixa': f['faixa'],
+                }
+                for f in geh_lyr.getFeatures()
+            ])
+            self.assertIsNotNone(res['rmse_pct'])
+            self.assertLess(res['rmse_pct'], 15.0)
+
+        # Mensagem success/warning com antes -> depois por linha e total
+        level, msg = self.dialog.last_message
+        self.assertIn(level, ('success', 'warning'))
+        self.assertIn('cont_leves (Leves): %RMSE', msg)
+        self.assertIn('cont_pesados (Pesados): %RMSE', msg)
+        self.assertIn('total: %RMSE', msg)
+        self.assertIn('→', msg)
+        self.assertIn('DNIT criterion:', msg)
+
+        # Recarregar matriz_od_odme_classes no taMatrixCombo e rodar run_assignment multiclasse
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_mc_reload.gpkg'))
+        self.dialog.taMatrixCombo.setLayer(mat)
+        self.dialog.taOriginField.setField('Origem')
+        self.dialog.taDestField.setField('Destino')
+        self.dialog._update_traffic_tab_state()
+        self.assertEqual(
+            [s['field'] for s in self.dialog._class_specs()],
+            ['Leves', 'Pesados'],
+        )
+        self.assertTrue(self.dialog.taRunAssign.isEnabled())
+
+        added_layers.clear()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_assignment()
+
+        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
+        self.assertIn('alocacao_aon', added_layers)
+        reloaded_aloc = added_layers['alocacao_aon']
+        self.assertTrue(reloaded_aloc.isValid())
+        self.assertIn('vol_leves', [f.name() for f in reloaded_aloc.fields()])
+        self.assertIn('vol_pesados', [f.name() for f in reloaded_aloc.fields()])
+
+    def test_odme_sioux_falls_multiclass_aggregated_row_and_null_post(self):
+        """Linha agregada (P_I + P_II) fecha com a contagem e posto nulo num campo é pulado sem erro (D4, D6)."""
+        from qgis.core import QgsProject, QgsVectorLayer
+        from desire_lines.traffic import calibration
+
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_agg.gpkg'))
+
+        class_defs = [
+            ('Leves', 1.0, False, 0.65),
+            ('P_I', 2.0, True, 0.20),
+            ('P_II', 2.0, True, 0.15),
+        ]
+        count_defs = [
+            ('cont_leves', ['Leves']),
+            ('cont_pesados', ['P_I', 'P_II']),
+        ]
+        fx = self._setup_sioux_falls_multiclass_odme(
+            class_defs,
+            count_defs,
+            seed_scale=0.7,
+            unit='hora',
+            count_scale=1.0,
+            null_first_post_field='cont_leves',
+        )
+        self.dialog.taCalibFactor.setValue(1.0)
+
+        project = QgsProject.instance()
+        added_layers = {}
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            project.addMapLayers([lyr])
+            self.addCleanup(lambda lid=lyr.id(): project.removeMapLayers([lid]))
+            added_layers[name] = lyr
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_odme()
+
+        level, msg = self.dialog.last_message
+        self.assertIn(level, ('success', 'warning'), msg)
+        self.assertIn('cont_pesados (P_I+P_II): %RMSE', msg)
+
+        geh_leves = added_layers['calibracao_geh_odme_cont_leves']
+        geh_pesados = added_layers['calibracao_geh_odme_cont_pesados']
+        # Posto 0 tinha cont_leves=NULL: 1 feição a menos na camada de leves
+        self.assertEqual(geh_leves.featureCount(), len(fx['posts_rows']) - 1)
+        self.assertEqual(geh_pesados.featureCount(), len(fx['posts_rows']))
+
+        res_pesados = calibration.resumo([
+            {
+                'contagem': float(f['contagem']),
+                'modelado': float(f['modelado']),
+                'geh': f['geh'],
+                'faixa': f['faixa'],
+            }
+            for f in geh_pesados.getFeatures()
+        ])
+        self.assertIsNotNone(res_pesados['rmse_pct'])
+        self.assertLess(res_pesados['rmse_pct'], 15.0)
+
+    def test_odme_sioux_falls_multiclass_daily_unit_k_and_factor_warning(self):
+        """veh/dia com K=0.1 e fator=1/K devolve matriz em veh/dia e cita unidade/K/fator; com fator=1 emite aviso D5."""
+        from qgis.core import QgsProject, QgsVectorLayer
+
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_dia.gpkg'))
+
+        class_defs = [
+            ('Leves', 1.0, False, 0.8),
+            ('Pesados', 2.0, True, 0.2),
+        ]
+        count_defs = [
+            ('cont_leves', ['Leves']),
+            ('cont_pesados', ['Pesados']),
+        ]
+        k_val = 0.1
+        fx = self._setup_sioux_falls_multiclass_odme(
+            class_defs,
+            count_defs,
+            seed_scale=0.7,
+            unit='dia',
+            k_val=k_val,
+            count_scale=1.0 / k_val,  # contagens diárias = fluxo hora-pico * (1/K)
+        )
+        self.dialog.taCalibFactor.setValue(1.0 / k_val)  # 10.0
+
+        project = QgsProject.instance()
+        added_layers = {}
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            project.addMapLayers([lyr])
+            self.addCleanup(lambda lid=lyr.id(): project.removeMapLayers([lid]))
+            added_layers[name] = lyr
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_odme()
+
+        level, msg = self.dialog.last_message
+        self.assertIn(level, ('success', 'warning'), msg)
+        self.assertIn('veh/day (AADT)', msg)
+        self.assertIn('K = 0.1', msg)
+        self.assertIn('factor = 10', msg)
+        self.assertNotIn('for daily counts use 1/K', msg)
+
+        mat = added_layers['matriz_od_odme_classes']
+        for cname in ('Leves', 'Pesados'):
+            ref_tot = sum(vals[cname] for _o, _d, vals in fx['ref_linhas'])
+            seed_tot = sum(vals[cname] for _o, _d, vals in fx['seed_linhas'])
+            est_tot = sum(float(f[cname]) for f in mat.getFeatures())
+            # Mesma ordem de grandeza da entrada diária (próximo da referência diária, > semente)
+            self.assertGreater(est_tot, seed_tot)
+            self.assertLess(abs(est_tot - ref_tot) / ref_tot, 0.25)
+
+        # Com fator = 1 e unidade veh/dia: não bloqueia e traz o aviso de D5
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_dia_f1.gpkg'))
+        self.dialog.taCalibFactor.setValue(1.0)
+        added_layers.clear()
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_odme()
+
+        level_f1, msg_f1 = self.dialog.last_message
+        self.assertIn(level_f1, ('success', 'warning'), msg_f1)
+        self.assertIn('veh/day (AADT)', msg_f1)
+        self.assertIn('K = 0.1', msg_f1)
+        self.assertIn('factor = 1', msg_f1)
+        self.assertIn(
+            'counts compared as peak-hour volumes (factor 1); '
+            'for daily counts use 1/K = 10',
+            msg_f1,
+        )
+
+    def test_odme_single_class_daily_unit_k_and_factor_warning(self):
+        """Classe única com veh/dia e K=0.1: saída em veh/dia, nota K/fator e aviso D5 com fator=1."""
+        from qgis.core import QgsProject, QgsVectorLayer
+        from desire_lines.traffic import assignment, counts, outputs
+        from test import sioux_falls
+
+        sioux_falls.init_processing()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_sc_dia.gpkg'))
+
+        k_val = 0.1
+        sf_roads = sioux_falls.road_layer('EPSG:32614', tntp_attrs=True)
+        sf_cents = self._create_sioux_falls_centroids_layer('EPSG:32614')
+        ref_trips_h = sioux_falls.load_trips()
+        ref_trips_d = [(o, d, dem / k_val) for o, d, dem in ref_trips_h]
+        seed_trips_d = [(o, d, dem * 0.7) for o, d, dem in ref_trips_d]
+        fields = ('zona_orig', 'zona_dest', 'viagens_d')
+        ref_matrix = self._create_od_matrix_layer(ref_trips_h, fields=fields)
+        seed_matrix = self._create_od_matrix_layer(seed_trips_d, fields=fields)
+
+        project = QgsProject.instance()
+        base_layers = [sf_roads, sf_cents, ref_matrix, seed_matrix]
+        project.addMapLayers(base_layers)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in base_layers]))
+
+        d = self.dialog
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(sf_roads)
+        d.taCentroidsCombo.setLayer(sf_cents)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(ref_matrix)
+        d.taOriginField.setField('zona_orig')
+        d.taDestField.setField('zona_dest')
+        d.taValueField.setField('viagens_d')
+        d.taMethod.setCurrentIndex(0)  # AoN
+
+        g_ref, arcs_ref, _zn, od_ref, _unm = d._prepare_assignment()
+        flows_ref, _, stats_ref = assignment.assign(g_ref, arcs_ref, od_ref, method='aon')
+        ref_assign_layer = outputs.flows_to_layer(
+            arcs_ref, flows_ref, stats=stats_ref, crs=d.traffic_crs
+        )
+
+        cand_points = []
+        seen = set()
+        for feat in ref_assign_layer.getFeatures():
+            if (feat['volume'] or 0.0) <= 0.0:
+                continue
+            geom = feat.geometry()
+            mid = geom.interpolate(geom.length() * 0.5).asPoint()
+            key = (round(mid.x(), 1), round(mid.y(), 1))
+            if key in seen:
+                continue
+            seen.add(key)
+            cand_points.append((mid.x(), mid.y()))
+        step = max(1, len(cand_points) // 10)
+        chosen_pts = cand_points[::step][:10]
+
+        probe_layer = self._create_posts_layer(
+            [(f'P{i+1}', pt, 1.0) for i, pt in enumerate(chosen_pts)],
+            crs_auth=d.traffic_crs.authid(),
+        )
+        ref_matched, _ = counts.casar_postos(
+            assign_layer=ref_assign_layer,
+            posts_layer=probe_layer,
+            count_field='contagem',
+            id_field='posto_id',
+            max_dist_m=200.0,
+            fator=1.0,
+            transform_context=project.transformContext(),
+        )
+        posts_daily = self._create_posts_layer(
+            [
+                (r['posto'], chosen_pts[i], r['modelado'] / k_val)
+                for i, r in enumerate(ref_matched)
+                if r['faixa'] != 'sem_link' and r['modelado'] > 0.0
+            ],
+            crs_auth=d.traffic_crs.authid(),
+        )
+        project.addMapLayers([posts_daily])
+        self.addCleanup(lambda: project.removeMapLayers([posts_daily.id()]))
+
+        d.taMatrixCombo.setLayer(seed_matrix)
+        d.taOriginField.setField('zona_orig')
+        d.taDestField.setField('zona_dest')
+        d.taValueField.setField('viagens_d')
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(k_val)
+        d.taCountsCombo.setLayer(posts_daily)
+        d.taCountField.setField('contagem')
+        d.taPostIdField.setField('posto_id')
+        d.taCalibFactor.setValue(1.0 / k_val)
+        d.taOdmeOuterIter.setValue(5)
+        d.taOdmeInnerIter.setValue(10)
+
+        added_layers = {}
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            project.addMapLayers([lyr])
+            self.addCleanup(lambda lid=lyr.id(): project.removeMapLayers([lid]))
+            added_layers[name] = lyr
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.run_odme()
+
+        level, msg = d.last_message
+        self.assertIn(level, ('success', 'warning'), msg)
+        self.assertIn('veh/day (AADT)', msg)
+        self.assertIn('K = 0.1', msg)
+        self.assertIn('factor = 10', msg)
+        self.assertNotIn('for daily counts use 1/K', msg)
+
+        mat = added_layers['matriz_od_odme']
+        ref_tot = sum(dem for _o, _d, dem in ref_trips_d)
+        seed_tot = sum(dem for _o, _d, dem in seed_trips_d)
+        est_tot = sum(float(f['viagens_d']) for f in mat.getFeatures())
+        self.assertGreater(est_tot, seed_tot)
+        self.assertLess(abs(est_tot - ref_tot) / ref_tot, 0.25)
+
+        # Fator = 1 com unidade veh/dia -> aviso de D5
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_sc_dia_f1.gpkg'))
+        d.taCalibFactor.setValue(1.0)
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.run_odme()
+
+        level_f1, msg_f1 = d.last_message
+        self.assertIn(level_f1, ('success', 'warning'), msg_f1)
+        self.assertIn(
+            'counts compared as peak-hour volumes (factor 1); '
+            'for daily counts use 1/K = 10',
+            msg_f1,
+        )
 
     # --- Scenarios (issue #2) ------------------------------------------
 

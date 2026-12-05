@@ -5,6 +5,10 @@ Versão em português: [docs/changelog.md](docs/changelog.md).
 
 <!-- WARNING: This file is generated automatically by scripts/build_changelog_page.py from desire_lines/metadata.txt. DO NOT EDIT DIRECTLY. -->
 
+## 0.12.0
+
+- Calibration tab: multiclass ODME — with demand classes, the "Estimate OD matrix (ODME)" button adjusts every class to per-class counts (one row per count field, with the classes it covers, e.g. heavy = P_I + P_II; a total count is a row with all classes), re-assigning in multiclass PCE equilibrium. Writes table matriz_od_odme_classes, layer alocacao_odme and one GEH layer per count field, reporting %RMSE before and after per count field and in total. ODME now also accepts a veh/day matrix: it runs on K × demand and writes the result back in veh/day.
+
 ## 0.11.0
 
 - Assignment tab: new "Assignment parameters" group with BPR alpha/beta, informed capacity, free-flow time and one-way (moved from the Capacity tab) and free-flow speed (FFS), which is now shown in both tabs and kept in sync. Values, field mapping and "Fix" behave as before.

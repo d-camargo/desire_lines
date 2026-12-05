@@ -278,7 +278,7 @@ A camada de pontos `calibracao_geh` é configurada automaticamente com um render
 
 ## 8. Estimação da Matriz OD — ODME (Aba 4 — matriz_od_odme e alocacao_odme)
 
-Geradas pelo botão **Estimar matriz OD (ODME)** (*Estimate OD matrix (ODME)*) na aba Calibração. Ver o [guia](../guias/alocacao-rodovias.md#estimacao-da-matriz-od-odme) e o [método](metodos.md#75-estimacao-da-matriz-od-por-contagens-odme).
+Geradas pelo botão **Estimar matriz OD (ODME)** (*Estimate OD matrix (ODME)*) na aba Calibração. Ver o [guia](../guias/alocacao-rodovias.md#estimacao-da-matriz-od-odme) e o [método](metodos.md#75-estimacao-da-matriz-od-por-contagens-odme). No modo multiclasse (contagens por classe) o botão grava também a tabela `matriz_od_odme_classes` e as camadas `calibracao_geh_odme_<campo>`; ver [guia](../guias/alocacao-rodovias.md#contagens-por-classe-odme-multiclasse) e [método](metodos.md#multiclasse).
 
 ### Tabela `matriz_od_odme`
 
@@ -296,3 +296,26 @@ Por manter os nomes dos campos, a tabela pode ser selecionada diretamente como m
 ### Camada `alocacao_odme`
 
 Alocação com a matriz estimada: mesma geometria (`LineString`), mesmos campos e mesmo estilo graduado por `vc` da [seção 5](#5-camada-de-alocacao-em-rodovias-reais-aba-4-aon-msa-fw). O campo `metodo` registra o método de alocação usado.
+
+Em multiclasse, `alocacao_odme` tem os campos da [alocação multiclasse](#campos-da-alocacao-multiclasse): `vol_<classe>` (uma coluna por classe), `volume_ucp`, `pct_pesados_mod` e `volume` (total em veículos). Os volumes são de **hora de pico** (veíc/h), mesmo quando a matriz é veíc/dia. Ela é selecionada automaticamente no combo *Camada de alocação* da aba Calibração.
+
+### Tabela `matriz_od_odme_classes`
+
+* **Tipo de Geometria:** nenhuma (tabela), gravada no GeoPackage de saída. Mesmo formato de `matriz_od_classes`.
+* **Linhas:** apenas os pares casados; linhas ignoradas são contadas na mensagem.
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `Origem` | Copiado da camada de entrada | Id da zona de origem. |
+| `Destino` | Copiado da camada de entrada | Id da zona de destino. |
+| `<classe>` (uma coluna por classe) | Decimal (`Double`) | Demanda estimada da classe, com o **mesmo nome** do campo da classe (por exemplo `Matriz_L`), na unidade da matriz de entrada (dividida por K se veíc/dia). |
+
+Para reutilizar: na aba Alocação, selecione a tabela no combo de matriz OD, com Origem = `Origem` e Destino = `Destino`, mantenha as linhas da tabela de classes (mesmos nomes de campo) e clique em **Alocar**.
+
+### Camadas `calibracao_geh_odme_<campo>`
+
+Uma camada de pontos por linha da tabela *Contagens por classe*, com os **mesmos campos e o mesmo estilo GEH** da [seção 7](#7-camada-de-calibracao-com-contagens-geh-aba-4-calibracao_geh). `<campo>` é o *slug* do nome do campo de contagem: minúsculas, sem acentos, todo caractere fora de `[a-z0-9]` vira `_`, sem `_` repetido ou nas pontas, no máximo 30 caracteres; se ficar vazio, usa `contagem`; colisões ganham `_2`, `_3`. Exemplo: `calibracao_geh_odme_cont_pesados`.
+
+* `contagem`: a contagem daquele campo.
+* `modelado`: volume da observação após o ODME (soma das classes da linha nos arcos do posto, nos dois sentidos) × fator.
+* Postos sem trecho aparecem com `faixa = 'sem_link'`, `geh` nulo e `modelado` 0.

@@ -315,8 +315,8 @@ The final message reports the classes, the number of pairs, the **total per clas
 
 **Result.** The assignment layer gains `vol_<class>` (vehicles, one column per class), `volume_ucp` and `pct_pesados_mod`; `volume` becomes the total in **vehicles** and `vc` uses `volume_ucp` ÷ capacity (see [output fields](../referencia/campos-de-saida.md)). GEH calibration keeps working, because it uses the `volume` field (vehicles).
 
-!!! note "ODME only with a single class"
-    The **Estimate OD matrix (ODME)** button warns and does not run with the class table filled in, nor with the veh/day unit (ODME works on a peak-hour matrix). Empty the table and use the *Demand* field to estimate the matrix.
+!!! note "ODME with the class table"
+    The **Estimate OD matrix (ODME)** button works with the class table filled in: in that case use the *Counts by class (multiclass ODME)* group in the Calibration tab (see [Counts by class](#counts-by-class-multiclass-odme)). ODME also accepts the veh/day unit, with factor K (the estimated matrix comes back in the input unit).
 
 Model details: [Multiclass assignment and factor K](../referencia/metodos.md#9-multiclass-assignment-and-factor-k).
 
@@ -395,7 +395,7 @@ The *OD matrix estimation (ODME)* group and the **Estimate OD matrix (ODME)** bu
 | *Outer iterations (re-assignment)* | 1–50 | 5 | How many times the matrix is re-assigned on the network. |
 | *Gradient iterations per assignment* | 1–100 | 10 | Gradient steps with fixed paths, between two assignments. |
 
-* **Model → count factor (D3)**: ODME works in model units. The target of each post is `count / factor`, so the estimated matrix **stays in the same unit as the input matrix**. The GEH in the report still compares modeled × factor against the count. With factor = 1 the factor is transparent; it must be > 0.
+* **Model → count factor (D3)**: ODME works in model units. The target of each post is `count / factor`, so the estimated matrix **stays in the same unit as the input matrix**. The GEH in the report still compares modeled × factor against the count. With factor = 1 the factor is transparent; it must be > 0. With the matrix in **veh/day**, factor K is applied on input (the assignment runs in peak hour), the estimated matrix is written back divided by K, and the final message states unit, K and factor (`matrix unit: veh/day (AADT), K = …, factor = …`). For daily counts (AADT) use factor = 1/K (K = 0.10 → factor 10); with veh/day and factor = 1 the message adds the (non-blocking) warning `counts compared as peak-hour volumes (factor 1); for daily counts use 1/K = …`.
 * **Excluded posts**: `sem_link` posts, or posts whose arcs are not in the current graph, are left out and counted in the message.
 * **Outputs**, in the output GeoPackage:
     * layer **`alocacao_odme`**: assignment with the estimated matrix, with the same fields and style as `alocacao_aon`/`msa`/`fw`; it is auto-selected in the Calibration tab's *Assignment layer* combo;
@@ -406,6 +406,32 @@ The *OD matrix estimation (ODME)* group and the **Estimate OD matrix (ODME)** bu
 
 !!! warning "ODME fits the matrix to the counts"
     Bad or inconsistent counts can distort the structure of the original matrix. Always check total trips and the largest variations before adopting the estimated matrix.
+
+### Counts by class (multiclass ODME)
+
+The *Counts by class (multiclass ODME)* group sits below the ODME group and fits **one matrix per class** to counts by class. Method: [multiclass ODME](../referencia/metodos.en.md#multiclass).
+
+* **When it is enabled**: only in multiclass mode (Assignment-tab class table filled in). In single-class mode ODME keeps using the *Count field*. The **Estimate OD matrix (ODME)** button is enabled when the Assignment-tab inputs are ready, there is a count posts layer and **at least one row** in the table.
+* **How to fill it in**: the table has the columns *Count field* (numeric field of the count posts layer) and *Classes* (checkable combo listing the class names from the Assignment tab's class table, i.e. the matrix field names). Use **Add count field** and **Remove**. One row per count field; tick the classes the count covers. **The aggregation is never deduced.**
+
+PNT example (classes `Matriz_L`, `Matriz_P_I`, `Matriz_P_II`):
+
+| Count field | Ticked classes |
+|---|---|
+| `cont_leves` | `Matriz_L` |
+| `cont_pesados` | `Matriz_P_I` + `Matriz_P_II` |
+| `cont_total` (optional) | all three |
+
+* **Total row**: it is just a row with all classes ticked. **Beware of double counting:** a post with both a classified count and a total count yields two observations and counts twice; use the total row only where there is no classification.
+* **Null values**: a post with a null value in a row's field simply produces no observation for that row (logged in the Message Log as `post(s) without a valid value`; not an error).
+* **Validation**: the button refuses an empty table, a row without a field, a repeated field, and a row with no class ticked (the message names the row).
+* **Unit veh/day**: with the matrix in veh/day, K is applied on input and the estimated matrix comes back divided by K. For daily counts (AADT) use factor = 1/K (K = 0.10 → factor 10). In the PNT case, with AADT: unit veh/day, K = 0.10, factor 10.
+* **Outputs**, in the output GeoPackage (fields in [Output fields, section 8](../referencia/campos-de-saida.en.md#8-od-matrix-estimation-odme-tab-4-matriz_od_odme-and-alocacao_odme)):
+    * table **`matriz_od_odme_classes`**: `Origem`, `Destino` and one column per class, in the input matrix unit;
+    * multiclass layer **`alocacao_odme`** (`vol_<class>`, `volume_ucp`, `pct_pesados_mod`, `volume`; see [Multiclass assignment fields](../referencia/campos-de-saida.en.md#multiclass-assignment-fields)), in peak hour (veh/h) even with a veh/day matrix; it is auto-selected in the *Assignment layer* combo;
+    * one point layer **`calibracao_geh_odme_<field>`** per table row (for example `calibracao_geh_odme_cont_pesados`).
+* **Final message**: `ODME (METHOD, multiclass): n observation(s) in N outer iteration(s) — <field> (<classes joined by +>): %RMSE before → after · A x% → y%; … — total: %RMSE … · A … · A+B … — trips: <class>: T0 → T1 (+d%), … — DNIT criterion: met/not met; <unit/K/factor notes>; posts without link; ignored matrix rows`. Green if the DNIT criterion **on the total** is met, yellow otherwise. The **Calibrate** button still compares only the total `volume`.
+* **How to reuse the matrix**: select `matriz_od_odme_classes` in the Assignment tab's OD matrix combo, with Origin = `Origem` and Destination = `Destino`, keep the class-table rows (the field names are the same) and click **Assign**.
 
 ## Scenario comparison
 
@@ -438,7 +464,7 @@ The two layers must be different and carry the assignment-layer fields; otherwis
 ## The result
 
 All layers are saved in the file configured in **Output GeoPackage**:
-the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`**, the **`alocacao_odme`** layer and the **`matriz_od_odme`** table (generated via the *Estimate OD matrix (ODME)* button), the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
+the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`**, the **`alocacao_odme`** layer, the **`matriz_od_odme`** table (or, in multiclass, the **`matriz_od_odme_classes`** table and the **`calibracao_geh_odme_<field>`** layers, one per count), generated via the *Estimate OD matrix (ODME)* button, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
 
 The arc layers are styled by **`vc`** in fixed classes from A to F (green up to
 0.35; thick purple above 1.00). Main assignment fields:

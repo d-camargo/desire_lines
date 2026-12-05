@@ -243,8 +243,8 @@ A mensagem final informa as classes, o número de pares, o **total por classe** 
 
 **Resultado.** A camada de alocação ganha `vol_<classe>` (veículos, uma coluna por classe), `volume_ucp` e `pct_pesados_mod`; `volume` passa a ser o total em **veículos** e `vc` usa `volume_ucp` ÷ capacidade (ver [campos de saída](../referencia/campos-de-saida.md)). A calibração GEH continua funcionando, porque usa o campo `volume` (veículos).
 
-!!! note "ODME só em classe única"
-    O botão **Estimar matriz OD (ODME)** avisa e não roda com a tabela de classes preenchida, nem com a unidade veíc/dia (o ODME trabalha com matriz de hora de pico). Esvazie a tabela e use o campo *Demanda* para estimar a matriz.
+!!! note "ODME com a tabela de classes"
+    O botão **Estimar matriz OD (ODME)** funciona com a tabela de classes preenchida: nesse caso use o grupo *Contagens por classe (ODME multiclasse)* da aba Calibração (ver [Contagens por classe](#contagens-por-classe-odme-multiclasse)). O ODME também aceita a unidade veíc/dia, com o fator K (a matriz estimada volta na unidade de entrada).
 
 Detalhes do modelo: [Alocação multiclasse e fator K](../referencia/metodos.md#9-alocacao-multiclasse-e-fator-k).
 
@@ -321,7 +321,7 @@ O grupo *Estimação da matriz OD (ODME)* ("OD matrix estimation (ODME)") e o bo
 | *Iterações externas (realocação)* ("Outer iterations (re-assignment)") | 1–50 | 5 | Quantas vezes a matriz é realocada na rede. |
 | *Iterações de gradiente por alocação* ("Gradient iterations per assignment") | 1–100 | 10 | Passos de gradiente com os caminhos fixos, entre duas alocações. |
 
-* **Fator modelo → contagem (D3)**: o ODME trabalha em unidades do modelo. A meta de cada posto é `contagem / fator`, de modo que a matriz estimada **permanece na mesma unidade da matriz de entrada**. O GEH do relatório continua comparando modelado × fator com a contagem. Com fator = 1 o fator é transparente; ele precisa ser > 0.
+* **Fator modelo → contagem (D3)**: o ODME trabalha em unidades do modelo. A meta de cada posto é `contagem / fator`, de modo que a matriz estimada **permanece na mesma unidade da matriz de entrada**. O GEH do relatório continua comparando modelado × fator com a contagem. Com fator = 1 o fator é transparente; ele precisa ser > 0. Com a matriz em **veíc/dia**, o fator K é aplicado na entrada (a alocação roda em hora de pico), a matriz estimada é gravada de volta dividida por K e a mensagem final declara unidade, K e fator (`unidade da matriz: veíc/dia (VMDa), K = …, fator = …`). Para contagens diárias (VMDa) use fator = 1/K (K = 0,10 → fator 10); com veíc/dia e fator = 1 a mensagem acrescenta o aviso (não bloqueante) `contagens comparadas como volumes de hora de pico (fator 1); para contagens diárias use 1/K = …`.
 * **Postos excluídos**: postos `sem_link`, ou cujos arcos não estão no grafo atual, ficam de fora e são contados na mensagem.
 * **Saídas**, no GeoPackage de saída:
     * camada **`alocacao_odme`**: alocação com a matriz estimada, com os mesmos campos e estilo de `alocacao_aon`/`msa`/`fw`; é selecionada automaticamente no combo *Camada de alocação* da aba Calibração;
@@ -332,6 +332,32 @@ O grupo *Estimação da matriz OD (ODME)* ("OD matrix estimation (ODME)") e o bo
 
 !!! warning "O ODME ajusta a matriz às contagens"
     Contagens ruins ou inconsistentes podem distorcer a estrutura da matriz original. Verifique sempre o total de viagens e as maiores variações antes de adotar a matriz estimada.
+
+### Contagens por classe (ODME multiclasse)
+
+O grupo *Contagens por classe (ODME multiclasse)* ("Counts by class (multiclass ODME)") fica abaixo do grupo ODME e ajusta **uma matriz por classe** a contagens por classe. Método: [ODME multiclasse](../referencia/metodos.md#multiclasse).
+
+* **Quando fica habilitado**: só no modo multiclasse (tabela de classes da aba Alocação preenchida). Em classe única o ODME continua usando o *Campo da contagem*. O botão **Estimar matriz OD (ODME)** habilita quando as entradas da aba Alocação estão prontas, há camada de postos e **pelo menos uma linha** na tabela.
+* **Como preencher**: a tabela tem as colunas *Campo de contagem* (campo numérico da camada de postos) e *Classes* (combo marcável com os nomes das classes da tabela da aba Alocação, isto é, os nomes dos campos da matriz). Use **Adicionar campo de contagem** e **Remover**. Uma linha por campo de contagem; marque as classes que a contagem cobre. **A agregação nunca é deduzida.**
+
+Exemplo da PNT (classes `Matriz_L`, `Matriz_P_I`, `Matriz_P_II`):
+
+| Campo de contagem | Classes marcadas |
+|---|---|
+| `cont_leves` | `Matriz_L` |
+| `cont_pesados` | `Matriz_P_I` + `Matriz_P_II` |
+| `cont_total` (opcional) | as três |
+
+* **Linha do total**: é apenas uma linha com todas as classes marcadas. **Cuidado com a contagem dupla:** um posto com contagem classificada e contagem total gera duas observações e conta duas vezes; use a linha do total só onde não há classificação.
+* **Valores nulos**: um posto com valor nulo no campo de uma linha simplesmente não gera observação para essa linha (registrado no Message Log como `posto(s) sem valor válido`; não é erro).
+* **Validação**: o botão recusa tabela vazia, linha sem campo, campo repetido e linha sem nenhuma classe marcada (a mensagem nomeia a linha).
+* **Unidade veíc/dia**: com a matriz em veíc/dia o K é aplicado na entrada e a matriz estimada volta dividida por K. Para contagens diárias (VMDa), use fator = 1/K (K = 0,10 → fator 10). Na PNT, com VMDa: unidade veíc/dia, K = 0,10, fator 10.
+* **Saídas**, no GeoPackage de saída (campos em [Campos de saída, seção 8](../referencia/campos-de-saida.md#8-estimacao-da-matriz-od-odme-aba-4-matriz_od_odme-e-alocacao_odme)):
+    * tabela **`matriz_od_odme_classes`**: `Origem`, `Destino` e uma coluna por classe, na unidade da matriz de entrada;
+    * camada **`alocacao_odme`** multiclasse (`vol_<classe>`, `volume_ucp`, `pct_pesados_mod`, `volume`; ver [Campos da alocação multiclasse](../referencia/campos-de-saida.md#campos-da-alocacao-multiclasse)), em hora de pico (veíc/h) mesmo com matriz veíc/dia; é selecionada automaticamente no combo *Camada de alocação*;
+    * uma camada de pontos **`calibracao_geh_odme_<campo>`** por linha da tabela (por exemplo `calibracao_geh_odme_cont_pesados`).
+* **Mensagem final**: `ODME (MÉTODO, multiclasse): n observação(ões) em N iteração(ões) externa(s) — <campo> (<classes unidas por +>): %RMSE antes → depois · A x% → y%; … — total: %RMSE … · A … · A+B … — viagens: <classe>: T0 → T1 (+d%), … — critério DNIT: atendido/não atendido; <notas de unidade/K/fator>; postos sem link; linhas da matriz ignoradas`. Verde se o critério DNIT **sobre o total** é atendido, amarelo caso contrário. O botão **Calibrar** continua comparando apenas o `volume` total.
+* **Como reutilizar a matriz**: selecione `matriz_od_odme_classes` no combo de matriz OD da aba Alocação, com Origem = `Origem` e Destino = `Destino`, mantenha as linhas da tabela de classes (os nomes dos campos são os mesmos) e clique em **Alocar**.
 
 ## Comparação de cenários
 
@@ -364,7 +390,7 @@ As duas camadas precisam ser diferentes e conter os campos da camada de alocaç�
 ## O resultado
 
 Todas as camadas são gravadas no arquivo configurado em **GeoPackage de saída**:
-as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`**, a camada **`alocacao_odme`** e a tabela **`matriz_od_odme`** (geradas pelo botão *Estimar matriz OD (ODME)*), a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
+as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`**, a camada **`alocacao_odme`**, a tabela **`matriz_od_odme`** (ou, em multiclasse, a tabela **`matriz_od_odme_classes`** e as camadas **`calibracao_geh_odme_<campo>`**, uma por contagem), geradas pelo botão *Estimar matriz OD (ODME)*, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
 
 As camadas de arcos são estilizadas por **`vc`** em classes fixas de A a F (verde até
 0,35; roxo grosso acima de 1,00). Campos principais da alocação:

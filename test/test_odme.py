@@ -9,12 +9,16 @@ import unittest
 from desire_lines.traffic import calibration, odme
 from desire_lines.traffic.assignment import assign
 from desire_lines.traffic.graph import build_graph
+from desire_lines.traffic.multiclass import Classe, assign_multiclasse
 from desire_lines.traffic.network import Arc
 from desire_lines.traffic.odme import (
     caminhos_aon,
     estimar_matriz,
+    estimar_matriz_multiclasse,
+    incidencia_multiclasse,
     incidencia_postos,
     spiess,
+    volumes_observacoes,
 )
 from test.sioux_falls import load_link_records, load_trips
 
@@ -652,6 +656,640 @@ class TestEstimarMatriz(unittest.TestCase):
         # Índice de arco fora do intervalo
         with self.assertRaises(ValueError):
             estimar_matriz(graph, arcs, od, [{5}], [100.0])
+
+
+class TestIncidenciaMulticlasse(unittest.TestCase):
+    """Testes de incidencia_multiclasse (D1, D2)."""
+
+    def setUp(self):
+        self.nA = (0.0, 0.0)
+        self.nB = (10.0, 0.0)
+        self.nC = (20.0, 0.0)
+        self.nE = (0.0, -10.0)
+        # Link L1 bidirecional (arcos 0=fw, 1=bw); Link L2 bidirecional (2=fw, 3=bw)
+        self.caminhos = {
+            (self.nA, self.nC): [0, 2],  # usa fw de L1 e fw de L2
+            (self.nC, self.nA): [3, 1],  # usa bw de L2 e bw de L1
+            (self.nB, self.nC): [2],     # usa apenas L2
+            (self.nE, self.nC): None,    # inalcançável
+        }
+
+    def test_exportadas_no_all(self):
+        """incidencia_multiclasse e volumes_observacoes constam em odme.__all__."""
+        self.assertIn('incidencia_multiclasse', odme.__all__)
+        self.assertIn('volumes_observacoes', odme.__all__)
+
+    def test_duas_classes_dois_pares_posto_fw_bw_e_agregada(self):
+        """2 classes × 2 pares, posto fw+bw: incidência 1 só nas obs da classe; agregada incide nas duas."""
+        classes = [
+            Classe('L', [(self.nA, self.nC, 100.0), (self.nB, self.nC, 40.0)], 1.0, False),
+            Classe('P', [(self.nA, self.nC, 20.0), (self.nC, self.nA, 15.0)], 2.0, True),
+        ]
+        observacoes = [
+            ({0, 1}, {'L'}, 100.0),       # obs 0: posto L1 (fw+bw), só L
+            ({0, 1}, {'P'}, 35.0),        # obs 1: posto L1 (fw+bw), só P
+            ({2, 3}, {'L', 'P'}, 175.0),  # obs 2: posto L2 (fw+bw), agregada L+P
+        ]
+
+        variaveis, inc = incidencia_multiclasse(classes, self.caminhos, observacoes)
+
+        self.assertEqual(variaveis, [(0, 0), (0, 1), (1, 0), (1, 1)])
+        self.assertEqual(
+            inc,
+            [
+                {0: 1, 2: 1},  # (L, A->C): cruza L1 (obs 0) e L2 (obs 2); não incide em obs 1
+                {2: 1},        # (L, B->C): cruza só L2 (obs 2)
+                {1: 1, 2: 1},  # (P, A->C): cruza L1 (obs 1) e L2 (obs 2); não incide em obs 0
+                {1: 1, 2: 1},  # (P, C->A): usa bw de L2 e bw de L1 -> 1 em obs 1 e 1 em obs 2
+            ],
+        )
+
+    def test_classe_fora_de_toda_observacao_e_par_inalcancavel(self):
+        """Classe fora de toda observação e par inalcançável (None) recebem incidência vazia."""
+        classes = [
+            Classe('L', [(self.nA, self.nC, 100.0), (self.nE, self.nC, 30.0)], 1.0, False),
+            Classe('M', [(self.nA, self.nC, 50.0)], 1.5, False),
+        ]
+        observacoes = [({0, 1}, {'L'}, 100.0)]
+
+        variaveis, inc = incidencia_multiclasse(classes, self.caminhos, observacoes)
+
+        self.assertEqual(variaveis, [(0, 0), (0, 1), (1, 0)])
+        self.assertEqual(
+            inc,
+            [
+                {0: 1},  # (L, A->C)
+                {},      # (L, E->C): caminho None -> vazia
+                {},      # (M, A->C): classe M fora de toda observação -> vazia
+            ],
+        )
+
+    def test_entradas_invalidas_levantam_value_error(self):
+        """Entradas inválidas de D2 levantam ValueError em incidencia_multiclasse."""
+        c_l = Classe('L', [(self.nA, self.nC, 100.0)], 1.0, False)
+        c_p = Classe('P', [(self.nA, self.nC, 20.0)], 2.0, True)
+        classes = [c_l, c_p]
+
+        # classes vazia ou nome repetido
+        with self.assertRaises(ValueError):
+            incidencia_multiclasse([], self.caminhos, [({0}, {'L'}, 10.0)])
+        with self.assertRaises(ValueError):
+            incidencia_multiclasse([c_l, c_l], self.caminhos, [({0}, {'L'}, 10.0)])
+
+        # nenhuma observação
+        with self.assertRaises(ValueError):
+            incidencia_multiclasse(classes, self.caminhos, [])
+
+        # classe desconhecida na observação
+        with self.assertRaises(ValueError):
+            incidencia_multiclasse(classes, self.caminhos, [({0}, {'X'}, 10.0)])
+
+        # observação sem arcos ou sem classes
+        with self.assertRaises(ValueError):
+            incidencia_multiclasse(classes, self.caminhos, [(set(), {'L'}, 10.0)])
+        with self.assertRaises(ValueError):
+            incidencia_multiclasse(classes, self.caminhos, [({0}, set(), 10.0)])
+        with self.assertRaises(ValueError):
+            incidencia_multiclasse(classes, self.caminhos, [({0}, 'L', 10.0)])
+
+        # índice de arco inválido (negativo / bool / float)
+        for bad_arc in (-1, True, 0.5):
+            with self.assertRaises(ValueError):
+                incidencia_multiclasse(classes, self.caminhos, [({bad_arc}, {'L'}, 10.0)])
+
+        # alvo negativo ou não finito
+        for bad_alvo in (-1.0, float('nan'), float('inf'), False):
+            with self.assertRaises(ValueError):
+                incidencia_multiclasse(classes, self.caminhos, [({0}, {'L'}, bad_alvo)])
+
+        # demanda negativa ou não finita
+        for bad_dem in (-5.0, float('nan'), float('inf'), True):
+            c_bad = Classe('L', [(self.nA, self.nC, bad_dem)], 1.0, False)
+            with self.assertRaises(ValueError):
+                incidencia_multiclasse([c_bad], self.caminhos, [({0}, {'L'}, 10.0)])
+
+
+class TestVolumesObservacoes(unittest.TestCase):
+    """Testes de volumes_observacoes (D1, D2)."""
+
+    def test_soma_apenas_classes_cobertas_e_arcos_do_posto(self):
+        """volumes_observacoes soma somente as classes cobertas nos arcos da observação."""
+        fluxos_classe = {
+            'L': [100.0, 40.0, 120.0, 30.0],
+            'P_I': [10.0, 5.0, 15.0, 2.0],
+            'P_II': [8.0, 4.0, 6.0, 1.0],
+        }
+        observacoes = [
+            ({0, 1}, {'L'}, 150.0),                # só L em L1 (fw+bw): 100 + 40 = 140
+            ({0, 1}, {'P_I', 'P_II'}, 30.0),       # agregada P_I+P_II em L1: 10+5+8+4 = 27
+            ({2}, {'L', 'P_I', 'P_II'}, 140.0),    # total no arco 2: 120 + 15 + 6 = 141
+            ([0, 0, 1], ['L', 'L'], 140.0),        # duplicatas não contam em dobro
+        ]
+
+        vols = volumes_observacoes(fluxos_classe, observacoes)
+
+        self.assertEqual(len(vols), 4)
+        self.assertAlmostEqual(vols[0], 140.0, places=9)
+        self.assertAlmostEqual(vols[1], 27.0, places=9)
+        self.assertAlmostEqual(vols[2], 141.0, places=9)
+        self.assertAlmostEqual(vols[3], 140.0, places=9)
+
+    def test_entradas_invalidas_levantam_value_error(self):
+        """Entradas inválidas levantam ValueError em volumes_observacoes."""
+        fluxos = {
+            'L': [10.0, 20.0],
+            'P': [5.0, 15.0],
+        }
+
+        # fluxos_classe vazio ou vetores de tamanhos diferentes
+        with self.assertRaises(ValueError):
+            volumes_observacoes({}, [({0}, {'L'}, 10.0)])
+        with self.assertRaises(ValueError):
+            volumes_observacoes({'L': [1.0, 2.0], 'P': [1.0]}, [({0}, {'L'}, 10.0)])
+
+        # nenhuma observação
+        with self.assertRaises(ValueError):
+            volumes_observacoes(fluxos, [])
+
+        # classe desconhecida
+        with self.assertRaises(ValueError):
+            volumes_observacoes(fluxos, [({0}, {'X'}, 10.0)])
+
+        # observação sem arcos ou sem classes
+        with self.assertRaises(ValueError):
+            volumes_observacoes(fluxos, [(set(), {'L'}, 10.0)])
+        with self.assertRaises(ValueError):
+            volumes_observacoes(fluxos, [({0}, set(), 10.0)])
+
+        # índice de arco fora do intervalo [0, 1]
+        for bad_arc in (-1, 2, 10, True):
+            with self.assertRaises(ValueError):
+                volumes_observacoes(fluxos, [({bad_arc}, {'L'}, 10.0)])
+
+        # alvo negativo ou não finito
+        for bad_alvo in (-1.0, float('nan'), float('inf')):
+            with self.assertRaises(ValueError):
+                volumes_observacoes(fluxos, [({0}, {'L'}, bad_alvo)])
+
+
+class TestEstimarMatrizMulticlasse(unittest.TestCase):
+    """Testes do laço externo multiclasse estimar_matriz_multiclasse (D1, D2)."""
+
+    def _rmse_observacoes(self, fluxos_classe, observacoes):
+        """Calcula %RMSE sobre um subconjunto de observações usando calibration.resumo."""
+        vols = volumes_observacoes(fluxos_classe, observacoes)
+        resultados = []
+        for v_o, (_arcos, _cls, alvo) in zip(vols, observacoes):
+            g = calibration.geh(v_o, alvo)
+            resultados.append({
+                'contagem': alvo,
+                'modelado': v_o,
+                'geh': g,
+                'faixa': calibration.faixa_geh(g),
+            })
+        return calibration.resumo(resultados)['rmse_pct']
+
+    def _rede_diamante(self):
+        """Diamante com rotas alternativas (capacidade limitada -> split no BFW)."""
+        nA, nB, nC, nD = (0.0, 0.0), (10.0, 0.0), (5.0, 5.0), (5.0, -5.0)
+        arcs = [
+            _make_arc('a1', 'L1', nA, nC, 5.0, capacity=500.0),  # 0 (norte)
+            _make_arc('a2', 'L2', nC, nB, 5.0, capacity=500.0),  # 1 (norte)
+            _make_arc('a3', 'L3', nA, nD, 6.0, capacity=500.0),  # 2 (sul)
+            _make_arc('a4', 'L4', nD, nB, 6.0, capacity=500.0),  # 3 (sul)
+        ]
+        return arcs, (nA, nB, nC, nD)
+
+    def test_exportada_no_all(self):
+        """estimar_matriz_multiclasse consta em odme.__all__."""
+        self.assertIn('estimar_matriz_multiclasse', odme.__all__)
+
+    def test_regressao_uma_classe_aon_e_bfw(self):
+        """1 classe (UCP=1) reproduz estimar_matriz (rel_tol 1e-9) em AoN e BFW."""
+        arcs, (nA, nB, nC, nD) = self._rede_diamante()
+        matriz_verdadeira = [
+            (nA, nB, 1100.0),
+            (nA, nC, 200.0),
+            (nA, nD, 250.0),
+            (nC, nD, 0.0),
+        ]
+        semente = [
+            (nA, nB, 660.0),
+            (nA, nC, 120.0),
+            (nA, nD, 150.0),
+            (nC, nD, 0.0),
+        ]
+        postos_arcos = [{0}, {2}]
+
+        for metodo in ('aon', 'bfw'):
+            with self.subTest(method=metodo):
+                g_ref = build_graph(arcs)
+                assign_kw = {'max_iter': 20, 'gap_tol': 1e-6, 'alpha': 0.15, 'beta': 4.0}
+                flows_true, _, _ = assign(
+                    g_ref, arcs=arcs, od_pairs=matriz_verdadeira, method=metodo, **assign_kw
+                )
+                alvos = [flows_true[0], flows_true[2]]
+
+                od_ref, flows_ref, hist_ref, stats_ref = estimar_matriz(
+                    build_graph(arcs),
+                    arcs,
+                    semente,
+                    postos_arcos,
+                    alvos,
+                    method=metodo,
+                    max_outer=5,
+                    max_inner=10,
+                    assign_kwargs=assign_kw,
+                )
+
+                observacoes = [
+                    (arcos_p, {'t'}, alvo)
+                    for arcos_p, alvo in zip(postos_arcos, alvos)
+                ]
+                classes_est, flows_ucp, hist_multi, stats_multi = estimar_matriz_multiclasse(
+                    build_graph(arcs),
+                    arcs,
+                    [Classe('t', semente, 1.0, False)],
+                    observacoes,
+                    method=metodo,
+                    max_outer=5,
+                    max_inner=10,
+                    assign_kwargs=assign_kw,
+                )
+
+                self.assertEqual(len(classes_est), 1)
+                self.assertEqual(classes_est[0].nome, 't')
+                self.assertEqual(stats_multi['method'], stats_ref['method'])
+
+                # Demandas iguais com tolerância relativa 1e-9
+                self.assertEqual(len(classes_est[0].od_pairs), len(od_ref))
+                for (o_m, d_m, t_m), (o_r, d_r, t_r) in zip(classes_est[0].od_pairs, od_ref):
+                    self.assertEqual((o_m, d_m), (o_r, d_r))
+                    if t_r == 0.0:
+                        self.assertEqual(t_m, 0.0)
+                    else:
+                        self.assertTrue(
+                            math.isclose(t_m, t_r, rel_tol=1e-9, abs_tol=0.0),
+                            f"{metodo}: {t_m} != {t_r}",
+                        )
+
+                # Fluxos finais iguais
+                for f_m, f_r in zip(flows_ucp, flows_ref):
+                    self.assertTrue(math.isclose(f_m, f_r, rel_tol=1e-9, abs_tol=1e-9))
+
+                # Mesmo histórico de rmse_pct
+                self.assertEqual(len(hist_multi), len(hist_ref))
+                for h_m, h_r in zip(hist_multi, hist_ref):
+                    self.assertEqual(h_m['outer'], h_r['outer'])
+                    self.assertTrue(
+                        math.isclose(
+                            h_m['rmse_pct'], h_r['rmse_pct'], rel_tol=1e-9, abs_tol=1e-9
+                        ),
+                        f"{metodo} outer {h_m['outer']}: {h_m['rmse_pct']} != {h_r['rmse_pct']}",
+                    )
+
+    def test_regressao_uma_classe_com_zone_node(self):
+        """assign_kwargs['zone_node'] encaminhado reproduz estimar_matriz e preserva IDs de zona."""
+        arcs, (nA, nB, nC, nD) = self._rede_diamante()
+        zone_node = {'ZA': nA, 'ZB': nB, 'ZC': nC, 'ZD': nD}
+        semente = [('ZA', 'ZB', 400.0), ('ZA', 'ZC', 100.0), ('ZA', 'ZD', 120.0)]
+        postos_arcos = [{0}, {2}]
+        alvos = [700.0, 200.0]
+        assign_kw = {'max_iter': 15, 'gap_tol': 1e-5, 'zone_node': zone_node}
+
+        od_ref, _f_ref, hist_ref, _s_ref = estimar_matriz(
+            build_graph(arcs), arcs, semente, postos_arcos, alvos,
+            method='bfw', max_outer=4, max_inner=10, assign_kwargs=assign_kw,
+        )
+        obs = [(arcos_p, {'t'}, alvo) for arcos_p, alvo in zip(postos_arcos, alvos)]
+        cls_est, _f_m, hist_m, _s_m = estimar_matriz_multiclasse(
+            build_graph(arcs), arcs, [Classe('t', semente, 1.0, False)], obs,
+            method='bfw', max_outer=4, max_inner=10, assign_kwargs=assign_kw,
+        )
+
+        self.assertEqual(
+            [(o, d) for o, d, _ in cls_est[0].od_pairs],
+            [('ZA', 'ZB'), ('ZA', 'ZC'), ('ZA', 'ZD')],
+        )
+        for (_o1, _d1, t_m), (_o2, _d2, t_r) in zip(cls_est[0].od_pairs, od_ref):
+            self.assertTrue(math.isclose(t_m, t_r, rel_tol=1e-9, abs_tol=1e-9))
+        self.assertEqual(len(hist_m), len(hist_ref))
+        for h_m, h_r in zip(hist_m, hist_ref):
+            self.assertTrue(
+                math.isclose(h_m['rmse_pct'], h_r['rmse_pct'], rel_tol=1e-9, abs_tol=1e-9)
+            )
+
+    def test_duas_classes_sinteticas_reduz_rmse_e_distancia_por_classe(self):
+        """2 classes sintéticas: %RMSE cai nas duas e soma |t - t_verd| diminui em cada classe."""
+        # Árvore com 4 links direcionados: A -> B -> C, B -> D, C -> E
+        nA, nB, nC, nD, nE = (0.0, 0.0), (10.0, 0.0), (20.0, 5.0), (20.0, -5.0), (30.0, 5.0)
+        arcs = [
+            _make_arc('a1', 'L1', nA, nB, 5.0),  # 0
+            _make_arc('a2', 'L2', nB, nC, 4.0),  # 1
+            _make_arc('a3', 'L3', nB, nD, 6.0),  # 2
+            _make_arc('a4', 'L4', nC, nE, 3.0),  # 3
+        ]
+        graph = build_graph(arcs)
+
+        verd_L = [
+            (nA, nB, 120.0),
+            (nA, nC, 200.0),
+            (nA, nD, 150.0),
+            (nA, nE, 180.0),
+            (nB, nC, 90.0),
+            (nB, nD, 110.0),
+            (nC, nE, 80.0),
+            (nD, nE, 0.0),  # célula zero
+        ]
+        verd_P = [
+            (nA, nB, 30.0),
+            (nA, nC, 60.0),
+            (nA, nD, 45.0),
+            (nA, nE, 50.0),
+            (nB, nC, 25.0),
+            (nB, nD, 35.0),
+            (nC, nE, 20.0),
+            (nD, nE, 0.0),  # célula zero
+        ]
+        classes_verd = [
+            Classe('L', verd_L, 1.0, False),
+            Classe('P', verd_P, 2.0, True),
+        ]
+        _tot_v, _h_v, stats_verd = assign_multiclasse(
+            graph, arcs=arcs, classes=classes_verd, method='aon'
+        )
+        fc_verd = stats_verd['fluxos_classe']
+
+        obs_L = [({i}, {'L'}, fc_verd['L'][i]) for i in range(len(arcs))]
+        obs_P = [({i}, {'P'}, fc_verd['P'][i]) for i in range(len(arcs))]
+        observacoes = obs_L + obs_P
+
+        # Perturbações distintas por classe preservando o padrão de zeros
+        fatores_L = [0.60, 0.65, 0.55, 0.70, 0.60, 0.55, 0.65, 1.0]
+        fatores_P = [1.50, 1.40, 1.60, 1.35, 1.45, 1.55, 1.40, 1.0]
+        sem_L = [(o, d, t * f) for (o, d, t), f in zip(verd_L, fatores_L)]
+        sem_P = [(o, d, t * f) for (o, d, t), f in zip(verd_P, fatores_P)]
+        classes_sem = [
+            Classe('L', sem_L, 1.0, False),
+            Classe('P', sem_P, 2.0, True),
+        ]
+
+        _tot_i, _h_i, stats_ini = assign_multiclasse(
+            graph, arcs=arcs, classes=classes_sem, method='aon'
+        )
+        rmse_L_ini = self._rmse_observacoes(stats_ini['fluxos_classe'], obs_L)
+        rmse_P_ini = self._rmse_observacoes(stats_ini['fluxos_classe'], obs_P)
+        dist_L_ini = sum(abs(s[2] - v[2]) for s, v in zip(sem_L, verd_L))
+        dist_P_ini = sum(abs(s[2] - v[2]) for s, v in zip(sem_P, verd_P))
+
+        classes_est, _flows_ucp, hist, stats_est = estimar_matriz_multiclasse(
+            graph, arcs, classes_sem, observacoes, method='aon', max_outer=5, max_inner=20
+        )
+
+        self.assertGreaterEqual(len(hist), 1)
+        rmse_L_fim = self._rmse_observacoes(stats_est['fluxos_classe'], obs_L)
+        rmse_P_fim = self._rmse_observacoes(stats_est['fluxos_classe'], obs_P)
+        dist_L_fim = sum(abs(e[2] - v[2]) for e, v in zip(classes_est[0].od_pairs, verd_L))
+        dist_P_fim = sum(abs(e[2] - v[2]) for e, v in zip(classes_est[1].od_pairs, verd_P))
+
+        # %RMSE cai nas duas classes
+        self.assertLess(rmse_L_fim, rmse_L_ini)
+        self.assertLess(rmse_P_fim, rmse_P_ini)
+        self.assertLess(rmse_L_fim, 1.0)
+        self.assertLess(rmse_P_fim, 1.0)
+
+        # Distância à verdadeira diminui em cada classe
+        self.assertLess(dist_L_fim, dist_L_ini)
+        self.assertLess(dist_P_fim, dist_P_ini)
+
+        # Zeros preservados em ambas as classes
+        self.assertEqual(classes_est[0].od_pairs[-1], (nD, nE, 0.0))
+        self.assertEqual(classes_est[1].od_pairs[-1], (nD, nE, 0.0))
+
+    def test_agregada_pi_pii_fecha_contagem_e_preserva_razao(self):
+        """3 classes (L, P_I, P_II): agregada P_I+P_II fecha (< 1%) e preserva razão P_I/P_II."""
+        # Árvore em Y: A -> B, B -> C, B -> D (todos os links contados)
+        nA, nB, nC, nD = (0.0, 0.0), (10.0, 0.0), (20.0, 5.0), (20.0, -5.0)
+        arcs = [
+            _make_arc('a1', 'L1', nA, nB, 5.0),  # 0
+            _make_arc('a2', 'L2', nB, nC, 4.0),  # 1
+            _make_arc('a3', 'L3', nB, nD, 6.0),  # 2
+        ]
+        graph = build_graph(arcs)
+
+        pares_base = [(nA, nB), (nA, nC), (nA, nD), (nB, nC), (nB, nD)]
+        verd_L = [(o, d, v) for (o, d), v in zip(pares_base, [100.0, 220.0, 160.0, 90.0, 130.0])]
+        verd_PI = [(o, d, v) for (o, d), v in zip(pares_base, [20.0, 50.0, 35.0, 15.0, 25.0])]
+        verd_PII = [(o, d, v) for (o, d), v in zip(pares_base, [10.0, 30.0, 25.0, 10.0, 20.0])]
+
+        _tot_v, _h_v, stats_verd = assign_multiclasse(
+            graph,
+            arcs=arcs,
+            classes=[
+                Classe('L', verd_L, 1.0, False),
+                Classe('P_I', verd_PI, 2.0, True),
+                Classe('P_II', verd_PII, 2.0, True),
+            ],
+            method='aon',
+        )
+        fc_verd = stats_verd['fluxos_classe']
+
+        observacoes = []
+        alvos_pesados = []
+        alvos_leves = []
+        for i in range(len(arcs)):
+            cont_leves = fc_verd['L'][i]
+            cont_pesados = fc_verd['P_I'][i] + fc_verd['P_II'][i]
+            alvos_leves.append(cont_leves)
+            alvos_pesados.append(cont_pesados)
+            observacoes.append(({i}, {'L'}, cont_leves))
+            observacoes.append(({i}, {'P_I', 'P_II'}, cont_pesados))
+
+        # Semente perturbada com razões P_I/P_II conhecidas e distintas por par
+        sem_L = [(o, d, v) for (o, d), v in zip(pares_base, [60.0, 300.0, 90.0, 130.0, 75.0])]
+        sem_PI = [(o, d, v) for (o, d), v in zip(pares_base, [12.0, 20.0, 24.0, 9.0, 18.0])]
+        sem_PII = [(o, d, v) for (o, d), v in zip(pares_base, [8.0, 30.0, 12.0, 18.0, 6.0])]
+        razoes_semente = [pi[2] / pii[2] for pi, pii in zip(sem_PI, sem_PII)]
+
+        classes_sem = [
+            Classe('L', sem_L, 1.0, False),
+            Classe('P_I', sem_PI, 2.0, True),
+            Classe('P_II', sem_PII, 2.0, True),
+        ]
+
+        classes_est, _flows_ucp, _hist, stats_est = estimar_matriz_multiclasse(
+            graph, arcs, classes_sem, observacoes, method='aon', max_outer=5, max_inner=25
+        )
+        fc_est = stats_est['fluxos_classe']
+
+        # v_pesados fecha com a contagem em cada link (erro relativo < 1%)
+        for i in range(len(arcs)):
+            v_pesados = fc_est['P_I'][i] + fc_est['P_II'][i]
+            erro_rel = abs(v_pesados - alvos_pesados[i]) / alvos_pesados[i]
+            self.assertLess(erro_rel, 0.01, f"Link {i}: erro relativo {erro_rel:.4f}")
+            erro_rel_l = abs(fc_est['L'][i] - alvos_leves[i]) / alvos_leves[i]
+            self.assertLess(erro_rel_l, 0.01, f"Link {i} (L): erro relativo {erro_rel_l:.4f}")
+
+        # Razão P_I / P_II de cada par é exatamente a da semente
+        est_PI = classes_est[1].od_pairs
+        est_PII = classes_est[2].od_pairs
+        for idx, razao_esp in enumerate(razoes_semente):
+            self.assertAlmostEqual(est_PI[idx][2] / est_PII[idx][2], razao_esp, places=6)
+
+    def test_invariantes_zero_classe_sem_obs_nao_negativa_e_saida_paralela(self):
+        """Zero fica zero, classe sem obs não muda, demandas >= 0 e saída paralela à entrada."""
+        nA, nB, nC, nE = (0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (0.0, -10.0)
+        fora = (999.0, 999.0)
+        arcs = [
+            _make_arc('a1', 'L1', nA, nB, 5.0),  # 0 (contado)
+            _make_arc('a2', 'L2', nB, nC, 5.0),  # 1 (não contado)
+            _make_arc('a3', 'L3', nA, nE, 3.0),  # 2 (não contado, E sem saída)
+        ]
+        graph = build_graph(arcs)
+
+        pares_L = [
+            (nB, nC, 42.0),   # não cruza posto 0 -> inalterado
+            (nA, nC, 100.0),  # cruza posto 0 -> ajustado
+            (nA, nB, 0.0),    # célula zero -> permanece 0 mesmo com P > 0 no mesmo par
+            (nE, nC, 18.0),   # inalcançável -> inalterado
+            (fora, nB, 25.0), # nó fora do grafo -> inalterado
+        ]
+        pares_P = [
+            (nA, nB, 30.0),   # demanda positiva em P para o par que é zero em L
+            (nA, nC, 0.0),    # célula zero em P
+        ]
+        pares_M = [
+            (nA, nB, 55.0),   # classe sem nenhuma observação -> não muda
+            (nA, nC, 77.5),
+        ]
+        entrada = [
+            Classe('L', list(pares_L), 1.0, False),
+            Classe('P', list(pares_P), 2.0, True),
+            Classe('M', list(pares_M), 1.5, False),
+        ]
+        entrada_snapshot = [
+            (c.nome, list(c.od_pairs), c.ucp, c.pesado) for c in entrada
+        ]
+
+        # Obs com alvo > 0 para L e alvo == 0 para P (testa não negatividade)
+        observacoes = [
+            ({0}, {'L'}, 250.0),
+            ({0}, {'P'}, 0.0),
+        ]
+        progresso = []
+        classes_est, _flows, hist, _stats = estimar_matriz_multiclasse(
+            graph,
+            arcs,
+            entrada,
+            observacoes,
+            method='aon',
+            max_outer=3,
+            max_inner=15,
+            progress=lambda k, m: progresso.append((k, m)),
+        )
+
+        # Entrada não é mutada
+        self.assertEqual(
+            [(c.nome, list(c.od_pairs), c.ucp, c.pesado) for c in entrada],
+            entrada_snapshot,
+        )
+        # Progress chamado corretamente
+        self.assertEqual(progresso, [(i + 1, 3) for i in range(len(hist))])
+
+        # Saída paralela à entrada: ordem de classes, metadados e ordem/nós dos pares
+        self.assertEqual([c.nome for c in classes_est], ['L', 'P', 'M'])
+        self.assertEqual([c.ucp for c in classes_est], [1.0, 2.0, 1.5])
+        self.assertEqual([c.pesado for c in classes_est], [False, True, False])
+        for c_est, c_in in zip(classes_est, entrada):
+            self.assertEqual(len(c_est.od_pairs), len(c_in.od_pairs))
+            self.assertEqual(
+                [(o, d) for o, d, _ in c_est.od_pairs],
+                [(o, d) for o, d, _ in c_in.od_pairs],
+            )
+            # Nenhuma demanda negativa e todas finitas
+            self.assertTrue(all(math.isfinite(t) and t >= 0.0 for _, _, t in c_est.od_pairs))
+
+        # Células zero continuam exatamente zero por classe
+        self.assertEqual(classes_est[0].od_pairs[2][2], 0.0)
+        self.assertEqual(classes_est[1].od_pairs[1][2], 0.0)
+
+        # Pares de L que não cruzam posto 0 ficam intactos; A->C sobe para 250
+        self.assertEqual(classes_est[0].od_pairs[0][2], 42.0)
+        self.assertAlmostEqual(classes_est[0].od_pairs[1][2], 250.0, places=4)
+        self.assertEqual(classes_est[0].od_pairs[3][2], 18.0)
+        self.assertEqual(classes_est[0].od_pairs[4][2], 25.0)
+
+        # Alvo 0 reduz P sem ficar negativo
+        self.assertGreaterEqual(classes_est[1].od_pairs[0][2], 0.0)
+        self.assertLess(classes_est[1].od_pairs[0][2], 1e-3)
+
+        # Classe M (sem observação) não muda em nada
+        self.assertEqual(classes_est[2].od_pairs, pares_M)
+
+    def test_entradas_invalidas_levantam_value_error(self):
+        """Entradas inválidas de D2 levantam ValueError em estimar_matriz_multiclasse."""
+        nA, nB = (0.0, 0.0), (10.0, 0.0)
+        arcs = [_make_arc('a1', 'L1', nA, nB, 5.0)]
+        graph = build_graph(arcs)
+        c_l = Classe('L', [(nA, nB, 100.0)], 1.0, False)
+        c_p = Classe('P', [(nA, nB, 20.0)], 2.0, True)
+        classes = [c_l, c_p]
+        obs_ok = [({0}, {'L'}, 100.0)]
+
+        # classes vazia ou nome repetido
+        with self.assertRaises(ValueError):
+            estimar_matriz_multiclasse(graph, arcs, [], obs_ok)
+        with self.assertRaises(ValueError):
+            estimar_matriz_multiclasse(graph, arcs, [c_l, c_l], obs_ok)
+
+        # UCP inválida (<= 0 ou NaN)
+        for bad_ucp in (0.0, -1.0, float('nan')):
+            c_bad_ucp = Classe('L', [(nA, nB, 100.0)], bad_ucp, False)
+            with self.assertRaises(ValueError):
+                estimar_matriz_multiclasse(graph, arcs, [c_bad_ucp], obs_ok)
+
+        # nenhuma observação
+        with self.assertRaises(ValueError):
+            estimar_matriz_multiclasse(graph, arcs, classes, [])
+
+        # observação sem arcos, sem classes ou classe desconhecida
+        with self.assertRaises(ValueError):
+            estimar_matriz_multiclasse(graph, arcs, classes, [(set(), {'L'}, 100.0)])
+        with self.assertRaises(ValueError):
+            estimar_matriz_multiclasse(graph, arcs, classes, [({0}, set(), 100.0)])
+        with self.assertRaises(ValueError):
+            estimar_matriz_multiclasse(graph, arcs, classes, [({0}, {'X'}, 100.0)])
+
+        # índice de arco fora do intervalo [0, 0] ou bool
+        for bad_arc in (-1, 1, 5, True):
+            with self.assertRaises(ValueError):
+                estimar_matriz_multiclasse(graph, arcs, classes, [({bad_arc}, {'L'}, 100.0)])
+
+        # alvo negativo ou não finito
+        for bad_alvo in (-1.0, float('nan'), float('inf'), False):
+            with self.assertRaises(ValueError):
+                estimar_matriz_multiclasse(graph, arcs, classes, [({0}, {'L'}, bad_alvo)])
+
+        # demanda negativa ou não finita
+        for bad_dem in (-5.0, float('nan'), float('inf'), True):
+            c_bad = Classe('L', [(nA, nB, bad_dem)], 1.0, False)
+            with self.assertRaises(ValueError):
+                estimar_matriz_multiclasse(graph, arcs, [c_bad], obs_ok)
+
+        # max_outer / max_inner < 1 ou bool / float
+        for bad_n in (0, -1, True, False, 1.5):
+            with self.assertRaises(ValueError):
+                estimar_matriz_multiclasse(graph, arcs, classes, obs_ok, max_outer=bad_n)
+            with self.assertRaises(ValueError):
+                estimar_matriz_multiclasse(graph, arcs, classes, obs_ok, max_inner=bad_n)
+
+        # método desconhecido
+        with self.assertRaises(ValueError):
+            estimar_matriz_multiclasse(graph, arcs, classes, obs_ok, method='invalido')
+
+        # arcs com tamanho diferente de graph.arcs
+        with self.assertRaises(ValueError):
+            estimar_matriz_multiclasse(graph, [], classes, obs_ok)
 
 
 if __name__ == '__main__':

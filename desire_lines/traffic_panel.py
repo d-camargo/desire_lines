@@ -18,7 +18,12 @@ from qgis.core import (
     QgsRectangle,
     QgsVectorLayer,
 )
-from qgis.gui import QgsFieldComboBox, QgsFileWidget, QgsDockWidget
+from qgis.gui import (
+    QgsCheckableComboBox,
+    QgsFieldComboBox,
+    QgsFileWidget,
+    QgsDockWidget,
+)
 from qgis.utils import iface
 
 try:
@@ -75,6 +80,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         self._build_traffic_params_ui()
         self._build_class_ui()
+        self._build_odme_counts_ui()
         # QGIS 4/Qt6 can emit layerChanged before currentLayer() reflects the
         # new layer (or not at all when the model auto-selects it): the same
         # handlers are also bound to currentIndexChanged, which always fires
@@ -517,7 +523,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         combo.setLayer(self.taMatrixCombo.currentLayer())
         if field:
             combo.setField(field)
-        combo.fieldChanged.connect(self._update_traffic_tab_state)
+        combo.fieldChanged.connect(self._on_class_field_changed)
         return combo
 
     def _add_class_row(self, field='', ucp='', heavy=False):
@@ -534,10 +540,16 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         check.setChecked(bool(heavy))
         table.setCellWidget(row, 2, check)
 
+    def _on_class_field_changed(self):
+        """Sync ODME class combos and tab state when a demand class field changes."""
+        self._refresh_odme_count_classes()
+        self._update_traffic_tab_state()
+
     def _on_class_add(self):
         """"Add class": a blank row; the preset no longer applies unchanged."""
         self._preset_pnt = False
         self._add_class_row()
+        self._refresh_odme_count_classes()
         self._update_traffic_tab_state()
 
     def _on_class_remove(self):
@@ -549,6 +561,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         if row >= 0:
             table.removeRow(row)
         self._preset_pnt = False
+        self._refresh_odme_count_classes()
         self._update_traffic_tab_state()
 
     def _apply_pnt_preset(self):
@@ -567,15 +580,16 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taMatrixUnit.setCurrentIndex(self.taMatrixUnit.findData(self.UNIT_DAY))
         self.taPeakFactorK.setValue(multiclass.PRESET_PNT_K)
         self._preset_pnt = True
+        self._refresh_odme_count_classes()
         self._update_traffic_tab_state()
 
-    def _build_class_matrix_layer(self, linhas, classes):
+    def _build_class_matrix_layer(self, linhas, classes, layer_name='matriz_od_classes'):
         """Memory table (Origem, Destino, one double column per class), loaded in batches."""
         ids = [v for o, d, _c in linhas for v in (o, d)]
         texto = any(isinstance(v, str) for v in ids)
         grande = (not texto) and any(abs(v) > 2147483647 for v in ids)
         tipo_id = 'string' if texto else ('int64' if grande else 'int')
-        layer = QgsVectorLayer('None', 'matriz_od_classes', 'memory')
+        layer = QgsVectorLayer('None', layer_name, 'memory')
         provider = layer.dataProvider()
         provider.addAttributes(
             [outputs._create_field('Origem', tipo_id), outputs._create_field('Destino', tipo_id)]
@@ -617,6 +631,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         if todos:
             self.taMatrixUnit.setCurrentIndex(self.taMatrixUnit.findData(self.UNIT_DAY))
             self.taPeakFactorK.setValue(multiclass.PRESET_PNT_K)
+        self._refresh_odme_count_classes()
         return todos
 
     def import_class_matrices(self):
@@ -836,6 +851,181 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             notes.append(self.tr('PNT preset (DNIT)'))
         return notes
 
+    # --- Counts by class for multiclass ODME (issue #19, D3) -----------------
+
+    def _build_odme_counts_ui(self):
+        """Create the "Counts by class (multiclass ODME)" group below taOdmeGroup (D3)."""
+        group = QtWidgets.QGroupBox(self.tr('Counts by class (multiclass ODME)'))
+        group.setObjectName('taOdmeClassGroup')
+        grid = QtWidgets.QGridLayout(group)
+        self.taOdmeClassGroup = group
+
+        hint = QtWidgets.QLabel(self.tr(
+            'One row per count field. Tick the classes the count covers '
+            '(e.g. heavy counts = P_I + P_II; total = all classes). '
+            'The aggregation is never inferred.'))
+        hint.setObjectName('taOdmeClassHint')
+        hint.setWordWrap(True)
+        self.taOdmeClassHint = hint
+        grid.addWidget(hint, 0, 0, 1, 2)
+
+        table = QtWidgets.QTableWidget(0, 2)
+        table.setObjectName('taOdmeCountTable')
+        table.setHorizontalHeaderLabels(
+            [self.tr('Count field'), self.tr('Classes')])
+        table.horizontalHeader().setStretchLastSection(False)
+        table.horizontalHeader().setSectionResizeMode(
+            0, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setSectionResizeMode(
+            1, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        table.setMinimumHeight(110)
+        table.setToolTip(self.tr(
+            'Maps each numeric field of the count-posts layer to the demand '
+            'classes it covers. A total count is a row with all classes ticked.'))
+        self.taOdmeCountTable = table
+        grid.addWidget(table, 1, 0, 1, 2)
+
+        self.taOdmeCountAdd = QtWidgets.QPushButton(self.tr('Add count field'))
+        self.taOdmeCountAdd.setObjectName('taOdmeCountAdd')
+        self.taOdmeCountAdd.setToolTip(self.tr(
+            'Add a count field row and tick the demand classes it covers.'))
+        self.taOdmeCountRemove = QtWidgets.QPushButton(self.tr('Remove'))
+        self.taOdmeCountRemove.setObjectName('taOdmeCountRemove')
+        self.taOdmeCountRemove.setToolTip(self.tr(
+            'Remove the selected count field row (or the last one).'))
+        grid.addWidget(self.taOdmeCountAdd, 2, 0)
+        grid.addWidget(self.taOdmeCountRemove, 2, 1)
+
+        insert_at = self.tabCalibrationLayout.indexOf(self.taOdmeGroup) + 1
+        self.tabCalibrationLayout.insertWidget(insert_at, group)
+
+        self.taOdmeCountAdd.clicked.connect(self._on_odme_count_add)
+        self.taOdmeCountRemove.clicked.connect(self._on_odme_count_remove)
+
+    def _demand_class_names(self):
+        """Distinct non-empty class field names from the Demand classes table, in order."""
+        names = []
+        seen = set()
+        for spec in self._class_specs():
+            field = spec['field']
+            if field and field not in seen:
+                seen.add(field)
+                names.append(field)
+        return names
+
+    def _odme_count_field_combo(self, field=''):
+        """New numeric field combo of an ODME count row, pointed at the counts layer."""
+        combo = QgsFieldComboBox()
+        combo.setAllowEmptyFieldName(True)
+        combo.setFilters(
+            QgsFieldProxyModel.Filter.Numeric
+            if hasattr(QgsFieldProxyModel, 'Filter')
+            else QgsFieldProxyModel.Numeric)
+        combo.setLayer(self.taCountsCombo.currentLayer())
+        if field:
+            combo.setField(field)
+        combo.fieldChanged.connect(self._update_traffic_tab_state)
+        return combo
+
+    def _odme_classes_combo(self, checked=None):
+        """New checkable combo populated with the current demand class names."""
+        combo = QgsCheckableComboBox()
+        combo.setDefaultText(self.tr('Select classes…'))
+        keep = set(checked or ())
+        for name in self._demand_class_names():
+            state = (Qt.CheckState.Checked if name in keep
+                     else Qt.CheckState.Unchecked)
+            combo.addItemWithCheckState(name, state)
+        combo.checkedItemsChanged.connect(self._update_traffic_tab_state)
+        return combo
+
+    def _add_odme_count_row(self, field='', classes=None):
+        """Append a row (Count field, Classes) to taOdmeCountTable."""
+        table = self.taOdmeCountTable
+        row = table.rowCount()
+        table.insertRow(row)
+        table.setCellWidget(row, 0, self._odme_count_field_combo(field))
+        table.setCellWidget(row, 1, self._odme_classes_combo(classes))
+
+    def _on_odme_count_add(self):
+        """"Add count field": append a blank row to the counts-by-class table."""
+        self._add_odme_count_row()
+        self._update_traffic_tab_state()
+
+    def _on_odme_count_remove(self):
+        """"Remove": drop the selected row (or the last one) from taOdmeCountTable."""
+        table = self.taOdmeCountTable
+        row = table.currentRow()
+        if row < 0:
+            row = table.rowCount() - 1
+        if row >= 0:
+            table.removeRow(row)
+        self._update_traffic_tab_state()
+
+    def _refresh_odme_count_classes(self):
+        """Sync every checkable combo in taOdmeCountTable with demand classes, preserving checks."""
+        if not hasattr(self, 'taOdmeCountTable'):
+            return
+        names = self._demand_class_names()
+        table = self.taOdmeCountTable
+        for row in range(table.rowCount()):
+            combo = table.cellWidget(row, 1)
+            if combo is None:
+                continue
+            keep = set(combo.checkedItems())
+            prev = combo.blockSignals(True)
+            try:
+                combo.clear()
+                for name in names:
+                    state = (Qt.CheckState.Checked if name in keep
+                             else Qt.CheckState.Unchecked)
+                    combo.addItemWithCheckState(name, state)
+            finally:
+                combo.blockSignals(prev)
+
+    def _validate_odme_count_rows(self):
+        """Check the counts-by-class table; warn naming the row and return None on error.
+
+        Returns:
+            list[tuple[str, list[str]]] | None: ``[(count_field, [class_names])]`` when valid.
+        """
+        table = self.taOdmeCountTable
+        if table.rowCount() == 0:
+            self._push_message(self.tr(
+                'Counts by class: add at least one count field row for '
+                'multiclass ODME.'))
+            return None
+        rows = []
+        seen = set()
+        for idx in range(table.rowCount()):
+            row = idx + 1
+            field_combo = table.cellWidget(idx, 0)
+            classes_combo = table.cellWidget(idx, 1)
+            field = field_combo.currentField() if field_combo is not None else ''
+            classes = (
+                list(classes_combo.checkedItems())
+                if classes_combo is not None else []
+            )
+            if not field:
+                self._push_message(self.tr(
+                    'Counts by class: row {0} has no count field selected.'
+                ).format(row))
+                return None
+            if field in seen:
+                self._push_message(self.tr(
+                    "Counts by class: field '{1}' is used more than once "
+                    "(row {0})."
+                ).format(row, field))
+                return None
+            seen.add(field)
+            if not classes:
+                self._push_message(self.tr(
+                    "Counts by class: row {0} ('{1}') has no class ticked."
+                ).format(row, field))
+                return None
+            rows.append((field, classes))
+        return rows
+
     def _traffic_network_changed(self):
         """Point the highway-layer field combos at the selected network layer."""
         layer = self.taNetworkCombo.currentLayer()
@@ -856,9 +1046,14 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             combo = self.taClassTable.cellWidget(row, 0)
             if combo is not None:
                 keep = combo.currentField()
-                combo.setLayer(layer)
-                if keep:
-                    combo.setField(keep)
+                prev = combo.blockSignals(True)
+                try:
+                    combo.setLayer(layer)
+                    if keep:
+                        combo.setField(keep)
+                finally:
+                    combo.blockSignals(prev)
+        self._refresh_odme_count_classes()
 
     def _traffic_centroids_changed(self):
         """Point the traffic-id field combo at the selected centroids layer."""
@@ -869,6 +1064,18 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         layer = self.taCountsCombo.currentLayer()
         self.taCountField.setLayer(layer)
         self.taPostIdField.setLayer(layer)
+        if hasattr(self, 'taOdmeCountTable'):
+            for row in range(self.taOdmeCountTable.rowCount()):
+                combo = self.taOdmeCountTable.cellWidget(row, 0)
+                if combo is not None:
+                    keep = combo.currentField()
+                    prev = combo.blockSignals(True)
+                    try:
+                        combo.setLayer(layer)
+                        if keep:
+                            combo.setField(keep)
+                    finally:
+                        combo.blockSignals(prev)
 
     def _reload_recortes(self):
         """Populate the region combo from GisBR when a regional type is chosen (D5)."""
@@ -976,7 +1183,16 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             self.taCalibAssignCombo.currentLayer()
             and counts_ready
         ))
-        self.taRunOdme.setEnabled(assign_ready and counts_ready)
+        self.taOdmeClassGroup.setEnabled(multiclass_mode)
+        if multiclass_mode:
+            odme_ready = (
+                assign_ready
+                and bool(self.taCountsCombo.currentLayer())
+                and self.taOdmeCountTable.rowCount() >= 1
+            )
+        else:
+            odme_ready = assign_ready and counts_ready
+        self.taRunOdme.setEnabled(odme_ready)
         self.taExportCalibratedOd.setEnabled(bool(
             self._last_calib_factor is not None
             and self.taMatrixCombo.currentLayer()
@@ -1343,39 +1559,52 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         Args:
             with_ids (bool): When True, also return a parallel list of
                 ``(orig_id, dest_id)`` tuples with the original zone ids read
-                from the matrix rows.
+                from the matrix rows (or ``{field: [(orig_id, dest_id)]}``
+                parallel to each field when ``value_fields`` is given).
             value_fields (list | None): Multiclass (issue #4): one demand field
                 per class, read in a single pass. A row with unknown zone ids
                 counts once as unmatched; a row whose demand in some field is
-                not a number counts once and skips only that field. Cannot be
-                combined with ``with_ids``.
+                not a number counts once and skips only that field.
 
         Returns:
             tuple: ``(od_pairs, unmatched)`` when ``with_ids`` is False, or
             ``(od_pairs, unmatched, od_ids)`` when ``with_ids`` is True. With
-            ``value_fields``, ``od_pairs`` is ``{field: [triples]}``.
+            ``value_fields``, ``od_pairs`` is ``{field: [triples]}`` and
+            ``od_ids`` is ``{field: [(orig_id, dest_id)]}``.
         """
         if value_fields is not None:
             if od_matrix is None:
-                return {f: [] for f in value_fields}, 0
+                empty = {f: [] for f in value_fields}
+                if with_ids:
+                    return empty, 0, {f: [] for f in value_fields}
+                return empty, 0
             rows = (od_matrix.getFeatures() if hasattr(od_matrix, 'getFeatures')
                     else od_matrix)
             by_field = {f: [] for f in value_fields}
+            ids_by_field = {f: [] for f in value_fields} if with_ids else None
             unmatched = 0
             for row in rows:
-                o_node = zone_node.get(self._zone_key(row[origin_field]))
-                d_node = zone_node.get(self._zone_key(row[dest_field]))
+                o_raw = row[origin_field]
+                d_raw = row[dest_field]
+                o_node = zone_node.get(self._zone_key(o_raw))
+                d_node = zone_node.get(self._zone_key(d_raw))
                 if o_node is None or d_node is None:
                     unmatched += 1
                     continue
                 bad = False
                 for field in value_fields:
                     try:
-                        by_field[field].append((o_node, d_node, float(row[field])))
+                        demand = float(row[field])
                     except (TypeError, ValueError):
                         bad = True
+                        continue
+                    by_field[field].append((o_node, d_node, demand))
+                    if with_ids:
+                        ids_by_field[field].append((o_raw, d_raw))
                 if bad:
                     unmatched += 1
+            if with_ids:
+                return by_field, unmatched, ids_by_field
             return by_field, unmatched
         if od_matrix is None:
             return ([], 0, []) if with_ids else ([], 0)
@@ -1671,12 +1900,13 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         Args:
             with_ids (bool): When True, also return the parallel list of
-                original ``(orig_id, dest_id)`` tuples from ``read_od_pairs``.
+                original ``(orig_id, dest_id)`` tuples from ``read_od_pairs``
+                (or ``{field: [(orig_id, dest_id)]}`` when ``class_specs`` is
+                given).
             class_specs (list | None): Validated rows of the class table
                 (multiclass mode, issue #4). The network is then built with
                 capacity in PCE/h and ``od_pairs`` is a list of
                 ``multiclass.Classe`` (demand as read, before the K factor).
-                Not combinable with ``with_ids``.
 
         Returns:
             tuple | None: ``(graph, arcs, zone_node, od_pairs, unmatched)``
@@ -1726,11 +1956,19 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return None
 
         if class_specs:
-            by_field, unmatched = self.read_od_pairs(
-                self.taMatrixCombo.currentLayer(), zone_node,
-                origin_field=self.taOriginField.currentField(),
-                dest_field=self.taDestField.currentField(),
-                value_fields=[spec['field'] for spec in class_specs])
+            fields = [spec['field'] for spec in class_specs]
+            if with_ids:
+                by_field, unmatched, ids_by_field = self.read_od_pairs(
+                    self.taMatrixCombo.currentLayer(), zone_node,
+                    origin_field=self.taOriginField.currentField(),
+                    dest_field=self.taDestField.currentField(),
+                    value_fields=fields, with_ids=True)
+            else:
+                by_field, unmatched = self.read_od_pairs(
+                    self.taMatrixCombo.currentLayer(), zone_node,
+                    origin_field=self.taOriginField.currentField(),
+                    dest_field=self.taDestField.currentField(),
+                    value_fields=fields)
             classes = [
                 multiclass.Classe(spec['field'], by_field[spec['field']],
                                   spec['ucp'], spec['heavy'])
@@ -1742,6 +1980,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                             'that Origin, Destination and Traffic id use the '
                             'same id scheme.'), level='critical')
                 return None
+            if with_ids:
+                return g, arcs, zone_node, classes, unmatched, ids_by_field
             return g, arcs, zone_node, classes, unmatched
 
         if with_ids:
@@ -2239,18 +2479,401 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             })
         return calibration.resumo(rows)
 
-    def run_odme(self):
-        """Estimate the OD matrix from traffic counts via bi-level Spiess ODME (D3, D5)."""
-        if self._is_multiclass():
-            self._push_message(self.tr(
-                'ODME requires a single class: clear the Demand classes table '
-                'and use the demand field.'))
+    @staticmethod
+    def _odme_obs_rows(obs_entries, volumes, fator):
+        """Build ``calibration.resumo`` rows from matched multiclass observations (D6)."""
+        rows = []
+        for r_init, obs_idx in obs_entries:
+            contagem = float(r_init['contagem'])
+            modelado = max(0.0, float(volumes[obs_idx]) * float(fator))
+            g_val = calibration.geh(modelado, contagem)
+            rows.append({
+                'contagem': contagem,
+                'modelado': modelado,
+                'geh': g_val,
+                'faixa': calibration.faixa_geh(g_val),
+            })
+        return rows
+
+    def _odme_unit_notes(self, k, fator, include_hour=False):
+        """Return D5 matrix-unit/K/factor notes and the daily factor=1 warning."""
+        notes = []
+        if k is not None:
+            notes.append(self.tr(
+                'matrix unit: veh/day (AADT), K = {:g}, factor = {:g}'
+            ).format(k, fator))
+            if abs(fator - 1.0) <= 1e-9:
+                notes.append(self.tr(
+                    'counts compared as peak-hour volumes (factor 1); '
+                    'for daily counts use 1/K = {:g}'
+                ).format(1.0 / k))
+        elif include_hour:
+            notes.append(self.tr(
+                'matrix unit: veh/h (peak hour), factor = {:g}'
+            ).format(fator))
+        return notes
+
+    def _run_odme_multiclass(self):
+        """Estimate per-class OD matrices via multiclass bi-level Spiess ODME (D4, D5, D6)."""
+        specs = self._validate_class_inputs()
+        if specs is None:
             return
+        count_rows = self._validate_odme_count_rows()
+        if count_rows is None:
+            return
+        k = None
         if self._unit_is_daily():
-            self._push_message(self.tr(
-                'ODME works on a peak-hour matrix: set the matrix unit to '
-                'veh/h (peak hour).'))
+            k = self._validate_peak_factor()
+            if k is None:
+                return
+
+        fator = self.taCalibFactor.value()
+        if fator <= 0.0:
+            self._push_message(
+                self.tr('Model → count factor must be positive.'),
+                level='critical',
+            )
             return
+
+        method = self._traffic_method()
+        max_iter = self.taMaxIter.value()
+        gap_tol = self.taGapTol.value()
+        posts_layer = self.taCountsCombo.currentLayer()
+        post_id_field = self.taPostIdField.currentField() or None
+        max_dist_m = self.taCalibMaxDist.value()
+        max_outer = self.taOdmeOuterIter.value()
+        max_inner = self.taOdmeInnerIter.value()
+
+        progress = (
+            self._push_progress(self.tr('Estimating OD matrix (ODME)…'))
+            if iface is not None and iface.messageBar() is not None else None
+        )
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            # 1. Build network (capacity in PCE/h) and read per-class OD pairs + ids
+            prepared = self._prepare_assignment(with_ids=True, class_specs=specs)
+            if prepared is None:
+                return
+            g, arcs, _zone_node, classes_input, unmatched, ids_by_field = prepared
+
+            # 2. Convert daily demand to peak-hour when unit is veh/day (D5)
+            classes_work = (
+                multiclass.aplicar_fator_k(classes_input, k)
+                if k is not None else classes_input
+            )
+
+            # 3. Initial multiclass assignment + in-memory layer (not written to GPKG)
+            assign_kwargs = {'max_iter': max_iter, 'gap_tol': gap_tol}
+            flows_ucp_before, _history_init, stats_init = multiclass.assign_multiclasse(
+                g,
+                arcs=arcs,
+                classes=classes_work,
+                method=method,
+                **assign_kwargs,
+            )
+            fluxos_classe_before = stats_init['fluxos_classe']
+            mem_init_layer = outputs.flows_to_layer(
+                arcs, flows_ucp_before, stats=stats_init, crs=self.traffic_crs
+            )
+
+            # 4. Match count posts per row in taOdmeCountTable (D4)
+            arc_idx_by_id = {str(arc.arc_id): i for i, arc in enumerate(arcs)}
+            observacoes = []
+            row_data = []
+            total_valid_posts = 0
+            transform_ctx = QgsProject.instance().transformContext()
+
+            for count_field, row_classes in count_rows:
+                try:
+                    resultados_row, n_invalidos_row = counts.casar_postos(
+                        assign_layer=mem_init_layer,
+                        posts_layer=posts_layer,
+                        count_field=count_field,
+                        id_field=post_id_field,
+                        max_dist_m=max_dist_m,
+                        fator=1.0,
+                        transform_context=transform_ctx,
+                    )
+                except (ValueError, RuntimeError) as err:
+                    self._push_message(str(err), level='critical')
+                    return
+
+                total_valid_posts += len(resultados_row)
+                obs_entries = []
+                post_obs_map = []
+                n_sem_link = 0
+                for r in resultados_row:
+                    if r.get('faixa') == 'sem_link':
+                        n_sem_link += 1
+                        post_obs_map.append((r, None))
+                        continue
+                    indices = {
+                        arc_idx_by_id[aid]
+                        for aid in (r.get('arc_ids') or [])
+                        if aid in arc_idx_by_id
+                    }
+                    if not indices:
+                        n_sem_link += 1
+                        post_obs_map.append((r, None))
+                        continue
+                    contagem = float(r['contagem'])
+                    obs_idx = len(observacoes)
+                    observacoes.append((indices, list(row_classes), contagem / fator))
+                    obs_entries.append((r, obs_idx))
+                    post_obs_map.append((r, obs_idx))
+
+                row_data.append({
+                    'field': count_field,
+                    'classes': list(row_classes),
+                    'obs_entries': obs_entries,
+                    'post_obs_map': post_obs_map,
+                    'n_invalidos': n_invalidos_row,
+                    'n_sem_link': n_sem_link,
+                })
+
+            if total_valid_posts == 0:
+                self._push_message(
+                    self.tr('No valid count posts found.'), level='critical'
+                )
+                return
+            if not observacoes:
+                self._push_message(
+                    self.tr(
+                        'No count post matched the highway network within {:.0f} m.'
+                    ).format(max_dist_m),
+                    level='critical',
+                )
+                return
+
+            # 5. Run multiclass bi-level Spiess ODME
+            classes_est, flows_ucp_after, hist_odme, stats_final = (
+                odme.estimar_matriz_multiclasse(
+                    g,
+                    arcs,
+                    classes_work,
+                    observacoes,
+                    method=method,
+                    max_outer=max_outer,
+                    max_inner=max_inner,
+                    assign_kwargs=assign_kwargs,
+                    progress=lambda _k, _m: QApplication.processEvents(),
+                )
+            )
+            fluxos_classe_after = stats_final['fluxos_classe']
+            stats_final = self._annotate_stats(stats_final, specs, k)
+
+            # 6. Publish final multiclass assigned layer as alocacao_odme
+            assigned_layer = self._publish_traffic_layer(
+                arcs,
+                flows_ucp_after,
+                stats_final,
+                self.traffic_crs,
+                layer_name='alocacao_odme',
+            )
+            if assigned_layer is not None:
+                self.taCalibAssignCombo.setLayer(assigned_layer)
+
+            # 7. Write estimated per-class OD matrix matriz_od_odme_classes (D5, D6)
+            class_names = [c.nome for c in classes_est]
+            por_par = {}
+            for classe in classes_est:
+                nome = classe.nome
+                pares_ids = ids_by_field.get(nome, [])
+                for (o_id, d_id), (_o_node, _d_node, dem) in zip(
+                    pares_ids, classe.od_pairs
+                ):
+                    val = (float(dem) / k) if k is not None else float(dem)
+                    chave = (o_id, d_id)
+                    if chave not in por_par:
+                        por_par[chave] = {}
+                    por_par[chave][nome] = por_par[chave].get(nome, 0.0) + val
+            linhas = [(o_id, d_id, vals) for (o_id, d_id), vals in por_par.items()]
+            od_mem_layer = self._build_class_matrix_layer(
+                linhas, class_names, layer_name='matriz_od_odme_classes'
+            )
+            self._write_layer_to_gpkg(od_mem_layer, 'matriz_od_odme_classes')
+
+            # 8. Publish one post-ODME GEH layer per count row (D6)
+            vols_before = odme.volumes_observacoes(fluxos_classe_before, observacoes)
+            vols_after = odme.volumes_observacoes(fluxos_classe_after, observacoes)
+            used_geh_tables = set()
+            for row in row_data:
+                resultados_after = []
+                for r_init, obs_idx in row['post_obs_map']:
+                    contagem = float(r_init['contagem'])
+                    if obs_idx is None:
+                        modelado = 0.0
+                        dif = float(modelado - contagem)
+                        dif_pct = (
+                            None if contagem == 0.0
+                            else float(100.0 * (modelado - contagem) / contagem)
+                        )
+                        resultados_after.append({
+                            'posto': r_init['posto'],
+                            'contagem': contagem,
+                            'modelado': modelado,
+                            'fator': float(fator),
+                            'dif': dif,
+                            'dif_pct': dif_pct,
+                            'geh': None,
+                            'faixa': 'sem_link',
+                            'link_id': None,
+                            'dist_m': None,
+                            'geometry': r_init.get('geometry'),
+                        })
+                    else:
+                        modelado = max(0.0, float(vols_after[obs_idx]) * float(fator))
+                        dif = float(modelado - contagem)
+                        dif_pct = (
+                            None if contagem == 0.0
+                            else float(100.0 * (modelado - contagem) / contagem)
+                        )
+                        geh_val = float(calibration.geh(modelado, contagem))
+                        faixa = calibration.faixa_geh(geh_val)
+                        resultados_after.append({
+                            'posto': r_init['posto'],
+                            'contagem': contagem,
+                            'modelado': modelado,
+                            'fator': float(fator),
+                            'dif': dif,
+                            'dif_pct': dif_pct,
+                            'geh': geh_val,
+                            'faixa': faixa,
+                            'link_id': r_init.get('link_id'),
+                            'dist_m': r_init.get('dist_m'),
+                            'geometry': r_init.get('geometry'),
+                        })
+                slug_base = scenarios.slug(row['field']) or 'contagem'
+                base_table = f'calibracao_geh_odme_{slug_base}'
+                table_name = base_table
+                suffix_n = 2
+                while table_name in used_geh_tables:
+                    table_name = f'{base_table}_{suffix_n}'
+                    suffix_n += 1
+                used_geh_tables.add(table_name)
+                geh_mem = outputs.calibration_to_layer(
+                    resultados_after, crs=self.traffic_crs, layer_name=table_name
+                )
+                geh_out = self._write_layer_to_gpkg(geh_mem, table_name)
+                if geh_out is not None:
+                    outputs.apply_geh_style(geh_out)
+        except Exception as err:
+            self._push_message(
+                self.tr('ODME failed: {}').format(err), level='critical'
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+            if (iface is not None and progress is not None
+                    and iface.messageBar() is not None):
+                iface.messageBar().popWidget(progress)
+
+        # 9. Final report: per count row + total before -> after, trips, D5 notes (D6)
+        def _fmt_rmse(res):
+            return f"{res['rmse_pct']:.1f}%" if res['rmse_pct'] is not None else 'n/a'
+
+        all_obs_entries = []
+        row_summaries = []
+        for row in row_data:
+            entries = row['obs_entries']
+            all_obs_entries.extend(entries)
+            res_b = calibration.resumo(self._odme_obs_rows(entries, vols_before, fator))
+            res_a = calibration.resumo(self._odme_obs_rows(entries, vols_after, fator))
+            cls_label = '+'.join(row['classes'])
+            row_summaries.append(
+                self.tr(
+                    '{field} ({classes}): %RMSE {rmse_b} → {rmse_a} · '
+                    'A {a_b:.1f}% → {a_a:.1f}%'
+                ).format(
+                    field=row['field'],
+                    classes=cls_label,
+                    rmse_b=_fmt_rmse(res_b),
+                    rmse_a=_fmt_rmse(res_a),
+                    a_b=res_b['pct_a'] * 100.0,
+                    a_a=res_a['pct_a'] * 100.0,
+                )
+            )
+
+        resumo_total_b = calibration.resumo(
+            self._odme_obs_rows(all_obs_entries, vols_before, fator)
+        )
+        resumo_total_a = calibration.resumo(
+            self._odme_obs_rows(all_obs_entries, vols_after, fator)
+        )
+        dnit_status = (
+            self.tr('met') if resumo_total_a['atende_dnit'] else self.tr('not met')
+        )
+        level = 'success' if resumo_total_a['atende_dnit'] else 'warning'
+
+        trips_parts = []
+        for cls_in, cls_est in zip(classes_input, classes_est):
+            t_b = sum(dem for _o, _d, dem in cls_in.od_pairs)
+            t_a_raw = sum(dem for _o, _d, dem in cls_est.od_pairs)
+            t_a = (t_a_raw / k) if k is not None else t_a_raw
+            delta = (
+                f" ({(t_a - t_b) / t_b * 100.0:+.1f}%)"
+                if t_b > 0.0 else ''
+            )
+            trips_parts.append(f'{cls_in.nome}: {t_b:.1f} → {t_a:.1f}{delta}')
+
+        extra_notes = self._odme_unit_notes(k, fator, include_hour=True)
+        n_sem_link_total = sum(row['n_sem_link'] for row in row_data)
+        if n_sem_link_total:
+            extra_notes.append(
+                self.tr('{} post(s) without a link within {:.0f} m').format(
+                    n_sem_link_total, max_dist_m
+                )
+            )
+        if unmatched:
+            extra_notes.append(
+                self.tr(
+                    '{} matrix rows ignored (unknown ids or invalid demand)'
+                ).format(unmatched)
+            )
+        extra_str = ('; ' + '; '.join(extra_notes)) if extra_notes else ''
+
+        msg = self.tr(
+            'ODME ({method}, multiclass): {n_obs} observation(s) in {n_outer} '
+            'outer iteration(s) — {per_row} — '
+            'total: %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · '
+            'A+B {ab_b:.1f}% → {ab_a:.1f}% — '
+            'trips: {trips} — DNIT criterion: {status}{extra}'
+        ).format(
+            method=method.upper(),
+            n_obs=len(observacoes),
+            n_outer=len(hist_odme),
+            per_row='; '.join(row_summaries),
+            rmse_b=_fmt_rmse(resumo_total_b),
+            rmse_a=_fmt_rmse(resumo_total_a),
+            a_b=resumo_total_b['pct_a'] * 100.0,
+            a_a=resumo_total_a['pct_a'] * 100.0,
+            ab_b=resumo_total_b['pct_ab'] * 100.0,
+            ab_a=resumo_total_a['pct_ab'] * 100.0,
+            trips=', '.join(trips_parts),
+            status=dnit_status,
+            extra=extra_str,
+        )
+        self._push_message(msg, level=level)
+
+        for row in row_data:
+            if row['n_invalidos']:
+                QgsMessageLog.logMessage(
+                    self.tr(
+                        "Count field '{}': {} post(s) without a valid value (skipped)"
+                    ).format(row['field'], row['n_invalidos']),
+                    'Desire Lines',
+                    Qgis.MessageLevel.Info,
+                )
+
+    def run_odme(self):
+        """Estimate the OD matrix from traffic counts via bi-level Spiess ODME (D3, D4, D5, D6)."""
+        if self._is_multiclass():
+            return self._run_odme_multiclass()
+        k = None
+        if self._unit_is_daily():
+            k = self._validate_peak_factor()
+            if k is None:
+                return
         method = self._traffic_method()
         max_iter = self.taMaxIter.value()
         gap_tol = self.taGapTol.value()
@@ -2285,11 +2908,17 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             if prepared is None:
                 return
             g, arcs, _zone_node, od_pairs, unmatched, od_ids = prepared
+            od_pairs_work = (
+                multiclass.aplicar_fator_k(
+                    [multiclass.Classe('demanda', od_pairs, 1.0, False)], k
+                )[0].od_pairs
+                if k is not None else od_pairs
+            )
 
             # 2. Initial assignment + in-memory layer (not written to GPKG)
             assign_kwargs = {'max_iter': max_iter, 'gap_tol': gap_tol}
             flows_before, _history_init, stats_init = assignment.assign(
-                g, arcs, od_pairs, method=method, **assign_kwargs
+                g, arcs, od_pairs_work, method=method, **assign_kwargs
             )
             mem_init_layer = outputs.flows_to_layer(
                 arcs, flows_before, stats=stats_init, crs=self.traffic_crs
@@ -2349,7 +2978,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             od_est, flows_after, hist_odme, stats_final = odme.estimar_matriz(
                 g,
                 arcs,
-                od_pairs,
+                od_pairs_work,
                 postos_arcos,
                 alvos,
                 method=method,
@@ -2371,7 +3000,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 self.taCalibAssignCombo.setLayer(assigned_layer)
 
             # 7. Write estimated OD matrix table matriz_od_odme to GPKG
-            od_demands = [dem for _o, _d, dem in od_est]
+            od_demands = (
+                [dem / k for _o, _d, dem in od_est]
+                if k is not None
+                else [dem for _o, _d, dem in od_est]
+            )
             od_mem_layer = self._build_odme_matrix_layer(
                 matrix_layer,
                 origin_field,
@@ -2417,7 +3050,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         ab_before = resumo_before['pct_ab'] * 100.0
         ab_after = resumo_after['pct_ab'] * 100.0
         trips_before = sum(dem for _o, _d, dem in od_pairs)
-        trips_after = sum(dem for _o, _d, dem in od_est)
+        trips_after = sum(od_demands)
         trips_delta_str = (
             f" ({(trips_after - trips_before) / trips_before * 100.0:+.1f}%)"
             if trips_before > 0.0 else ''
@@ -2432,6 +3065,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             ).format(unmatched)
             if unmatched else ''
         )
+        unit_notes = self._odme_unit_notes(k, fator, include_hour=False)
+        unit_str = ('; ' + '; '.join(unit_notes)) if unit_notes else ''
         dnit_status = (
             self.tr('met') if resumo_after['atende_dnit'] else self.tr('not met')
         )
@@ -2442,7 +3077,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             '%RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · '
             'A+B {ab_b:.1f}% → {ab_a:.1f}% · '
             'trips {t_b:.1f} → {t_a:.1f}{t_delta} — '
-            'DNIT criterion: {status}{unmatched}'
+            'DNIT criterion: {status}{unmatched}{unit}'
         ).format(
             method=method.upper(),
             n_used=n_used,
@@ -2459,6 +3094,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             t_delta=trips_delta_str,
             status=dnit_status,
             unmatched=unmatched_str,
+            unit=unit_str,
         )
         self._push_message(msg, level=level)
 

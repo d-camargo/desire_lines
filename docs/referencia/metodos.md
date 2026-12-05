@@ -321,6 +321,40 @@ O teto garante que nenhuma célula chegue a zero ou fique negativa. O laço inte
 * As proporções de rota vêm de um AoN sobre custos de equilíbrio, o que é uma aproximação (o equilíbrio divide um par entre várias rotas).
 * O ODME ajusta a matriz às contagens e pode distorcer a estrutura da matriz original se as contagens forem ruins ou inconsistentes; confira o total de viagens e as maiores variações.
 
+#### Multiclasse
+
+Com a tabela de classes preenchida, o ODME ajusta **uma matriz por classe** a contagens por classe. É a extensão do gradiente de Spiess (1990) a observações que cobrem conjuntos de classes.
+
+**Observação e volume modelado.** Uma observação $o$ é o trio (arcos do posto $p_o$, conjunto de classes $C_o$ que a contagem cobre, meta $\hat c_o$ = contagem / fator). O volume modelado é em **veículos** (não em UCP):
+
+$$v_o = \sum_{c \in C_o} \sum_{od} P_{od,p_o}\, t_{c,od}$$
+
+Cada variável é um par (classe $c$, par $od$) com demanda $t_{c,od}$; a incidência $P_{od,p_o}$ só vale nas observações com $c \in C_o$. Um posto com várias contagens (por exemplo leves, pesados e total) gera uma observação por contagem.
+
+**Gradiente e atualização.** Com $Z = \tfrac{1}{2} \sum_o (v_o - \hat c_o)^2$:
+
+$$g_{c,od} = \sum_{o:\, c \in C_o} P_{od,p_o}\,(v_o - \hat c_o), \qquad t_{c,od} \leftarrow t_{c,od}\,(1 - \lambda\, g_{c,od})$$
+
+**Passo único.** Há **um só $\lambda$ para todas as classes**: o passo ótimo $\lambda^*$ tem a mesma fórmula da classe única, somada sobre as observações, com $v'_o = -\sum_{c \in C_o} \sum_{od} P_{od,p_o}\, t_{c,od}\, g_{c,od}$, e o teto é tomado sobre todas as classes juntas:
+
+$$\lambda \le \frac{0{,}9}{\max(g_{c,od} > 0)}$$
+
+Com uma única classe o método se reduz exatamente ao ODME de classe única (teste de regressão com tolerância de $10^{-9}$).
+
+**Laço externo.** É o mesmo da classe única (amortecimento e parada quando a melhora relativa do %RMSE fica abaixo de 0,1 %), mas a realocação usa `assign_multiclasse`: equilíbrio multiclasse em UCP, com custo comum a todas as classes (BPR sobre o fluxo total em UCP, capacidade em UCP/h). Os custos dos caminhos são $t_0$ no AoN e BPR sobre o fluxo total final em UCP nos métodos de equilíbrio. Como o custo é comum, o caminho AoN de um par é o mesmo para todas as classes; os caminhos são calculados uma vez por iteração externa, sobre a união dos pares com demanda > 0 em alguma classe.
+
+**Fator K e fator modelo → contagem (D5).** A alocação sempre roda em hora de pico. Com a matriz em veíc/dia, as demandas das classes são multiplicadas por K antes do ODME (como na alocação) e a matriz estimada é dividida por K na saída ($t_{dia} = t_{h} / K$), voltando na unidade de entrada; por ser multiplicativo, equivale a ajustar na escala diária. A meta é contagem / fator. Para contagens diárias (VMDa) com matriz diária, use fator $= 1/K$ (por exemplo, K = 0,10 → fator 10). A mensagem final sempre declara unidade, K e fator; com veíc/dia e fator = 1 ela acrescenta um aviso (não bloqueante) de que as contagens foram comparadas como volumes de hora de pico. **O ODME de classe única também aceita veíc/dia** (K aplicado na entrada, ÷K na saída, nota na mensagem); com veíc/h o comportamento é o de antes.
+
+**Limitações específicas.**
+
+* Células zero continuam zero **por classe**.
+* Uma classe que nenhuma observação cobre não muda.
+* Uma contagem agregada (por exemplo P_I + P_II) escala as duas classes pelo mesmo fator multiplicativo em cada par, preservando a razão P_I/P_II da semente.
+* As proporções de rota são caminhos AoN sobre custos de equilíbrio (aproximação).
+* Um posto com contagem classificada **e** contagem total gera duas observações e conta duas vezes; use a linha do total apenas onde não há classificação.
+
+**Arranjo do DNIT (2026).** DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, itens iii a v, descreve: (iii) alocação de equilíbrio multiclasse com UCP 1 para leves e 2 para pesados; (iv) 500 iterações de alocação e 20 iterações de ajuste da matriz OD; (v) gap relativo de 0,0001 nos dois processos. Os parâmetros do painel permitem esse arranjo: método BFW, *Iterações* = 500 e *Tolerância do gap* = 0,0001 na aba Alocação, e *Iterações externas (realocação)* = 20 (20 ajustes = Outer 20). **Ressalva:** o laço externo do ODME do plugin para antes se a melhora relativa do %RMSE ficar abaixo de 0,1 %; ele **não** usa gap de 0,0001 como regra de parada do ajuste da matriz, então pode rodar menos de 20 iterações.
+
 **Referência:** Spiess, H. (1990). *A gradient approach for the O-D matrix adjustment problem*. Centre de Recherche sur les Transports, Université de Montréal, publicação 693.
 
 ### 7.6 O que NÃO é feito (Limitações de Escopo)
@@ -401,7 +435,7 @@ PNT é a **Pesquisa Nacional de Tráfego**. O preset do plugin usa:
 
 ### 9.5 ODME e limitações
 
-* **O ODME só roda em classe única.** Com a tabela de classes preenchida o botão avisa e não roda; o ODME também exige matriz de hora de pico.
+* **O ODME roda também em multiclasse**, com contagens por classe (ver [Multiclasse](#multiclasse) em 7.5), e aceita matriz em veíc/dia com o fator K (K aplicado na entrada, matriz estimada ÷K na saída).
 * **UCP fixa por classe.** A UCP não varia com o arco, o relevo nem o nível de congestionamento.
 * **Mesma função de custo para todas as classes.** Não há tempo, custo de pedágio ou valor do tempo por classe; as classes se distinguem apenas pela UCP e pela demanda.
 * **UCP vem do usuário ou do preset.** O plugin não infere UCP.

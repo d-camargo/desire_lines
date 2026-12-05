@@ -321,6 +321,40 @@ The cap ensures no cell goes to zero or negative. The inner loop stops if $\sum_
 * Route proportions come from an AoN on equilibrium costs, which is an approximation (equilibrium splits a pair over several routes).
 * ODME fits the matrix to the counts and can distort the structure of the original matrix if counts are bad or inconsistent; check total trips and the largest variations.
 
+#### Multiclass
+
+With the class table filled in, ODME fits **one matrix per class** to counts by class. It is the extension of the Spiess (1990) gradient to observations that cover sets of classes.
+
+**Observation and modeled volume.** An observation $o$ is the triple (arcs of post $p_o$, set of classes $C_o$ the count covers, target $\hat c_o$ = count / factor). The modeled volume is in **vehicles** (not PCE):
+
+$$v_o = \sum_{c \in C_o} \sum_{od} P_{od,p_o}\, t_{c,od}$$
+
+Each variable is a (class $c$, pair $od$) with demand $t_{c,od}$; the incidence $P_{od,p_o}$ only applies to observations with $c \in C_o$. A post with several counts (for example light, heavy and total) yields one observation per count.
+
+**Gradient and update.** With $Z = \tfrac{1}{2} \sum_o (v_o - \hat c_o)^2$:
+
+$$g_{c,od} = \sum_{o:\, c \in C_o} P_{od,p_o}\,(v_o - \hat c_o), \qquad t_{c,od} \leftarrow t_{c,od}\,(1 - \lambda\, g_{c,od})$$
+
+**Single step.** There is **one $\lambda$ for all classes**: the optimal step $\lambda^*$ has the same formula as in the single-class case, summed over observations, with $v'_o = -\sum_{c \in C_o} \sum_{od} P_{od,p_o}\, t_{c,od}\, g_{c,od}$, and the cap is taken over all classes together:
+
+$$\lambda \le \frac{0.9}{\max(g_{c,od} > 0)}$$
+
+With a single class the method reduces exactly to single-class ODME (regression-tested to $10^{-9}$).
+
+**Outer loop.** It is the same as the single-class one (damping and stop when the relative %RMSE improvement falls below 0.1 %), but the reassignment uses `assign_multiclasse`: multiclass equilibrium in PCE, with a cost shared by all classes (BPR on the total flow in PCE, capacity in PCE/h). Path costs are $t_0$ for AoN and BPR on the final total PCE flow for the equilibrium methods. Since the cost is common, the AoN path of a pair is the same for every class; paths are computed once per outer iteration, over the union of pairs with demand > 0 in some class.
+
+**Factor K and model → count factor (D5).** The assignment always runs in peak hour. With the matrix in veh/day, the class demands are multiplied by K before ODME (as in assignment) and the estimated matrix is divided by K on output ($t_{day} = t_{h} / K$), coming back in the input unit; being multiplicative, it is equivalent to adjusting on the daily scale. The target is count / factor. For daily counts (AADT) with a daily matrix, use factor $= 1/K$ (for example, K = 0.10 → factor 10). The final message always states unit, K and factor; with veh/day and factor = 1 it adds a (non-blocking) warning that counts were compared as peak-hour volumes. **Single-class ODME also accepts veh/day** (K applied on input, ÷K on output, note in the message); with veh/h the behavior is as before.
+
+**Specific limitations.**
+
+* Zero cells stay zero **per class**.
+* A class not covered by any observation does not change.
+* An aggregated count (for example P_I + P_II) scales both classes by the same multiplicative factor in each pair, preserving the seed's P_I/P_II ratio.
+* Route proportions are AoN paths on equilibrium costs (approximation).
+* A post with both a classified count **and** a total count yields two observations and counts twice; use the total row only where there is no classification.
+
+**DNIT (2026) arrangement.** DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, items iii to v, describes: (iii) multiclass equilibrium assignment with PCE 1 for light and 2 for heavy; (iv) 500 assignment iterations and 20 OD-matrix adjustment iterations; (v) relative gap of 0.0001 in both processes. The panel parameters allow this arrangement: BFW method, *Iterations* = 500 and *Gap tolerance* = 0.0001 in the Assignment tab, and *Outer iterations (re-assignment)* = 20 (20 adjustments = Outer 20). **Caveat:** the plugin's ODME outer loop stops early if the relative %RMSE improvement falls below 0.1 %; it does **not** use a gap of 0.0001 as the stopping rule for the matrix adjustment, so it may run fewer than 20 iterations.
+
 **Reference:** Spiess, H. (1990). *A gradient approach for the O-D matrix adjustment problem*. Centre de Recherche sur les Transports, Université de Montréal, publication 693.
 
 ### 7.6 What is NOT Done (Scope Limitations)
@@ -401,7 +435,7 @@ PNT is the **Pesquisa Nacional de Tráfego** (Brazilian National Traffic Survey)
 
 ### 9.5 ODME and limitations
 
-* **ODME runs with a single class only.** With the class table filled in the button warns and does not run; ODME also requires a peak-hour matrix.
+* **ODME also runs in multiclass mode**, with counts by class (see [Multiclass](#multiclass) in 7.5), and accepts a veh/day matrix with factor K (K applied on input, estimated matrix ÷K on output).
 * **Fixed PCE per class.** The PCE does not vary with the arc, the terrain or the congestion level.
 * **Same cost function for all classes.** There is no per-class time, toll or value of time; classes differ only by PCE and demand.
 * **The PCE comes from the user or the preset.** The plugin does not infer PCE.
