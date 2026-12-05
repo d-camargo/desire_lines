@@ -8,7 +8,7 @@
 
 Da matriz origem/destino às linhas de desejo e à demanda alocada, dentro do QGIS.
 
-**Versão 0.7.4** · QGIS 3.0 a 4.x · Qt5 e Qt6 · GPL-2.0
+**Versão 0.7.4** · QGIS 3.0 a 4.x · Qt5 e Qt6 · GPL-2.0-or-later
 
 📖 Documentação: https://desirelines.dcamargo.com.br
 
@@ -85,4 +85,4 @@ Posts sobre o plugin em dcamargo.com.br, do mais recente ao mais antigo:
 
 ## Licença
 
-GPL-2.0, veja [LICENSE](LICENSE). Autor: Diego Camargo.
+GPL-2.0-or-later, veja [LICENSE](LICENSE). Autor: Diego Camargo.

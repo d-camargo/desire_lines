@@ -8,7 +8,7 @@
 
 From an origin/destination matrix to desire lines and assigned demand, inside QGIS.
 
-**Version 0.7.4** · QGIS 3.0 to 4.x · Qt5 and Qt6 · GPL-2.0
+**Version 0.7.4** · QGIS 3.0 to 4.x · Qt5 and Qt6 · GPL-2.0-or-later
 
 📖 Documentation: https://desirelines.dcamargo.com.br/en/
 
@@ -85,4 +85,4 @@ Posts about the plugin on dcamargo.com.br, newest first:
 
 ## License
 
-GPL-2.0, see [LICENSE](LICENSE). Author: Diego Camargo.
+GPL-2.0-or-later, see [LICENSE](LICENSE). Author: Diego Camargo.
