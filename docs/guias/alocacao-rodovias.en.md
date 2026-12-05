@@ -1,6 +1,6 @@
-# Highway Assignment
+# Macro-simulation (Highway)
 
-The **Highway Assignment** panel loads the OD matrix onto the **actual road
+The **Macro-simulation (Highway)** panel loads the OD matrix onto the **actual road
 network** (SNV/DER), computes the **capacity of each segment using the HCM 6th
 edition procedure** and returns volume, volume/capacity ratio (`vc`) and level
 of service per arc. It is the result that the synthetic network of the
@@ -9,7 +9,7 @@ there.
 
 To open the panel, use the **single toolbar button with a menu arrow** (a click
 opens the main dialog; the arrow opens the menu with *Desire Lines* and
-*Highway Assignment*) or go to the menu **Vector ▸ Desire Lines ▸ Highway Assignment**.
+*Macro-simulation (Highway)*) or go to the menu **Vector ▸ Desire Lines ▸ Macro-simulation (Highway)**.
 The panel docks on the right side of the QGIS window and can stay open while
 you navigate the map or edit layers.
 
@@ -281,6 +281,44 @@ The result is written to the shared output GeoPackage as **`alocacao_fw`**,
 
 Upon successful completion, the plugin automatically populates and selects the
 newly published layer in the *Assignment layer* field of the **Calibration tab**.
+
+## Matrices by class (e.g. PNT)
+
+The assignment can handle **several vehicle classes** at once (light and heavy, for example), each with its own demand and its **PCE** (passenger-car equivalent, UCP in Portuguese). The use case is the **PNT** — *Pesquisa Nacional de Tráfego*, the Brazilian National Traffic Survey —, whose matrices come in three classes: `Matriz_L` (light), `Matriz_P_I` and `Matriz_P_II` (heavy), in **vehicles per day (AADT, VMDa)**.
+
+Workflow:
+
+1. **Demand table.** The *OD matrix* layer/table must be in **long format**: one row per origin-destination pair, with the *Origin*, *Destination* columns and **one numeric column per class**. If you have the **wide** matrices (zone × zone, one per class), use the **Import class matrices (XLSX/CSV)…** button ([see below](#importing-class-matrices-pnt-file-format)).
+2. **Demand classes group.** An empty table means **single class** (the *Demand* field of the *Assignment* group still applies). With **one or more rows** the assignment is multiclass and the *Demand* field is disabled. Each row has *Field* (the class column), *PCE* (required, greater than zero) and *Heavy* (drives `pct_pesados_mod`). Use **Add class** and **Remove class** to edit the table.
+3. **PNT preset button.** Creates the three rows (`Matriz_L`, `Matriz_P_I`, `Matriz_P_II`), matches each *Field* by column name (left empty if the column does not exist), fills the PCE **1, 2 and 2**, ticks *Heavy* on P_I and P_II, sets the unit to *veh/day (AADT)* and the factor **K = 0.10**. All of it can be edited afterwards.
+4. **Unit and factor K.** *Matrix unit* is *veh/h (peak hour)* (default, no conversion) or *veh/day (AADT)*. With veh/day the **peak-hour factor K** (`0 < K ≤ 1`) is required and **all the demand of all classes is multiplied by K** before assigning. K = 0 means "not informed" and blocks the run with a warning.
+5. **Assign.** Before running, the plugin warns (and does not run) if a PCE is empty or ≤ 0, if a *Field* is empty or repeated, or if K is missing; the warning names the row. The final message lists the classes and PCE, the unit and K, and carries the hint *"for daily counts use calibration factor 1/K = …"* (the calibration field is **not** changed on its own). With the preset untouched the message cites *"PNT preset (DNIT)"*.
+
+!!! warning "Capacity in PCE/h in multiclass mode"
+    Heavy vehicles already enter through the PCE, so the HCM capacity is computed **without the f_HV factor** (heavy-vehicle percentage = 0 in the calculation) and is expressed in **PCE/h**; the heavy-vehicle parameter of these arcs gets `src_pct_veic_pesados = 'multiclasse'`. A capacity **you enter** (capacity field > 0) is also read as **PCE/h** in this mode. Nothing changes in single-class mode.
+
+**Source of the preset values.** The classes follow DNIT (2018), *Síntese do desenvolvimento técnico-científico da metodologia do VMDa*: matrices of the 2016-2017 Pesquisa Nacional de Tráfego (PNT) in Light Vehicles (L), Heavy_I (P_I; trucks and buses with up to 4 axles) and Heavy_II (P_II; trucks with 5 or more axles). The PCE follow DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, item iii: **PCE 1 for light and 2 for heavy vehicles**; since DNIT aggregates P_I and P_II as Heavy, both get 2. **K = 0.10** is the hourly-capacity ÷ daily-capacity ratio of the DNIT (2026) capacity-by-road-type table, where daily capacity = 10 × hourly capacity: it is an **inference from the table, not a declared K**. In the `_resumo` table the provenance of these values is `padrao` (preset) or `usuario` (edited). In the same note DNIT uses **500 iterations** and a **relative gap of 0.0001** for the VMDa assignment, which matches the plugin default of BFW / 500 / 1e-4.
+
+### Importing class matrices (PNT file format)
+
+The **Import class matrices (XLSX/CSV)…** button, in the *Demand classes* group, opens a file chooser and accepts **a single XLSX** or **one or more CSV** files:
+
+* **XLSX**: each **sheet** whose cell A1 is `O/D` is a class (the sheet name is the class name); sheets without `O/D` in A1, such as the centroid register, are ignored. In each sheet **row 1 and column A** carry the zone ids, in the same order; **an empty cell is 0**; values are integers ≥ 0 and the **diagonal** (intrazonal trips) may be non-zero. The 2016-2017 PNT file has the sheets `Centroides` (Node_ID, Centroide, UF), `Matriz_L`, `Matriz_P_I` and `Matriz_P_II`, sparse 5576 × 5576 zone matrices.
+* **CSV**: one wide file per class, same layout (`O/D` in the first column); the **file name** (without extension) is the class name; the separator (`;`, tab or `,`) is detected.
+
+What the button does: reads the file (without pandas, streaming), writes the long table **`matriz_od_classes`** (*Origem*, *Destino* and one `Double` column per class, only pairs with demand > 0) to the output GeoPackage, selects it as the *OD matrix* with *Origin*/*Destination* set, and **fills the class table**. If the class names match the PNT preset (`Matriz_L`, `Matriz_P_I`, `Matriz_P_II`), the PCE (1, 2, 2), *Heavy*, the *veh/day (AADT)* unit and K = 0.10 of the preset are applied, with provenance `padrao`; otherwise the PCE is left empty and must be filled in.
+
+The final message reports the classes, the number of pairs, the **total per class** and the **intrazonal total** (the diagonal, which the assignment ignores). Zones missing in some class (treated as 0) and ignored non-numeric cells become a **warning** (yellow), never silent. A negative value or an unreadable file stops the import with an error.
+
+!!! warning "Zone ids must be the centroid ids"
+    The PNT zones are the **Node_ID of the DNIT vectorised road network**. The *Centroids* layer must carry that id in the *Traffic id* field, otherwise the pairs do not match and the assignment warns.
+
+**Result.** The assignment layer gains `vol_<class>` (vehicles, one column per class), `volume_ucp` and `pct_pesados_mod`; `volume` becomes the total in **vehicles** and `vc` uses `volume_ucp` ÷ capacity (see [output fields](../referencia/campos-de-saida.md)). GEH calibration keeps working, because it uses the `volume` field (vehicles).
+
+!!! note "ODME only with a single class"
+    The **Estimate OD matrix (ODME)** button warns and does not run with the class table filled in, nor with the veh/day unit (ODME works on a peak-hour matrix). Empty the table and use the *Demand* field to estimate the matrix.
+
+Model details: [Multiclass assignment and factor K](../referencia/metodos.md#9-multiclass-assignment-and-factor-k).
 
 ## Calibration tab
 

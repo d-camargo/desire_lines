@@ -89,7 +89,31 @@ def urban_arc_count(arcs):
     return sum(1 for arc in (arcs or []) if getattr(arc, 'scope', '') == 'urbano')
 
 
-def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None):
+def slug_classe(nome):
+    """Nome de classe em minúsculas ASCII seguro para nome de campo (`[a-z0-9_]`)."""
+    import re
+    import unicodedata
+    base = unicodedata.normalize('NFKD', str(nome)).encode('ascii', 'ignore').decode('ascii')
+    base = re.sub(r'[^a-z0-9]+', '_', base.lower()).strip('_')
+    return base or 'classe'
+
+
+def _campos_classes(classes):
+    """Nomes de campo `vol_<slug>` únicos, na ordem das classes."""
+    usados = set()
+    campos = []
+    for nome, _ucp, _pesado in classes:
+        base = 'vol_' + slug_classe(nome)
+        campo, n = base, 2
+        while campo in usados:
+            campo = '{}_{}'.format(base, n)
+            n += 1
+        usados.add(campo)
+        campos.append(campo)
+    return campos
+
+
+def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None, classes=None):
     """Materializa os arcos e seus fluxos alocados em uma camada vetorial QGIS.
 
     Camada do tipo LineString em memória contendo os atributos de tráfego,
@@ -111,11 +135,24 @@ def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None):
         crs (QgsCoordinateReferenceSystem | str | None): Sistema de referência.
         layer_name (str | None): Nome da camada. Se None, é derivado do método
             (`alocacao_aon` / `alocacao_msa` / `alocacao_fw`), como manda D9/passo 15.
+        classes (list | None): Multiclasse (issue #4): [(nome, ucp, pesado)]. Se None,
+            usa `stats['classes']`. A camada é multiclasse quando há
+            `stats['fluxos_classe']`; então `fluxos` é o fluxo total em **UCP** e a
+            camada ganha `vol_<slug>` por classe (veículos), `volume_ucp` e
+            `pct_pesados_mod`. `volume` passa a ser o total em veículos, `vc` usa
+            `volume_ucp`/capacidade (capacidade em UCP/h) e `tempo_h`/`atraso_h` o
+            BPR com `volume_ucp`. Sem classes, a camada é a de sempre.
 
     Returns:
         QgsVectorLayer: Camada vetorial em memória pronta com feições e atributos.
     """
     stats = stats or {}
+    fluxos_classe = stats.get('fluxos_classe')
+    multi = bool(fluxos_classe)
+    if multi:
+        classes = list(classes if classes is not None else stats.get('classes') or [])
+        classes = [c for c in classes if c[0] in fluxos_classe]
+        campos_classe = _campos_classes(classes)
     metodo = str(stats.get('metodo', stats.get('method', 'msa'))).lower()
 
     if layer_name is None:
@@ -163,6 +200,11 @@ def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None):
         _create_field('metodo', 'string'),
         _create_field('escopo', 'string'),
     ]
+    if multi:
+        for campo in campos_classe:
+            fields.append(_create_field(campo, 'double'))
+        fields.append(_create_field('volume_ucp', 'double'))
+        fields.append(_create_field('pct_pesados_mod', 'double'))
 
     # Campos de proveniência dos parâmetros (src_*)
     param_keys = list(PARAMS.keys())
@@ -190,15 +232,29 @@ def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None):
             else:
                 v = 0.0
 
+            vols_classe = []
+            if multi:
+                # `v` é o total em UCP; `volume` vira o total em veículos.
+                v_ucp = v
+                vols_classe = [
+                    float(fluxos_classe[nome][idx]) if idx < len(fluxos_classe[nome]) else 0.0
+                    for nome, _u, _p in classes
+                ]
+                v = sum(vols_classe)
+                pesados = sum(vol for vol, c in zip(vols_classe, classes) if c[2])
+                pct_pesados = (100.0 * pesados / v) if v > 0.0 else None
+            else:
+                v_ucp = v
+
             cap = float(arc.capacity) if arc.capacity is not None else 0.0
-            vc = (v / cap) if cap > 0.0 else 0.0
+            vc = (v_ucp / cap) if cap > 0.0 else 0.0
             los = level_of_service(vc)
 
             t0_min = float(arc.t0) if arc.t0 is not None else 0.0
             t0_h = t0_min / 60.0
 
-            if v > 0.0 and cap > 0.0:
-                t_min = bpr_time(t0_min, v, cap, alpha=alpha, beta=beta)
+            if v_ucp > 0.0 and cap > 0.0:
+                t_min = bpr_time(t0_min, v_ucp, cap, alpha=alpha, beta=beta)
                 tempo_h = float(t_min) / 60.0
             else:
                 tempo_h = t0_h
@@ -244,6 +300,10 @@ def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None):
                 metodo,
                 str(getattr(arc, 'scope', 'rodoviario')),
             ]
+            if multi:
+                attr_vals.extend(vols_classe)
+                attr_vals.append(v_ucp)
+                attr_vals.append(pct_pesados)
 
             sources_dict = getattr(arc, 'sources', {}) or {}
             for p_key in param_keys:
@@ -476,7 +536,9 @@ def resumo_to_layer(ind, stats, cenario, camada):
 
     Campos: `chave` (string), `valor` (double), `texto` (string). Uma linha por
     indicador escalar de `INDICADORES`, mais linhas de metadados: `metodo`,
-    `iteracoes`, `gap` (NULL se None), `cenario`, `camada` e `data` (ISO).
+    `iteracoes`, `gap` (NULL se None), `cenario`, `camada` e `data` (ISO). Quando
+    presentes nos stats (issue #4): `unidade_matriz`, `fator_k`, `ucp_origem` e
+    `fator_k_origem` ('padrao' do preset ou 'usuario') e `classes`.
 
     Args:
         ind (dict): Retorno de `scenarios.indicadores`.
@@ -510,6 +572,18 @@ def resumo_to_layer(ind, stats, cenario, camada):
         ('camada', None, str(camada or '')),
         ('data', None, datetime.now().isoformat(timespec='seconds')),
     ])
+    # Multiclasse e fator K (issue #4), só quando presentes nos stats
+    if stats.get('unidade_matriz') is not None:
+        linhas.append(('unidade_matriz', None, str(stats['unidade_matriz'])))
+    if stats.get('fator_k') is not None:
+        linhas.append(('fator_k', float(stats['fator_k']), None))
+    # Proveniência dos valores do preset ('padrao') ou digitados ('usuario')
+    for chave in ('ucp_origem', 'fator_k_origem'):
+        if stats.get(chave) is not None:
+            linhas.append((chave, None, str(stats[chave])))
+    if stats.get('classes'):
+        linhas.append(('classes', None, ';'.join(
+            '{}:{:g}'.format(c[0], float(c[1])) for c in stats['classes'])))
     feats = []
     for chave, valor, texto in linhas:
         feat = QgsFeature(layer.fields())
@@ -721,6 +795,7 @@ __all__ = [
     'GEH_CLASSES',
     'CAMPOS_REGISTRO',
     'registros_da_camada',
+    'slug_classe',
     'resumo_to_layer',
     'ler_resumo',
     'comparacao_to_layer',

@@ -7,12 +7,12 @@ name=Desire Lines
 qgisMinimumVersion=3.0
 qgisMaximumVersion=4.99
 supportsQt6=True
-description=The Desire Lines plugin for QGIS is a tool designed to create and visualize desire lines, which are graphical representations of preferred or anticipated movement paths between points on a map.
+description=Desire lines from OD matrices and highway macro-simulation (traffic assignment with HCM capacity) for QGIS.
 version=0.11.0
 author=Diego Camargo
 email=dg.camargo@proton.me
 
-about=The plugin helps users illustrate movement patterns, such as travel routes, pedestrian flows, or migration paths, allowing for a clearer understanding of spatial dynamics. By visualizing these paths, the plugin aids in urban planning, transportation analysis, and spatial studies, providing insights into how people or objects move between locations. The "Alocacao em rodovias" tab assigns traffic over the real highway network with HCM capacity; it targets rural/interurban highways (not urban streets) and requires the GisBR plugin to download the official network.
+about=Desire Lines turns origin-destination (OD) matrices into desire lines and runs highway macro-simulation in QGIS. The "Macro-simulation (Highway)" panel assigns traffic over the real highway network (official DNIT/SNV and state DER mesh via the GisBR plugin, which is required for the download), with per-direction capacity by HCM 6th ed. (ch. 12 and 15) and BPR travel time. Methods: All-or-Nothing and user equilibrium by MSA, Frank-Wolfe, conjugate (CFW) and biconjugate (BFW) Frank-Wolfe, validated on the Sioux Falls benchmark. Multiclass assignment in passenger-car equivalents (PCE) with a preset for the Brazilian PNT seed matrices (light, heavy I and heavy II), daily-to-peak-hour conversion by the K factor, calibration against traffic counts by GEH and OD matrix estimation (ODME), system indicators and a multi-sheet print layout comparing base and proposed scenarios. Scope: rural/interurban highways; urban streets are flagged and are not yet modelled.
 
 tracker=https://github.com/d-camargo/desire_lines/issues
 repository=https://github.com/d-camargo/desire_lines

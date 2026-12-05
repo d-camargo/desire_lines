@@ -56,7 +56,7 @@ geometria de linha, no CRS dos centroides.
   mais informativo que exibir a matriz inteira.
 - Para uma estimativa de **carregamento em rede**, e não de demanda por par,
   siga para [AoN (Delaunay)](aon-delaunay.md) ou para
-  [Alocação em rodovias](alocacao-rodovias.md).
+  [Macrossimulação (Rodoviário)](alocacao-rodovias.md).
 
 ## O estilo aplicado — e como reinterpretá-lo
 

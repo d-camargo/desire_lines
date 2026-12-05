@@ -14,7 +14,7 @@ desire_lines/
 ├── desirelines.py             # Main class: initGui(), run(), unload()
 ├── desirelines_dialog.py      # UI logic of the main dialog (tabs 1 to 3)
 ├── desirelines_dialog_base.ui # Qt Designer interface (layout of the dialog's 3 tabs)
-├── traffic_panel.py           # UI logic of the dockable panel (Highway Assignment)
+├── traffic_panel.py           # UI logic of the dockable panel (Macro-simulation (Highway))
 ├── traffic_panel_base.ui      # Qt Designer interface (dockable panel layout)
 ├── ui_common.py               # Common UI mixin (PluginUiMixin) shared by dialog and panel
 ├── aon.py                     # AoN core on a synthetic Delaunay network (no GUI)
@@ -38,7 +38,7 @@ desire_lines/
 
 - **`desirelines.py`**: Manages the plugin lifecycle in the QGIS toolbar and menus. Instantiates the `DesireLinesDialog` dialog and controls the display of the `TrafficAssignmentPanel` dockable panel.
 - **`desirelines_dialog.py`**: Orchestrates the graphical interface of the main dialog (OD Matrix, Desire Lines and AoN Delaunay tabs).
-- **`traffic_panel.py`**: Orchestrates the interface of the *Highway Assignment* dockable panel (`TrafficAssignmentPanel`), connecting the panel controls to the calculation engines in `traffic/`.
+- **`traffic_panel.py`**: Orchestrates the interface of the *Macro-simulation (Highway)* dockable panel (`TrafficAssignmentPanel`), connecting the panel controls to the calculation engines in `traffic/`.
 - **`traffic_panel_base.ui`**: Qt Designer layout of the dockable panel (dock widget) with its two inner tabs: *Assignment* and *HCM Parameters*.
 - **`ui_common.py`**: Provides the `PluginUiMixin` mixin class with shared interface helper methods (messages, progress bar and GeoPackage writing).
 - **`aon.py`**: GUI-independent module for Tab 3 (AoN Delaunay).

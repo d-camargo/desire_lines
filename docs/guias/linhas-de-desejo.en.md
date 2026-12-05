@@ -56,7 +56,7 @@ plus the line geometry, in the CRS of the centroids.
   interest is usually more informative than displaying the whole matrix.
 - For an estimate of **network loading**, rather than demand per pair, go to
   [AoN (Delaunay)](aon-delaunay.md) or to
-  [Highway Assignment](alocacao-rodovias.md).
+  [Macro-simulation (Highway)](alocacao-rodovias.md).
 
 ## The applied style — and how to reinterpret it
 

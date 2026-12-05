@@ -29,7 +29,7 @@ plugins:
             Matriz OD: OD Matrix
             Linhas de desejo: Desire lines
             AoN Delaunay: AoN (Delaunay)
-            Alocação em rodovias: Highway assignment
+            Macrossimulação (Rodoviário): Macro-simulation (Highway)
             Exemplos: Examples
             Referência: Reference
             Formatos de entrada: Input formats
@@ -50,6 +50,8 @@ markdown_extensions:
       permalink: true
   - pymdownx.superfences
   - pymdownx.highlight
+  - pymdownx.arithmatex:
+      generic: true
 
 nav:
   - Início: index.md
@@ -58,7 +60,7 @@ nav:
       - Matriz OD: guias/matriz-od.md
       - Linhas de desejo: guias/linhas-de-desejo.md
       - AoN Delaunay: guias/aon-delaunay.md
-      - Alocação em rodovias: guias/alocacao-rodovias.md
+      - Macrossimulação (Rodoviário): guias/alocacao-rodovias.md
       - Exemplos: guias/exemplos.md
   - Referência:
       - Formatos de entrada: referencia/formatos-de-entrada.md
@@ -71,3 +73,7 @@ nav:
 
 extra_css:
   - stylesheets/extra.css
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js

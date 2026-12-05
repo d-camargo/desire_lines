@@ -79,7 +79,7 @@ entrada](../referencia/formatos-de-entrada.md).
 
 Os combos *Origem* ("Origin"), *Destino* ("Destination") e *ID de Tráfego*
 ("Traffic ID") aparecem nas abas seguintes (Linhas de desejo, AoN (Delaunay),
-Alocação em rodovias), não nesta — mas é aqui que se decide se eles terão o
+Macrossimulação (Rodoviário)), não nesta — mas é aqui que se decide se eles terão o
 que escolher:
 
 - a matriz precisa ter uma coluna de origem, uma de destino e uma coluna de

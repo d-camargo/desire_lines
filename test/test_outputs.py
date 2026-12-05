@@ -380,5 +380,57 @@ class TestOutputsModule(unittest.TestCase):
             self.assertIn(ef, field_names)
 
 
+class TestCamadaMulticlasse(unittest.TestCase):
+    """Campos por classe na camada de saída (issue #4)."""
+
+    def setUp(self):
+        self.arcs = [Arc((1, 'fw'), 1, (0.0, 0.0), (1000.0, 0.0), 1000.0, 0.6, 1000.0,
+                         'rodoviario', {'lanes': 1}, {}, [(0.0, 0.0), (1000.0, 0.0)], True),
+                     Arc((1, 'bw'), 1, (1000.0, 0.0), (0.0, 0.0), 1000.0, 0.6, 1000.0,
+                         'rodoviario', {'lanes': 1}, {}, [(1000.0, 0.0), (0.0, 0.0)], False)]
+        self.stats = {
+            'metodo': 'bfw',
+            'classes': [('Matriz_L', 1.0, False), ('Matriz P I', 2.0, True)],
+            'fluxos_classe': {'Matriz_L': [300.0, 0.0], 'Matriz P I': [100.0, 0.0]},
+        }
+
+    def test_campos_e_valores(self):
+        from desire_lines.traffic.assignment import bpr_time
+        layer = flows_to_layer(self.arcs, [500.0, 0.0], stats=self.stats)
+        nomes = [f.name() for f in layer.fields()]
+        for campo in ('vol_matriz_l', 'vol_matriz_p_i', 'volume_ucp', 'pct_pesados_mod'):
+            self.assertIn(campo, nomes)
+        f1, f2 = list(layer.getFeatures())
+        self.assertAlmostEqual(f1['volume'], 400.0)
+        self.assertAlmostEqual(f1['volume_ucp'], 500.0)
+        self.assertAlmostEqual(f1['vol_matriz_l'], 300.0)
+        self.assertAlmostEqual(f1['vol_matriz_p_i'], 100.0)
+        self.assertAlmostEqual(f1['pct_pesados_mod'], 25.0)
+        self.assertAlmostEqual(f1['vc'], 0.5)
+        esperado = bpr_time(0.6, 500.0, 1000.0) / 60.0
+        self.assertAlmostEqual(f1['tempo_h'], esperado)
+        self.assertAlmostEqual(f1['atraso_h'], esperado - 0.01)
+        self.assertEqual(f2['pct_pesados_mod'], NULL)
+        self.assertAlmostEqual(f2['volume'], 0.0)
+
+    def test_sem_classes_camada_identica(self):
+        base = flows_to_layer(self.arcs, [500.0, 0.0], stats={'metodo': 'bfw'})
+        nomes = [f.name() for f in base.fields()]
+        self.assertNotIn('volume_ucp', nomes)
+        self.assertFalse([n for n in nomes if n.startswith('vol_')])
+
+    def test_resumo_e_registros(self):
+        from desire_lines.traffic.outputs import resumo_to_layer, ler_resumo, registros_da_camada
+        stats = dict(self.stats, unidade_matriz='veh/day (AADT)', fator_k=0.1, gap=0.0, iteracoes=3)
+        meta = ler_resumo(resumo_to_layer({}, stats, 'base', 'alocacao_bfw'))
+        self.assertEqual(meta['unidade_matriz'], 'veh/day (AADT)')
+        self.assertAlmostEqual(meta['fator_k'], 0.1)
+        self.assertEqual(meta['classes'], 'Matriz_L:1;Matriz P I:2')
+        sem = ler_resumo(resumo_to_layer({}, {'metodo': 'msa'}, 'base', 'x'))
+        self.assertNotIn('fator_k', sem)
+        regs, _g = registros_da_camada(flows_to_layer(self.arcs, [500.0, 0.0], stats=self.stats))
+        self.assertAlmostEqual(regs[0]['volume'], 400.0)
+
+
 if __name__ == '__main__':
     unittest.main()

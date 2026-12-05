@@ -21,10 +21,12 @@ O plugin tem um diálogo principal com três abas e um painel acoplável:
 1. **Matriz OD**: importa a matriz OD (CSV) e a camada de zonas de tráfego, e gera os centroides.
 2. **Linhas de desejo**: desenha uma reta por par OD entre os centroides, com espessura proporcional ao fluxo e estilo graduado (Natural Breaks) que você pode editar em Simbologia.
 3. **AoN (Delaunay)**: alocação Tudo-ou-Nada (All-or-Nothing) sobre uma rede sintética de Delaunay entre os centroides, com separação opcional por sentido (`flow_ab` / `flow_ba`). O SRC métrico é escolhido automaticamente (UTM, ou SIRGAS 2000 / Brazil Albers, EPSG:10857, para áreas extensas).
-4. **Alocação em rodovias** (painel acoplável): capacidade por sentido pelo HCM 6ª edição (cap. 15 pista simples, cap. 12 pista dupla e autoestrada) e alocação sobre a malha rodoviária real (redes DNIT/SNV e DERs estaduais via GISBR). Os métodos são Tudo-ou-Nada, equilíbrio MSA + BPR ou equilíbrio Frank-Wolfe (padrão recomendado).
+4. **Macrossimulação (Rodoviário)** (painel acoplável): capacidade por sentido pelo HCM 6ª edição (cap. 15 pista simples, cap. 12 pista dupla e autoestrada) e alocação sobre a malha rodoviária real (redes DNIT/SNV e DERs estaduais via GISBR). Os métodos são Tudo-ou-Nada e equilíbrio com BPR por MSA, Frank-Wolfe, Frank-Wolfe conjugado (CFW) ou biconjugado (BFW, o padrão).
    - Saída: volume, capacidade, v/c, nível de serviço (LOS) aproximado por faixa de v/c, tempo, atraso, método, escopo e a procedência de cada parâmetro do HCM. Nenhum parâmetro é assumido em silêncio: cada um tem um padrão documentado, que pode ser alterado globalmente ou por campo da camada.
    - Capacidade, tempo em fluxo livre, mão única e alfa/beta da BPR podem ser lidos dos atributos da camada.
    - Validado com o benchmark de equilíbrio do usuário de Sioux Falls.
+   - Alocação multiclasse em unidades de carro de passeio (UCP), com preset para as matrizes da PNT (leves, pesados I e pesados II) e conversão da demanda diária para a hora de pico pelo fator K.
+   - Calibração com contagens (GEH), estimação da matriz OD (ODME), indicadores de sistema e layout de impressão de várias folhas que compara um cenário base e um proposto.
 
 ## Instalação
 
@@ -34,7 +36,7 @@ No QGIS, vá em **Complementos → Gerenciar e Instalar Complementos**, procure 
 
 ### Onde ele aparece
 
-O plugin adiciona um único botão na barra de ferramentas, com uma seta de menu: o ícone abre o diálogo Desire Lines, e o menu da seta oferece Desire Lines e Alocação em rodovias. Ele também está em **Vetor → Desire Lines**.
+O plugin adiciona um único botão na barra de ferramentas, com uma seta de menu: o ícone abre o diálogo Desire Lines, e o menu da seta oferece Desire Lines e Macrossimulação (Rodoviário). Ele também está em **Vetor → Desire Lines**.
 
 ![Botão do Desire Lines na barra de ferramentas e entrada no menu Vetor](https://github.com/user-attachments/assets/69aaddac-a9c1-4cee-a3cb-c3fb0cbf7148)
 

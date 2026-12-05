@@ -114,6 +114,23 @@ class TestScenarioLayout(unittest.TestCase):
         self.assertAlmostEqual(pag.pageSize().width(), 297.0)
         self.assertAlmostEqual(pag.pageSize().height(), 210.0)
 
+    def test_metadados_de_k_e_classes_na_folha_1(self):
+        """Com K e classes no meta, a caixa do cenário os mostra; sem, não (issue #4)."""
+        from qgis.core import QgsLayoutItemLabel
+        def textos(layout):
+            return '\n'.join(i.text() for i in layout.items()
+                             if isinstance(i, QgsLayoutItemLabel))
+        self.assertNotIn('Peak-hour factor K', textos(self._criar('sem')))
+        self.cenarios['base']['meta'].update(
+            {'unidade_matriz': 'veh/day (AADT)', 'fator_k': 0.1,
+             'classes': 'Matriz_L:1;Matriz_P_I:2'})
+        texto = textos(self._criar('com'))
+        self.assertIn('Peak-hour factor K: 0.1', texto)
+        self.assertIn('Matriz_L:1;Matriz_P_I:2', texto)
+        self.assertIn('veh/day (AADT)', texto)
+        layout = self.project.layoutManager().layoutByName('com')
+        self.assertEqual(layout.pageCollection().pageCount(), 5)
+
     def test_chamar_de_novo_substitui(self):
         self._criar()
         layout2 = self._criar()

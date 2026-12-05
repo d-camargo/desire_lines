@@ -45,6 +45,33 @@ class PtBrTranslationsTest(unittest.TestCase):
             'DesireLinesDialogBase', 'Read CSV')
         self.assertEqual(real_message, expected_message)
 
+    def test_pt_multiclass_strings(self):
+        """Strings de classes de demanda, UCP e fator K (issue #4) estão traduzidas."""
+        file_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm')
+        translator = QTranslator()
+        translator.load(file_path)
+        QCoreApplication.installTranslator(translator)
+        casos = {
+            'Demand classes': 'Classes de demanda',
+            'PCE': 'UCP',
+            'Heavy': 'Pesado',
+            'veh/day (AADT)': 'veíc/dia (VMDa)',
+            'Peak-hour factor K: {0}': 'Fator de hora de pico K: {0}',
+        }
+        for origem, esperado in casos.items():
+            self.assertEqual(
+                QCoreApplication.translate('TrafficAssignmentPanel', origem), esperado)
+        # Nome do painel (issue de renomeação): menu e título do painel
+        self.assertEqual(
+            QCoreApplication.translate('DesireLines', 'Macro-simulation (Highway)'),
+            'Macrossimulação (Rodoviário)')
+        self.assertEqual(
+            QCoreApplication.translate(
+                'DesireLinesTrafficPanel', 'Desire Lines — Macro-simulation (Highway)'),
+            'Desire Lines — Macrossimulação (Rodoviário)')
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(PtBrTranslationsTest)

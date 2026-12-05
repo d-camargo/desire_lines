@@ -13,7 +13,7 @@ for it on this page (`Ctrl+F`).
     "O plugin GisBR (https://github.com/d-camargo/gisbr) é necessário para
     obter a malha rodoviária oficial." (i.e. "The GisBR plugin is required to
     obtain the official highway network.") — shown as a fixed warning at the
-    top of the *Highway Assignment* tab.
+    top of the *Macro-simulation (Highway)* tab.
 
 **Cause.** The [GISBR](https://github.com/d-camargo/gisbr) plugin is optional
 and is either not installed or was not detected. The check is done at runtime
@@ -104,7 +104,7 @@ with no highway nearby or a sparse network leave the centroid out of reach.
 
 **What to do.**
 
-* **Increase *Max connector (m)*** in the *Highway Assignment* tab (default
+* **Increase *Max connector (m)*** in the *Macro-simulation (Highway)* tab (default
   5000 m). This is the adjustment that solves most cases.
 * If only a few zones are left out, check whether they are peripheral zones or
   islands — it may be more correct to exclude them from the analysis than to
@@ -123,7 +123,7 @@ with no highway nearby or a sparse network leave the centroid out of reach.
     no OD pair matched the centroid ids — check that Origin, Destination and
     Traffic ID use the same id scheme) · "Nenhum par OD corresponde aos
     centróides conectados. Verifique se Origem, Destino e Id de tráfego usam o
-    mesmo esquema de identificação." (*Highway Assignment* tab) · "{n} linha(s)
+    mesmo esquema de identificação." (*Macro-simulation (Highway)* tab) · "{n} linha(s)
     da matriz com ids desconhecidos" ({n} matrix row(s) with unknown ids —
     warning in the summary, when only part did not match).
 

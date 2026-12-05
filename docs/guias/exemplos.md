@@ -81,7 +81,7 @@ camada de rodovias própria.
     crua produz um v/c sem significado físico. Converta antes (carga → veículos
     equivalentes → hora de projeto) ou leia o resultado apenas como
     **distribuição relativa** de fluxo pela malha, não como v/c. Ver
-    [Alocação em rodovias](alocacao-rodovias.md).
+    [Macrossimulação (Rodoviário)](alocacao-rodovias.md).
 
 ## Exemplo 2 — RMSP (matriz larga)
 

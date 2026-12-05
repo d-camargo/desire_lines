@@ -18,6 +18,7 @@ import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
 
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QFont
 from qgis.PyQt.QtWidgets import QDialogButtonBox, QDialog, QScrollArea, QApplication
@@ -43,6 +44,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
     def setUp(self):
         """Runs before each test."""
         self.dialog = TrafficAssignmentPanel(None)
+        self.addCleanup(sip.delete, self.dialog)
     def test_params_rows_cover_the_catalogue(self):
         """Every D7 parameter gets a global editor, a fix checkbox and a field-override combo (D5)."""
         widgets = self.dialog._traffic_param_widgets
@@ -2616,6 +2618,412 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(self.dialog.last_message[0], 'success')
         self.assertIn('alocacao_aon', added_layers)
         self.assertTrue(added_layers['alocacao_aon'].isValid())
+
+    # --- Demand classes, matrix unit and K (issue #4) -----------------------
+
+    def _multiclass_setup(self, with_p2=True):
+        """Rede, centroides e matriz larga PNT no projeto; combos do painel apontados."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
+
+        road_layer = self._line_layer('EPSG:32614', [
+            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
+            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
+        ])
+        cent_layer = QgsVectorLayer('Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
+        c_feats = []
+        for zid, (x, y) in [(1, (700000.0, 4830005.0)), (2, (700100.0, 4830050.0))]:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+
+        campos = 'field=origem:int&field=destino:int&field=Matriz_L:double&field=Matriz_P_I:double'
+        if with_p2:
+            campos += '&field=Matriz_P_II:double'
+        matrix_layer = QgsVectorLayer('None?' + campos, 'od', 'memory')
+        m_feat = QgsFeature(matrix_layer.fields())
+        m_feat.setAttribute('origem', 1)
+        m_feat.setAttribute('destino', 2)
+        m_feat.setAttribute('Matriz_L', 1000.0)
+        m_feat.setAttribute('Matriz_P_I', 200.0)
+        if with_p2:
+            m_feat.setAttribute('Matriz_P_II', 100.0)
+        matrix_layer.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+        d = self.dialog
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road_layer)
+        d.taCentroidsCombo.setLayer(cent_layer)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix_layer)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        return matrix_layer
+
+    def test_classes_default_is_single_class(self):
+        """Tabela vazia = classe única: taValueField ativo, unidade veh/h e K desabilitado."""
+        d = self.dialog
+        self.assertEqual(d.taClassTable.rowCount(), 0)
+        self.assertFalse(d._is_multiclass())
+        self.assertTrue(d.taValueField.isEnabled())
+        self.assertEqual(d.taMatrixUnit.currentData(), 'hora')
+        self.assertFalse(d.taPeakFactorK.isEnabled())
+        self.assertEqual(d.taClassTable.columnCount(), 3)
+        for nome in ('taClassAdd', 'taClassRemove', 'taClassPnt'):
+            self.assertTrue(hasattr(d, nome))
+        self.assertTrue(d.taAssignGroup.isAncestorOf(d.taMatrixUnit))
+        self.assertTrue(d.taClassGroup.isAncestorOf(d.taClassTable))
+
+    def test_classes_add_remove_toggle_multiclass_mode(self):
+        d = self.dialog
+        d.taClassAdd.click()
+        self.assertTrue(d._is_multiclass())
+        self.assertFalse(d.taValueField.isEnabled())
+        d.taClassRemove.click()
+        self.assertFalse(d._is_multiclass())
+        self.assertTrue(d.taValueField.isEnabled())
+
+    def test_pnt_preset_fills_rows_unit_and_k(self):
+        """O preset PNT cria as 3 linhas (UCP 1/2/2, pesado em P_I e P_II), veh/dia e K = 0,10."""
+        from desire_lines.traffic import multiclass
+        self._multiclass_setup(with_p2=False)
+        d = self.dialog
+        d.taClassPnt.click()
+        specs = d._class_specs()
+        self.assertEqual([x['ucp'] for x in specs], [1.0, 2.0, 2.0])
+        self.assertEqual([x['heavy'] for x in specs], [False, True, True])
+        # Campos casados pelo nome; Matriz_P_II não existe na camada: fica vazio
+        self.assertEqual([x['field'] for x in specs], ['Matriz_L', 'Matriz_P_I', ''])
+        self.assertEqual(d.taMatrixUnit.currentData(), 'dia')
+        self.assertAlmostEqual(d.taPeakFactorK.value(), multiclass.PRESET_PNT_K)
+        self.assertTrue(d.taPeakFactorK.isEnabled())
+        self.assertFalse(d.taValueField.isEnabled())
+        self.assertTrue(d._ucp_is_preset() and d._k_is_preset())
+        # editar um valor ou adicionar linha tira o "preset em uso"
+        d.taClassTable.cellWidget(1, 1).setText('2.5')
+        self.assertFalse(d._ucp_is_preset())
+
+    def test_run_blocks_on_empty_pce_naming_the_row(self):
+        self._multiclass_setup()
+        d = self.dialog
+        d.taClassPnt.click()
+        d.taClassTable.cellWidget(1, 1).setText('')
+        d._prepare_assignment = MagicMock()
+        d.run_assignment()
+        d._prepare_assignment.assert_not_called()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('row 2', d.last_message[1])
+        self.assertIn('Matriz_P_I', d.last_message[1])
+
+    def test_run_blocks_on_repeated_or_empty_field(self):
+        self._multiclass_setup()
+        d = self.dialog
+        d.taClassPnt.click()
+        d._prepare_assignment = MagicMock()
+        d.taClassTable.cellWidget(1, 0).setField('Matriz_L')
+        d.run_assignment()
+        self.assertIn('more than once', d.last_message[1])
+        d.taClassTable.cellWidget(1, 0).setField('')
+        d.run_assignment()
+        self.assertIn('row 2', d.last_message[1])
+        self.assertIn('no field', d.last_message[1])
+        d._prepare_assignment.assert_not_called()
+
+    def test_daily_unit_requires_k(self):
+        d = self.dialog
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        self.assertTrue(d.taPeakFactorK.isEnabled())
+        d._prepare_assignment = MagicMock()
+        d.taPeakFactorK.setValue(0.0)
+        d.run_assignment()
+        d._prepare_assignment.assert_not_called()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('K', d.last_message[1])
+
+    def test_single_class_daily_unit_scales_by_k(self):
+        """Classe única com veh/dia: a demanda é multiplicada por K antes de alocar."""
+        import tempfile
+        from desire_lines.traffic import outputs
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taMethod.setCurrentIndex(0)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.1)
+        d._write_layer_to_gpkg = MagicMock(return_value=None)
+        d._prepare_assignment = MagicMock(return_value=self._prepared_assignment())
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri') as mock_write:
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        regs, _g = outputs.registros_da_camada(d._last_assignment_mem)
+        self.assertAlmostEqual(max(r['volume'] for r in regs), 50.0)
+        self.assertIn('K = 0.1', d.last_message[1])
+        self.assertIn('1/K = 10', d.last_message[1])
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertEqual(meta['unidade_matriz'], 'veh/day (AADT)')
+        self.assertAlmostEqual(meta['fator_k'], 0.1)
+        self.assertEqual(meta['fator_k_origem'], 'usuario')
+
+    def test_multiclass_end_to_end_with_preset(self):
+        """Matrizes por classe + preset PNT: camada com vol_*, volume em veículos e resumo com 'padrao'."""
+        import tempfile
+        from qgis.core import QgsProject
+        from desire_lines.traffic import outputs
+        self._multiclass_setup()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taMethod.setCurrentIndex(4)
+        d.taClassPnt.click()
+        self.assertTrue(d.taRunAssign.isEnabled())
+
+        published = []
+        def _mock_write(layer, table):
+            QgsProject.instance().addMapLayer(layer)
+            published.append(layer)
+            return layer
+        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: QgsProject.instance().removeMapLayers([l.id() for l in published]))
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri') as mock_write:
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        msg = d.last_message[1]
+        self.assertIn('PNT preset (DNIT)', msg)
+        self.assertIn('Matriz_P_I: 2', msg)
+        self.assertIn('1/K = 10', msg)
+        layer = published[0]
+        nomes = [f.name() for f in layer.fields()]
+        for campo in ('vol_matriz_l', 'vol_matriz_p_i', 'vol_matriz_p_ii',
+                      'volume_ucp', 'pct_pesados_mod'):
+            self.assertIn(campo, nomes)
+        feats = list(layer.getFeatures())
+        # K = 0.1 sobre 1000 + 200 + 100 veículos/dia; UCP 1, 2, 2
+        total_veic = max(f['volume'] for f in feats)
+        self.assertAlmostEqual(total_veic, 130.0, places=6)
+        self.assertAlmostEqual(max(f['volume_ucp'] for f in feats), 100.0 + 2 * 20.0 + 2 * 10.0)
+        top = max(feats, key=lambda f: f['volume'])
+        self.assertAlmostEqual(top['pct_pesados_mod'], 100.0 * 30.0 / 130.0)
+        # capacidade em UCP/h: proveniência 'multiclasse' nos arcos publicados
+        self.assertEqual(top['src_pct_veic_pesados'], 'multiclasse')
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertEqual(meta['ucp_origem'], 'padrao')
+        self.assertEqual(meta['fator_k_origem'], 'padrao')
+        self.assertEqual(meta['unidade_matriz'], 'veh/day (AADT)')
+        self.assertIn('Matriz_P_I:2', meta['classes'])
+
+    def test_multiclass_edited_ucp_is_user_provenance(self):
+        import tempfile
+        from qgis.core import QgsProject
+        from desire_lines.traffic import outputs
+        self._multiclass_setup()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taMethod.setCurrentIndex(0)
+        d.taClassPnt.click()
+        d.taClassTable.cellWidget(2, 1).setText('3')
+        d._write_layer_to_gpkg = MagicMock(return_value=None)
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri') as mock_write:
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertNotIn('PNT preset', d.last_message[1])
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertEqual(meta['ucp_origem'], 'usuario')
+
+    def test_odme_blocked_in_multiclass_mode(self):
+        d = self.dialog
+        d.taClassAdd.click()
+        d._prepare_assignment = MagicMock()
+        d.run_odme()
+        d._prepare_assignment.assert_not_called()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('single class', d.last_message[1])
+
+    def test_odme_blocked_with_daily_unit(self):
+        d = self.dialog
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d._prepare_assignment = MagicMock()
+        d.run_odme()
+        d._prepare_assignment.assert_not_called()
+        self.assertEqual(d.last_message[0], 'warning')
+
+    def test_read_od_pairs_value_fields(self):
+        zone_node = {1: 'a', 2: 'b'}
+        rows = [
+            {'o': 1, 'd': 2, 'L': 10, 'P': 2},
+            {'o': 1, 'd': 9, 'L': 5, 'P': 1},       # zona desconhecida
+            {'o': 2, 'd': 1, 'L': 7, 'P': None},     # demanda de P inválida
+        ]
+        pares, unmatched = self.dialog.read_od_pairs(
+            rows, zone_node, origin_field='o', dest_field='d', value_fields=['L', 'P'])
+        self.assertEqual(pares['L'], [('a', 'b', 10.0), ('b', 'a', 7.0)])
+        self.assertEqual(pares['P'], [('a', 'b', 2.0)])
+        self.assertEqual(unmatched, 2)
+
+    def test_matrix_layer_change_keeps_class_fields(self):
+        matrix = self._multiclass_setup()
+        d = self.dialog
+        d.taClassPnt.click()
+        d._traffic_matrix_changed()
+        self.assertEqual([x['field'] for x in d._class_specs()],
+                         ['Matriz_L', 'Matriz_P_I', 'Matriz_P_II'])
+
+    # --- Importação das matrizes por classe (issue #4) ----------------------
+
+    def _import_xlsx(self, abas, escolhidos=None):
+        """Importa um XLSX sintético pelo botão, com diálogo e gravação dublados."""
+        from qgis.core import QgsProject
+        from test.xlsx_sintetico import escrever_xlsx
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        caminho = os.path.join(tmpdir, 'pnt.xlsx')
+        escrever_xlsx(caminho, abas)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        publicadas = []
+
+        def _write(layer, table):
+            QgsProject.instance().addMapLayer(layer)
+            publicadas.append((layer, table))
+            return layer
+        d._write_layer_to_gpkg = MagicMock(side_effect=_write)
+        self.addCleanup(lambda: QgsProject.instance().removeMapLayers(
+            [l.id() for l, _t in publicadas]))
+        with patch('desire_lines.traffic_panel.QFileDialog.getOpenFileNames',
+                   return_value=(escolhidos or [caminho], '')):
+            d.taImportClassMatrices.click()
+        return publicadas
+
+    PNT_GRADE = lambda self, a, b, c: [['O/D', 1, 2], [1, a, b], [2, c, None]]
+
+    def test_import_xlsx_pnt_applies_preset_and_runs(self):
+        """XLSX no formato da PNT: tabela longa, tabela de classes = preset, proveniência 'padrao'."""
+        import tempfile
+        from desire_lines.traffic import multiclass, outputs
+        self._multiclass_setup()
+        publicadas = self._import_xlsx([
+            ('Centroides', [['Node_ID', 'Centroide'], [1, 'A'], [2, 'B']]),
+            ('Matriz_L', self.PNT_GRADE(5, 1000, 10)),
+            ('Matriz_P_I', self.PNT_GRADE(1, 200, None)),
+            ('Matriz_P_II', self.PNT_GRADE(None, 100, 2)),
+        ])
+        d = self.dialog
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertIn('intrazonal', d.last_message[1])
+        self.assertEqual(len(publicadas), 1)
+        layer, tabela = publicadas[0]
+        self.assertEqual(tabela, 'matriz_od_classes')
+        nomes = [f.name() for f in layer.fields()]
+        self.assertEqual(nomes, ['Origem', 'Destino', 'Matriz_L', 'Matriz_P_I', 'Matriz_P_II'])
+        self.assertEqual(layer.featureCount(), 3)
+        self.assertEqual(d.taMatrixCombo.currentLayer(), layer)
+        self.assertEqual(d.taOriginField.currentField(), 'Origem')
+        self.assertEqual(d.taDestField.currentField(), 'Destino')
+        specs = d._class_specs()
+        self.assertEqual([x['field'] for x in specs], ['Matriz_L', 'Matriz_P_I', 'Matriz_P_II'])
+        self.assertEqual([x['ucp'] for x in specs], [1.0, 2.0, 2.0])
+        self.assertEqual([x['heavy'] for x in specs], [False, True, True])
+        self.assertEqual(d.taMatrixUnit.currentData(), 'dia')
+        self.assertAlmostEqual(d.taPeakFactorK.value(), multiclass.PRESET_PNT_K)
+        self.assertTrue(d._ucp_is_preset() and d._k_is_preset())
+        self.assertTrue(d.taRunAssign.isEnabled())
+
+        # alocação ponta a ponta sobre a tabela importada
+        d.taMethod.setCurrentIndex(0)
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri') as mock_write:
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertIn('PNT preset (DNIT)', d.last_message[1])
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertEqual(meta['ucp_origem'], 'padrao')
+
+    def test_import_xlsx_unknown_names_leave_pce_empty(self):
+        self._multiclass_setup()
+        self._import_xlsx([('Leves', self.PNT_GRADE(5, 1, 1)), ('Pesados', self.PNT_GRADE(1, 1, 1))])
+        d = self.dialog
+        specs = d._class_specs()
+        self.assertEqual([x['field'] for x in specs], ['Leves', 'Pesados'])
+        self.assertEqual([x['ucp'] for x in specs], [None, None])
+        self.assertFalse(d._preset_pnt)
+        self.assertEqual(d.taMatrixUnit.currentData(), 'hora')
+        d._prepare_assignment = MagicMock()
+        d.run_assignment()
+        d._prepare_assignment.assert_not_called()
+        self.assertIn('PCE', d.last_message[1])
+
+    def test_import_xlsx_missing_zone_is_warning(self):
+        self._multiclass_setup()
+        self._import_xlsx([
+            ('Matriz_L', self.PNT_GRADE(5, 1, 1)),
+            ('Matriz_P_I', [['O/D', 1, 3], [1, 1, 1], [3, 1, 1]]),
+            ('Matriz_P_II', self.PNT_GRADE(1, 1, 1)),
+        ])
+        self.assertEqual(self.dialog.last_message[0], 'warning')
+        self.assertIn('missing', self.dialog.last_message[1])
+
+    def test_import_csv_uses_file_name_as_class(self):
+        from qgis.core import QgsProject
+        self._multiclass_setup()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        a = os.path.join(tmpdir, 'Matriz_L.csv')
+        b = os.path.join(tmpdir, 'Matriz_P_I.csv')
+        with open(a, 'w') as fh:
+            fh.write('O/D;1;2\n1;5;10\n2;1;\n')
+        with open(b, 'w') as fh:
+            fh.write('O/D;1;2\n1;;3\n2;;\n')
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        publicadas = []
+        def _write(layer, table):
+            QgsProject.instance().addMapLayer(layer)
+            publicadas.append(layer)
+            return layer
+        d._write_layer_to_gpkg = MagicMock(side_effect=_write)
+        self.addCleanup(lambda: QgsProject.instance().removeMapLayers([l.id() for l in publicadas]))
+        with patch('desire_lines.traffic_panel.QFileDialog.getOpenFileNames',
+                   return_value=([a, b], '')):
+            d.taImportClassMatrices.click()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual([x['field'] for x in d._class_specs()], ['Matriz_L', 'Matriz_P_I'])
+        self.assertEqual(publicadas[0].featureCount(), 3)
+        self.assertFalse(d._preset_pnt)
+
+    def test_import_rejects_mixed_selection(self):
+        d = self.dialog
+        d._write_layer_to_gpkg = MagicMock()
+        with patch('desire_lines.traffic_panel.QFileDialog.getOpenFileNames',
+                   return_value=(['/x/a.xlsx', '/x/b.csv'], '')):
+            d.taImportClassMatrices.click()
+        self.assertEqual(d.last_message[0], 'critical')
+        d._write_layer_to_gpkg.assert_not_called()
+
+    def test_import_unreadable_file_is_critical(self):
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        ruim = os.path.join(tmpdir, 'x.xlsx')
+        with open(ruim, 'wb') as fh:
+            fh.write(b'nope')
+        d = self.dialog
+        d._write_layer_to_gpkg = MagicMock()
+        with patch('desire_lines.traffic_panel.QFileDialog.getOpenFileNames',
+                   return_value=([ruim], '')):
+            d.taImportClassMatrices.click()
+        self.assertEqual(d.last_message[0], 'critical')
+        d._write_layer_to_gpkg.assert_not_called()
 
     # --- Scenarios (issue #2) ------------------------------------------
 

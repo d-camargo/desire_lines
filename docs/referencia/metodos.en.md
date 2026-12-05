@@ -36,7 +36,9 @@ The **MSA equilibrium** method iteratively distributes traffic taking into accou
     3. The accumulated flow is updated by combining the previous result with the auxiliary one through successive averaging with a fixed step of $1/k$:
        `v_a^(k) = v_a^(k-1) + (1 / k) * (y_a^(k) - v_a^(k-1))`
 * **Convergence**: Assignment progress is monitored through the **iteration relative gap**:
-  $$\text{gap} = \frac{|\sum_a t_a v_a - \sum_a t_a y_a|}{\sum_a t_a v_a}$$
+
+    $$\text{gap} = \frac{|\sum_a t_a v_a - \sum_a t_a y_a|}{\sum_a t_a v_a}$$
+
 * **Computational cost**: **Moderate**, but with slow asymptotic convergence due to the fixed $1/k$ step, requiring hundreds to thousands of iterations to reach gaps below 0.001.
 
 ---
@@ -52,9 +54,13 @@ The **Frank-Wolfe (FW)** method is the classic, well-established algorithm for s
         - Runs an auxiliary AoN loading with $t_a$, obtaining the descent direction $y_a$.
         - Evaluates the **relative gap**. If $0 \le \text{gap} \le \text{gap\_tol}$, it stops early due to convergence.
         - **Optimal line search**: Determines the step size $\lambda \in [0, 1]$ that minimizes Beckmann's objective function along the direction $(y - v)$, solving the derivative by **bisection** (30 evaluations):
-          $$\frac{d}{d\lambda} \sum_a \int_0^{v_a + \lambda(y_a - v_a)} t_a(w)\,dw = \sum_a t_a(v_a + \lambda(y_a - v_a)) \cdot (y_a - v_a) = 0$$
+
+            $$\frac{d}{d\lambda} \sum_a \int_0^{v_a + \lambda(y_a - v_a)} t_a(w)\,dw = \sum_a t_a(v_a + \lambda(y_a - v_a)) \cdot (y_a - v_a) = 0$$
+
         - Updates the volumes with the optimal step:
-          $$v_a^{(k)} = v_a^{(k-1)} + \lambda \cdot (y_a - v_a^{(k-1)})$$
+
+            $$v_a^{(k)} = v_a^{(k-1)} + \lambda \cdot (y_a - v_a^{(k-1)})$$
+
 * **Panel convergence parameters** (apply to FW, CFW and BFW):
     - **Maximum iterations**: **500** by default (configurable up to 5000).
     - **Relative gap tolerance**: **0.0001** (1e-4) by default (minimum 0.000001).
@@ -71,14 +77,22 @@ Plain FW "zigzags" near the equilibrium: the direction $y - v$ almost always poi
 
 * **FW:** $s = y$.
 * **CFW:**
-$$\text{num} = \langle s_{prev} - x,\; y - x\rangle_H, \qquad \text{den} = \langle s_{prev} - x,\; y - s_{prev}\rangle_H$$
-$$\alpha = \begin{cases} 0 & \text{if } \text{den} = 0 \\ \min\big(\max(\text{num}/\text{den},\,0),\,0.99999\big) & \text{otherwise} \end{cases} \qquad s = \alpha\, s_{prev} + (1-\alpha)\, y$$
+
+    $$\text{num} = \langle s_{prev} - x,\; y - x\rangle_H, \qquad \text{den} = \langle s_{prev} - x,\; y - s_{prev}\rangle_H$$
+
+    $$\alpha = \begin{cases} 0 & \text{if } \text{den} = 0 \\ \min\big(\max(\text{num}/\text{den},\,0),\,0.99999\big) & \text{otherwise} \end{cases} \qquad s = \alpha\, s_{prev} + (1-\alpha)\, y$$
+
 * **BFW**, with $\lambda$ the step of the previous iteration and $s$, $s_{prev}$ the two previous target directions:
-$$d_x = \lambda s + (1-\lambda) s_{prev} - x,\quad d_y = y - x,\quad d_z = s - x,\quad d_w = s_{prev} - s$$
-$$\mu = \max\Big(0,\; -\tfrac{\langle d_x, d_y\rangle_H}{\langle d_x, d_w\rangle_H}\Big), \qquad \nu = \max\Big(0,\; -\tfrac{\langle d_z, d_y\rangle_H}{\langle d_z, d_z\rangle_H} + \mu\,\tfrac{\lambda}{1-\lambda}\Big)$$
-  ($\mu$ and $\nu$ are 0 when their denominator is 0.)
-$$\beta_0 = \frac{1}{1+\mu+\nu},\quad \beta_1 = \nu\beta_0,\quad \beta_2 = \mu\beta_0,\qquad s_{new} = \beta_0\, y + \beta_1\, s + \beta_2\, s_{prev}$$
-  After the step, $s_{prev} \leftarrow s$ and $s \leftarrow s_{new}$.
+
+    $$d_x = \lambda s + (1-\lambda) s_{prev} - x,\quad d_y = y - x,\quad d_z = s - x,\quad d_w = s_{prev} - s$$
+
+    $$\mu = \max\Big(0,\; -\tfrac{\langle d_x, d_y\rangle_H}{\langle d_x, d_w\rangle_H}\Big), \qquad \nu = \max\Big(0,\; -\tfrac{\langle d_z, d_y\rangle_H}{\langle d_z, d_z\rangle_H} + \mu\,\tfrac{\lambda}{1-\lambda}\Big)$$
+
+    ($\mu$ and $\nu$ are 0 when their denominator is 0.)
+
+    $$\beta_0 = \frac{1}{1+\mu+\nu},\quad \beta_1 = \nu\beta_0,\quad \beta_2 = \mu\beta_0,\qquad s_{new} = \beta_0\, y + \beta_1\, s + \beta_2\, s_{prev}$$
+
+    After the step, $s_{prev} \leftarrow s$ and $s \leftarrow s_{new}$.
 
 **Sequence.** Iteration 2 (the first after the initial AoN) is FW. In CFW and BFW, iteration 3 is CFW; in BFW, from iteration 4 on, the direction is BFW (CFW stays CFW).
 
@@ -179,6 +193,7 @@ To work around the performance limitations of QGIS's native C++ network engine �
 The accuracy of the Desire Lines traffic assignment engine was validated using the classic **Sioux Falls** benchmark ([bstabler/TransportationNetworks](https://github.com/bstabler/TransportationNetworks)), made up of 24 zones, 76 directed links, 528 OD pairs with positive demand (360,600 trips in total) and a reference Total System Travel Time (TSTT) of **7,480,225** (under the BPR function with $\alpha = 0.15$ and $\beta = 4.0$).
 
 The error is measured per link against the reference equilibrium flows (`SiouxFalls_flow.tntp`):
+
 $$\text{error} = \frac{|v - v_{\text{ref}}|}{v_{\text{ref}}}$$
 
 | Scenario | max. error | mean error | TSTT |
@@ -318,7 +333,7 @@ To prevent methodological ambiguity, one key scope principle is emphasized:
 
 ## 8. Scenario comparison
 
-The **Scenarios** tab compares two assignment layers arc by arc. This section defines the indicators and the limits of the comparison; the usage flow is in [Highway Assignment](../guias/alocacao-rodovias.en.md#scenario-comparison).
+The **Scenarios** tab compares two assignment layers arc by arc. This section defines the indicators and the limits of the comparison; the usage flow is in [Macro-simulation (Highway)](../guias/alocacao-rodovias.en.md#scenario-comparison).
 
 ### 8.1 System indicators
 
@@ -347,3 +362,47 @@ Base and proposed are matched by `arc_id`. Each arc gets the status `ambos` (bot
 * **Convergence noise.** With MSA/Frank-Wolfe the volumes are only known up to the gap. Differences smaller than the convergence error are not conclusive; compare using the same method, iterations and matrix.
 * **AoN ignores congestion.** With AoN the times do not feed back into route choice; the layout warns when one scenario uses AoN or when the methods differ.
 * **Approximate LOS.** The LOS change inherits the v/c-range approximation of [section 3](#3-approximate-level-of-service-los-classification).
+
+---
+
+## 9. Multiclass assignment and factor K
+
+This section describes the assignment with several vehicle classes (issue #4), implemented in [`traffic/multiclass.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/multiclass.py). Usage is in [Matrices by class](../guias/alocacao-rodovias.md#matrices-by-class-eg-pnt).
+
+### 9.1 Equilibrium in PCE
+
+Each class $c$ has its own demand, in vehicles, and a fixed PCE $p_c > 0$. All classes see **the same cost**: the BPR on the total flow in PCE,
+
+$$v_a^{PCE} = \sum_c p_c\, x_{c,a}, \qquad t_a = t_{0,a}\left[1 + \alpha \left(\frac{v_a^{PCE}}{C_a}\right)^{\beta}\right]$$
+
+where $x_{c,a}$ is the flow of class $c$ on arc $a$ (vehicles) and $C_a$ is the capacity in PCE/h.
+
+* **Multiclass AoN**: one Dijkstra per origin (over the union of the origins of all classes) serves all classes; each loads its demand on the same shortest paths. Ignored and unreachable pairs are counted per pair and per class.
+* **MSA, FW, CFW and BFW**: the step $\lambda$ (Beckmann line search), the CFW coefficient $\alpha$ and the BFW $\beta_i$ are computed on the **total vectors in PCE**, exactly as in the single class, and applied **equally to each class**: $x_c \leftarrow x_c + \lambda\,(s_c - x_c)$, with $s_c$ the combination of the class target directions by the same coefficients. The direction sequence (FW, CFW, BFW) and the restart are those of section 1.4.
+* **Relative gap**: computed on the totals in PCE.
+* With one class and PCE = 1 the result equals the single-class one.
+
+### 9.2 Capacity without f_HV
+
+In multiclass mode heavy vehicles already enter through the PCE. Discounting them again in the HCM (factor $f_{HV}$) would count them twice; so the capacity is computed with **heavy-vehicle percentage = 0** ($f_{HV} = 1$): $C = c_{base}\cdot PHF$ (two-lane) or the multilane equivalent, in **PCE/h**. The heavy-vehicle parameter of these arcs gets the provenance `'multiclasse'` (`src_pct_veic_pesados`), and the provenance summary does not count it. A **capacity entered** by the user is interpreted as PCE/h.
+
+### 9.3 Factor K and matrix unit
+
+Daily matrices (AADT) become peak-hour demand through $q_{hour} = K \cdot q_{day}$, with $0 < K \le 1$, for **all classes**. K is required with the *veh/day* unit; the unit and K go to the `stats`, the `_resumo` table and the final message, together with the $1/K$ hint for daily counts.
+
+### 9.4 Sources of the PNT preset
+
+PNT is the **Pesquisa Nacional de Tráfego** (Brazilian National Traffic Survey). The plugin preset uses:
+
+* **Classes**: DNIT (2018), *Síntese do desenvolvimento técnico-científico da metodologia do VMDa* — 2016-2017 PNT matrices in Light Vehicles (L), Heavy_I (P_I; trucks and buses with up to 4 axles) and Heavy_II (P_II; trucks with 5 or more axles).
+* **PCE**: DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, item iii — PCE 1 for light and 2 for heavy vehicles. DNIT aggregates P_I and P_II as Heavy; so both get 2.
+* **K = 0.10**: hourly-capacity ÷ daily-capacity ratio of the DNIT (2026) capacity-by-road-type table, with daily capacity = 10 × hourly capacity. It is an **inference from the table, not a declared K**.
+* **Convergence**: DNIT uses **500 iterations** and a **relative gap of 0.0001** for the VMDa assignment (same item of the 2026 note), which matches the plugin default of BFW / 500 / 1e-4.
+
+### 9.5 ODME and limitations
+
+* **ODME runs with a single class only.** With the class table filled in the button warns and does not run; ODME also requires a peak-hour matrix.
+* **Fixed PCE per class.** The PCE does not vary with the arc, the terrain or the congestion level.
+* **Same cost function for all classes.** There is no per-class time, toll or value of time; classes differ only by PCE and demand.
+* **The PCE comes from the user or the preset.** The plugin does not infer PCE.
+* **GEH calibration** uses the `volume` field (total vehicles), not `volume_ucp`.

@@ -27,12 +27,12 @@ complemento*. O QGIS avisa quando sai versão nova.
 O Desire Lines aparece em dois lugares: na barra de ferramentas de
 complementos com um **botão único com seta de menu** (o clique no ícone abre o
 diálogo principal *Desire Lines*; a seta abre o menu suspenso com as opções
-*Desire Lines* e *Alocação em rodovias* ["Highway Assignment"]), e no menu
+*Desire Lines* e *Macrossimulação (Rodoviário)* ["Highway Assignment"]), e no menu
 *Vetor* → *&Desire Lines* (com as mesmas opções).
 
 ![Ícone do Desire Lines na barra de ferramentas e entrada no menu Vetor](https://github.com/user-attachments/assets/69aaddac-a9c1-4cee-a3cb-c3fb0cbf7148)
 
-## Requisito do GISBR (aba Alocação em rodovias)
+## Requisito do GISBR (aba Macrossimulação (Rodoviário))
 
 !!! warning "GISBR é opcional (necessário só para baixar a malha oficial)"
     O [GISBR](https://github.com/d-camargo/gisbr) é opcional: ele é quem busca a
@@ -45,7 +45,7 @@ diálogo principal *Desire Lines*; a seta abre o menu suspenso com as opções
     opção "Não mostrar novamente".
 
     Mesmo sem o GISBR, as três primeiras abas (*Matriz OD*, *Linhas de desejo*,
-    *AoN (Delaunay)*) funcionam normalmente. Na aba *Alocação em rodovias*, o
+    *AoN (Delaunay)*) funcionam normalmente. Na aba *Macrossimulação (Rodoviário)*, o
     aviso visível continua sendo exibido e a opção de baixar a malha pelo GISBR
     fica desabilitada — mas a aba continua utilizável se você já tiver uma
     camada de malha rodoviária carregada no projeto e apontar para ela. Ou seja,

@@ -382,6 +382,17 @@ def _folha_resumo(layout, cenarios, ind_base, ind_prop, linhas):
         metodo = meta.get('metodo') or na
         it = meta.get('iteracoes')
         gap = meta.get('gap')
+        extras = []
+        if meta.get('unidade_matriz') is not None:
+            extras.append(QCoreApplication.translate(
+                'TrafficAssignmentPanel', 'Matrix unit: {0}').format(meta['unidade_matriz']))
+        if meta.get('fator_k') is not None:
+            extras.append(QCoreApplication.translate(
+                'TrafficAssignmentPanel', 'Peak-hour factor K: {0}').format(
+                    QLocale().toString(float(meta['fator_k']), 'g', 4)))
+        if meta.get('classes'):
+            extras.append(QCoreApplication.translate(
+                'TrafficAssignmentPanel', 'Classes (PCE): {0}').format(meta['classes']))
         texto = '\n'.join([
             f"{rotulo_cenario}: {info.get('nome', '')}",
             QCoreApplication.translate('TrafficAssignmentPanel', 'Layer: {0}').format(nome_camada),
@@ -392,8 +403,8 @@ def _folha_resumo(layout, cenarios, ind_base, ind_prop, linhas):
                 na if gap is None else QLocale().toString(float(gap), 'g', 4)),
             QCoreApplication.translate('TrafficAssignmentPanel', 'Links: {0}').format(
                 ind.get('n_arcos', 0)),
-        ])
-        _rotulo(layout, 0, texto, 195, y, 92, 30, pontos=9)
+        ] + extras)
+        _rotulo(layout, 0, texto, 195, y, 92, 30 + 4 * len(extras), pontos=9)
 
     caixa(QCoreApplication.translate('TrafficAssignmentPanel', 'Base'), 'base', ind_base, 32)
     caixa(QCoreApplication.translate('TrafficAssignmentPanel', 'Proposed'), 'proposto', ind_prop, 66)

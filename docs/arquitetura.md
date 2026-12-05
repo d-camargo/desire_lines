@@ -14,7 +14,7 @@ desire_lines/
 ├── desirelines.py             # Classe principal: initGui(), run(), unload()
 ├── desirelines_dialog.py      # Lógica de UI do diálogo principal (abas 1 a 3)
 ├── desirelines_dialog_base.ui # Interface Qt Designer (layout das 3 abas do diálogo)
-├── traffic_panel.py           # Lógica de UI do painel acoplável (Alocação em rodovias)
+├── traffic_panel.py           # Lógica de UI do painel acoplável (Macrossimulação (Rodoviário))
 ├── traffic_panel_base.ui      # Interface Qt Designer (layout do painel acoplável)
 ├── ui_common.py               # Mixin comum de UI (PluginUiMixin) compartilhado entre diálogo e painel
 ├── aon.py                     # Núcleo AoN em rede sintética de Delaunay (sem GUI)
@@ -38,7 +38,7 @@ desire_lines/
 
 - **`desirelines.py`**: Gerencia o ciclo de vida do plugin na barra de ferramentas e menus do QGIS. Instancia o diálogo `DesireLinesDialog` e controla a exibição do painel acoplável `TrafficAssignmentPanel`.
 - **`desirelines_dialog.py`**: Orquestra a interface gráfica do diálogo principal (abas Matriz OD, Desire Lines e AoN Delaunay).
-- **`traffic_panel.py`**: Orquestra a interface do painel acoplável *Alocação em rodovias* (`TrafficAssignmentPanel`), conectando os controles do painel aos motores de cálculo em `traffic/`.
+- **`traffic_panel.py`**: Orquestra a interface do painel acoplável *Macrossimulação (Rodoviário)* (`TrafficAssignmentPanel`), conectando os controles do painel aos motores de cálculo em `traffic/`.
 - **`traffic_panel_base.ui`**: Layout Qt Designer do painel acoplável (dock widget) com as duas abas internas: *Alocação* e *Parâmetros HCM*.
 - **`ui_common.py`**: Provê a classe mixin `PluginUiMixin` com métodos auxiliares de interface compartilhados (mensagens, barra de progresso e gravação em GeoPackage).
 - **`aon.py`**: Módulo independente de GUI para a Aba 3 (AoN Delaunay).

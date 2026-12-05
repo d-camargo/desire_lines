@@ -32,7 +32,7 @@ options).
 
 ![Desire Lines icon in the toolbar and entry in the Vector menu](https://github.com/user-attachments/assets/69aaddac-a9c1-4cee-a3cb-c3fb0cbf7148)
 
-## GISBR requirement (Highway Assignment tab)
+## GISBR requirement (Macro-simulation (Highway) tab)
 
 !!! warning "GISBR is optional (only needed to download the official network)"
     [GISBR](https://github.com/d-camargo/gisbr) is optional: it is what fetches
@@ -45,7 +45,7 @@ options).
     "Don't show again" option.
 
     Even without GISBR, the first three tabs (*OD Matrix*, *Desire Lines*,
-    *AoN (Delaunay)*) work normally. In the *Highway Assignment* tab, the
+    *AoN (Delaunay)*) work normally. In the *Macro-simulation (Highway)* tab, the
     visible warning is still shown and the option to download the network via
     GISBR is disabled — but the tab remains usable if you already have a
     highway network layer loaded in the project and point to it. In other

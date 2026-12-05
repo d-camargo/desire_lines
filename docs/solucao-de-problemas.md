@@ -12,7 +12,7 @@ procure por ela nesta página (`Ctrl+F`).
 !!! warning "Mensagem"
     "O plugin GisBR (https://github.com/d-camargo/gisbr) é necessário para
     obter a malha rodoviária oficial." — exibida como um aviso fixo no topo da
-    aba *Alocação em rodovias*.
+    aba *Macrossimulação (Rodoviário)*.
 
 **Causa.** O plugin [GISBR](https://github.com/d-camargo/gisbr) é opcional e
 não está instalado ou não foi detectado. A checagem é feita em tempo de
@@ -95,7 +95,7 @@ rodovia por perto ou uma malha esparsa deixam o centroide fora do alcance.
 
 **O que fazer.**
 
-* **Aumente *Conector máx. (m)*** na aba *Alocação em rodovias* (padrão
+* **Aumente *Conector máx. (m)*** na aba *Macrossimulação (Rodoviário)* (padrão
   5000 m). É o ajuste que resolve a maioria dos casos.
 * Se só algumas zonas ficam de fora, veja se são zonas periféricas ou ilhas —
   pode ser mais correto excluí-las da análise do que esticar o conector a
@@ -112,7 +112,7 @@ rodovia por perto ou uma malha esparsa deixam o centroide fora do alcance.
     Destino e ID de Tráfego usam o mesmo esquema de id." (aba *AoN
     (Delaunay)*) · "Nenhum par OD corresponde aos centróides conectados.
     Verifique se Origem, Destino e Id de tráfego usam o mesmo esquema de
-    identificação." (aba *Alocação em rodovias*) · "{n} linha(s) da matriz com
+    identificação." (aba *Macrossimulação (Rodoviário)*) · "{n} linha(s) da matriz com
     ids desconhecidos" (aviso no resumo, quando só parte não casou).
 
 **Causa.** Os ids de origem/destino da matriz não batem com o campo de id

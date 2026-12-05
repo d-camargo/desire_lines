@@ -36,7 +36,9 @@ O método de **Equilíbrio MSA** distribui iterativamente o tráfego considerand
     3. Atualiza-se o fluxo acumulado combinando o resultado anterior com o auxiliar via média sucessiva com passo rígido $1/k$:
        `v_a^(k) = v_a^(k-1) + (1 / k) * (y_a^(k) - v_a^(k-1))`
 * **Convergência**: O progresso da alocação é monitorado pelo **gap relativo de iteração**:
-  $$\text{gap} = \frac{|\sum_a t_a v_a - \sum_a t_a y_a|}{\sum_a t_a v_a}$$
+
+    $$\text{gap} = \frac{|\sum_a t_a v_a - \sum_a t_a y_a|}{\sum_a t_a v_a}$$
+
 * **Custo Computacional**: **Moderado**, mas com convergência assintótica lenta devido ao passo fixo $1/k$, necessitando de centenas a milhares de iterações para gaps inferiores a 0,001.
 
 ---
@@ -52,9 +54,13 @@ O método de **Frank-Wolfe (FW)** é o algoritmo clássico e consagrado para a r
         - Executa carregamento AoN auxiliar com $t_a$, obtendo a direção de descida $y_a$.
         - Avalia o **gap relativo**. Se $0 \le \text{gap} \le \text{gap\_tol}$, interrompe por convergência antecipada.
         - **Busca linear ótima**: Determina o tamanho de passo $\lambda \in [0, 1]$ que minimiza a função objetivo de Beckmann ao longo da direção $(y - v)$, resolvendo por **bisseção** (30 avaliações) a derivada:
-          $$\frac{d}{d\lambda} \sum_a \int_0^{v_a + \lambda(y_a - v_a)} t_a(w)\,dw = \sum_a t_a(v_a + \lambda(y_a - v_a)) \cdot (y_a - v_a) = 0$$
+
+            $$\frac{d}{d\lambda} \sum_a \int_0^{v_a + \lambda(y_a - v_a)} t_a(w)\,dw = \sum_a t_a(v_a + \lambda(y_a - v_a)) \cdot (y_a - v_a) = 0$$
+
         - Atualiza os volumes pelo passo ótimo:
-          $$v_a^{(k)} = v_a^{(k-1)} + \lambda \cdot (y_a - v_a^{(k-1)})$$
+
+            $$v_a^{(k)} = v_a^{(k-1)} + \lambda \cdot (y_a - v_a^{(k-1)})$$
+
 * **Parâmetros de convergência do painel** (valem para FW, CFW e BFW):
     - **Iterações máximas**: **500** no padrão (configurável até 5000).
     - **Tolerância do gap relativo**: **0,0001** (1e-4) no padrão (mínimo 0,000001).
@@ -71,14 +77,22 @@ O FW puro "ziguezagueia" perto do equilíbrio: a direção $y - v$ aponta quase 
 
 * **FW:** $s = y$.
 * **CFW:**
-$$\text{num} = \langle s_{prev} - x,\; y - x\rangle_H, \qquad \text{den} = \langle s_{prev} - x,\; y - s_{prev}\rangle_H$$
-$$\alpha = \begin{cases} 0 & \text{se } \text{den} = 0 \\ \min\big(\max(\text{num}/\text{den},\,0),\,0.99999\big) & \text{caso contrário} \end{cases} \qquad s = \alpha\, s_{prev} + (1-\alpha)\, y$$
+
+    $$\text{num} = \langle s_{prev} - x,\; y - x\rangle_H, \qquad \text{den} = \langle s_{prev} - x,\; y - s_{prev}\rangle_H$$
+
+    $$\alpha = \begin{cases} 0 & \text{se } \text{den} = 0 \\ \min\big(\max(\text{num}/\text{den},\,0),\,0.99999\big) & \text{caso contrário} \end{cases} \qquad s = \alpha\, s_{prev} + (1-\alpha)\, y$$
+
 * **BFW**, com $\lambda$ o passo da iteração anterior e $s$, $s_{prev}$ as duas direções-alvo anteriores:
-$$d_x = \lambda s + (1-\lambda) s_{prev} - x,\quad d_y = y - x,\quad d_z = s - x,\quad d_w = s_{prev} - s$$
-$$\mu = \max\Big(0,\; -\tfrac{\langle d_x, d_y\rangle_H}{\langle d_x, d_w\rangle_H}\Big), \qquad \nu = \max\Big(0,\; -\tfrac{\langle d_z, d_y\rangle_H}{\langle d_z, d_z\rangle_H} + \mu\,\tfrac{\lambda}{1-\lambda}\Big)$$
-  ($\mu$ e $\nu$ valem 0 quando o respectivo denominador é 0.)
-$$\beta_0 = \frac{1}{1+\mu+\nu},\quad \beta_1 = \nu\beta_0,\quad \beta_2 = \mu\beta_0,\qquad s_{new} = \beta_0\, y + \beta_1\, s + \beta_2\, s_{prev}$$
-  Depois do passo, $s_{prev} \leftarrow s$ e $s \leftarrow s_{new}$.
+
+    $$d_x = \lambda s + (1-\lambda) s_{prev} - x,\quad d_y = y - x,\quad d_z = s - x,\quad d_w = s_{prev} - s$$
+
+    $$\mu = \max\Big(0,\; -\tfrac{\langle d_x, d_y\rangle_H}{\langle d_x, d_w\rangle_H}\Big), \qquad \nu = \max\Big(0,\; -\tfrac{\langle d_z, d_y\rangle_H}{\langle d_z, d_z\rangle_H} + \mu\,\tfrac{\lambda}{1-\lambda}\Big)$$
+
+    ($\mu$ e $\nu$ valem 0 quando o respectivo denominador é 0.)
+
+    $$\beta_0 = \frac{1}{1+\mu+\nu},\quad \beta_1 = \nu\beta_0,\quad \beta_2 = \mu\beta_0,\qquad s_{new} = \beta_0\, y + \beta_1\, s + \beta_2\, s_{prev}$$
+
+    Depois do passo, $s_{prev} \leftarrow s$ e $s \leftarrow s_{new}$.
 
 **Sequência.** A iteração 2 (a primeira depois do AoN inicial) é FW. No CFW e no BFW a iteração 3 é CFW; no BFW, da iteração 4 em diante, a direção é BFW (o CFW segue CFW).
 
@@ -179,6 +193,7 @@ Para contornar as limitações de desempenho do motor de redes C++ nativo do QGI
 A precisão do motor de alocação de tráfego do Desire Lines foi validada utilizando o clássico benchmark de **Sioux Falls** ([bstabler/TransportationNetworks](https://github.com/bstabler/TransportationNetworks)), composto por 24 zonas, 76 links direcionados, 528 pares OD com demanda positiva (total de 360.600 viagens) e Tempo Total de Viagem no Sistema (TSTT — *Total System Travel Time*) de referência de **7.480.225** (sob função BPR com $\alpha = 0,15$ e $\beta = 4,0$).
 
 O erro é medido por link em relação aos fluxos de equilíbrio de referência (`SiouxFalls_flow.tntp`):
+
 $$\text{erro} = \frac{|v - v_{\text{ref}}|}{v_{\text{ref}}}$$
 
 | Cenário | erro máx. | erro médio | TSTT |
@@ -318,7 +333,7 @@ Para evitar ambiguidades metodológicas, destaca-se uma premissa fundamental do 
 
 ## 8. Comparação de cenários
 
-A aba **Cenários** compara duas camadas de alocação arco a arco. Esta seção define os indicadores e os limites da comparação; o fluxo de uso está em [Alocação em rodovias](../guias/alocacao-rodovias.md#comparacao-de-cenarios).
+A aba **Cenários** compara duas camadas de alocação arco a arco. Esta seção define os indicadores e os limites da comparação; o fluxo de uso está em [Macrossimulação (Rodoviário)](../guias/alocacao-rodovias.md#comparacao-de-cenarios).
 
 ### 8.1 Indicadores de sistema
 
@@ -347,3 +362,47 @@ Base e proposto são casados pelo `arc_id`. Cada arco recebe o status `ambos`, `
 * **Ruído de convergência.** Com MSA/Frank-Wolfe os volumes só são conhecidos até o gap. Diferenças menores que o erro de convergência não são conclusivas; compare usando o mesmo método, as mesmas iterações e a mesma matriz.
 * **AoN ignora congestão.** Com AoN os tempos não realimentam a escolha de rotas; o layout avisa quando um dos cenários usa AoN ou quando os métodos diferem.
 * **LOS aproximado.** A mudança de LOS herda a aproximação por faixas de v/c da [seção 3](#3-classificacao-de-nivel-de-servico-los-aproximado).
+
+---
+
+## 9. Alocação multiclasse e fator K
+
+Esta seção descreve a alocação com várias classes de veículos (issue #4), implementada em [`traffic/multiclass.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/multiclass.py). O fluxo de uso está em [Matrizes por classe](../guias/alocacao-rodovias.md#matrizes-por-classe-ex-pnt).
+
+### 9.1 Equilíbrio em UCP
+
+Cada classe $c$ tem demanda própria, em veículos, e uma UCP fixa $p_c > 0$. Todas as classes enxergam **o mesmo custo**: o BPR sobre o fluxo total em UCP,
+
+$$v_a^{UCP} = \sum_c p_c\, x_{c,a}, \qquad t_a = t_{0,a}\left[1 + \alpha \left(\frac{v_a^{UCP}}{C_a}\right)^{\beta}\right]$$
+
+onde $x_{c,a}$ é o fluxo da classe $c$ no arco $a$ (veículos) e $C_a$ a capacidade em UCP/h.
+
+* **AoN multiclasse**: um Dijkstra por origem (da união das origens de todas as classes) serve a todas as classes; cada uma carrega a sua demanda nos mesmos caminhos mínimos. Pares ignorados e inalcançáveis são contados por par e por classe.
+* **MSA, FW, CFW e BFW**: o passo $\lambda$ (busca linear de Beckmann), o coeficiente $\alpha$ do CFW e os $\beta_i$ do BFW são calculados sobre os **vetores totais em UCP**, exatamente como na classe única, e aplicados **igualmente a cada classe**: $x_c \leftarrow x_c + \lambda\,(s_c - x_c)$, com $s_c$ a combinação das direções-alvo da classe pelos mesmos coeficientes. A sequência de direções (FW, CFW, BFW) e o reinício são os da seção 1.4.
+* **Gap relativo**: calculado com os totais em UCP.
+* Com uma classe e UCP = 1 o resultado coincide com o da classe única.
+
+### 9.2 Capacidade sem f_HV
+
+No modo multiclasse os pesados já entram pela UCP. Descontá-los também no HCM (fator $f_{HV}$) os contaria duas vezes; por isso a capacidade é calculada com **percentual de pesados = 0** ($f_{HV} = 1$): $C = c_{base}\cdot PHF$ (pista simples) ou o equivalente multifaixa, em **UCP/h**. O parâmetro de pesados desses arcos recebe a proveniência `'multiclasse'` (`src_pct_veic_pesados`), e o resumo de proveniência não o conta. Uma **capacidade informada** pelo usuário é interpretada como UCP/h.
+
+### 9.3 Fator K e unidade da matriz
+
+Matrizes diárias (VMDa) viram demanda de hora de pico por $q_{hora} = K \cdot q_{dia}$, com $0 < K \le 1$, para **todas as classes**. K é obrigatório com a unidade *veíc/dia*; a unidade e o K vão para os `stats`, para a tabela `_resumo` e para a mensagem final, junto com a dica $1/K$ para contagens diárias.
+
+### 9.4 Fontes do preset PNT
+
+PNT é a **Pesquisa Nacional de Tráfego**. O preset do plugin usa:
+
+* **Classes**: DNIT (2018), *Síntese do desenvolvimento técnico-científico da metodologia do VMDa* — matrizes da PNT 2016-2017 em Veículos Leves (L), Pesados_I (P_I; caminhões e ônibus com até 4 eixos) e Pesados_II (P_II; caminhões com 5 ou mais eixos).
+* **UCP**: DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, item iii — PCE 1 para Leves e 2 para Pesados. O DNIT agrega P_I e P_II em Pesados; por isso os dois recebem 2.
+* **K = 0,10**: razão capacidade/hora ÷ capacidade/dia da tabela de capacidades por tipo de pista do DNIT (2026), com cap/dia = 10 × cap/hora. É uma **inferência da tabela, não um K declarado**.
+* **Convergência**: o DNIT usa **500 iterações** e **gap relativo de 0,0001** na alocação do VMDa (mesmo item da nota de 2026), o que coincide com o padrão BFW / 500 / 1e-4 do plugin.
+
+### 9.5 ODME e limitações
+
+* **O ODME só roda em classe única.** Com a tabela de classes preenchida o botão avisa e não roda; o ODME também exige matriz de hora de pico.
+* **UCP fixa por classe.** A UCP não varia com o arco, o relevo nem o nível de congestionamento.
+* **Mesma função de custo para todas as classes.** Não há tempo, custo de pedágio ou valor do tempo por classe; as classes se distinguem apenas pela UCP e pela demanda.
+* **UCP vem do usuário ou do preset.** O plugin não infere UCP.
+* **Calibração GEH** usa o campo `volume` (veículos totais), não o `volume_ucp`.

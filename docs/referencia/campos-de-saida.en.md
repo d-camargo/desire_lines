@@ -205,6 +205,18 @@ The `src_*` fields can take one of four possible values:
 
 ---
 
+### Multiclass assignment fields
+
+When the assignment uses the *Demand classes* table, the layer gains, after `escopo`:
+
+| Field | Type | Unit | Description |
+|---|---|---|---|
+| `vol_<class>` | Decimal (`Double`) | veh/h | Class volume on the arc, in vehicles (one column per class; the name is the class field name lowercased, without accents and with `_`, e.g. `vol_matriz_p_i`). |
+| `volume_ucp` | Decimal (`Double`) | PCE/h | Total flow in PCE, $\sum_c PCE_c \cdot vol_c$. |
+| `pct_pesados_mod` | Decimal (`Double`) | % | $100 \cdot \sum vol_{heavy} / \sum vol$; empty (`NULL`) if the total volume is 0. |
+
+In this mode `volume` is the total in **vehicles**, `vc = volume_ucp / capacity` (capacity in PCE/h) and `tempo_h`/`atraso_h` use the BPR with `volume_ucp`. The `<layer>_resumo` table carries the extra rows `unidade_matriz`, `fator_k`, `classes` (`name:pce;…`) and the provenance `ucp_origem`/`fator_k_origem` (`padrao` from the preset or `usuario`).
+
 ## 6. v/c Graduated Symbology and Style
 
 The highway assignment output layers (`alocacao_aon`, `alocacao_msa` and `alocacao_fw`) are automatically configured with a native QGIS graduated symbology renderer (`QgsGraduatedSymbolRenderer`) applied to the **`vc`** field.

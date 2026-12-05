@@ -3,6 +3,7 @@
 
 import math
 import unittest
+from qgis.PyQt import sip
 from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
@@ -229,6 +230,7 @@ class TestSiouxFallsFixture(unittest.TestCase):
         """Executa o pipeline ponta a ponta com o painel e retorna a camada de saída e contexto."""
         init_processing()
         panel = TrafficAssignmentPanel(None)
+        self.addCleanup(sip.delete, panel)
         layer = road_layer('EPSG:4326')
         nodes_4326 = load_nodes()
         zone_keys = list(range(1, 25))
@@ -372,6 +374,7 @@ class TestSiouxFallsFixture(unittest.TestCase):
         """Regressão ponta a ponta Sioux Falls contra a referência UE pela porta do painel (D7)."""
         init_processing()
         panel = TrafficAssignmentPanel(None)
+        self.addCleanup(sip.delete, panel)
         layer = road_layer('EPSG:4326', tntp_attrs=True)
         nodes_4326 = load_nodes()
         zone_keys = list(range(1, 25))

@@ -21,10 +21,12 @@ The plugin offers a main dialog with three tabs and a dockable panel:
 1. **OD Matrix**: imports the OD matrix (CSV) and the traffic-zone layer, and generates the centroids.
 2. **Desire Lines**: draws one straight line per OD pair between centroids, with width proportional to flow and a graduated (Natural Breaks) style you can edit in Symbology.
 3. **AoN (Delaunay)**: All-or-Nothing assignment over a synthetic Delaunay network of centroids, with optional split by direction (`flow_ab` / `flow_ba`). The metric CRS is chosen automatically (UTM, or SIRGAS 2000 / Brazil Albers, EPSG:10857, for wide areas).
-4. **Highway Assignment** (dockable panel): per-direction capacity by HCM 6th edition (ch. 15 two-lane, ch. 12 multilane and freeway) and assignment over the real highway network (DNIT/SNV and state DER networks via GISBR). Methods are All-or-Nothing, MSA + BPR equilibrium, or Frank-Wolfe equilibrium (recommended default).
+4. **Macro-simulation (Highway)** (dockable panel): per-direction capacity by HCM 6th edition (ch. 15 two-lane, ch. 12 multilane and freeway) and assignment over the real highway network (DNIT/SNV and state DER networks via GISBR). Methods are All-or-Nothing and BPR equilibrium by MSA, Frank-Wolfe, conjugate (CFW) or biconjugate (BFW, the default) Frank-Wolfe.
    - Output: volume, capacity, v/c, approximate LOS by v/c band, time, delay, method, scope, and the provenance of every HCM parameter. No parameter is assumed silently: each has a documented default, overridable globally or by layer field.
    - Capacity, free-flow time, one-way and BPR alpha/beta can be read from layer attributes.
    - Validated against the Sioux Falls user-equilibrium benchmark.
+   - Multiclass assignment in passenger-car equivalents (PCE), with a preset for the Brazilian PNT matrices (light, heavy I and heavy II) and conversion from daily to peak-hour demand by the K factor.
+   - Calibration against traffic counts (GEH), OD matrix estimation (ODME), system indicators, and a multi-sheet print layout comparing a base and a proposed scenario.
 
 ## Installation
 
@@ -34,7 +36,7 @@ In QGIS, go to **Plugins → Manage and Install Plugins**, search for "Desire Li
 
 ### Where it appears
 
-The plugin adds a single toolbar button with a drop-down arrow: the icon opens the Desire Lines dialog, and the arrow menu offers Desire Lines and Highway Assignment. It is also available under **Vector → Desire Lines**.
+The plugin adds a single toolbar button with a drop-down arrow: the icon opens the Desire Lines dialog, and the arrow menu offers Desire Lines and Macro-simulation (Highway). It is also available under **Vector → Desire Lines**.
 
 ![Desire Lines toolbar button and the Vector menu entry](https://github.com/user-attachments/assets/69aaddac-a9c1-4cee-a3cb-c3fb0cbf7148)
 
@@ -45,7 +47,7 @@ The plugin adds a single toolbar button with a drop-down arrow: the icon opens t
 ## Scope
 
 > [!WARNING]
-> Highway assignment is meant for **rural and interurban highways**. Urban crossings inside the network are flagged `escopo = 'urbano'` with a warning; they are not recomputed with an urban procedure.
+> Macro-simulation (Highway) is meant for **rural and interurban highways**. Urban crossings inside the network are flagged `escopo = 'urbano'` with a warning; they are not recomputed with an urban procedure.
 
 ## Quick start with sample data
 

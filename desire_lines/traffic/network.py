@@ -185,7 +185,8 @@ def calculate_free_flow_time(length_m, ffs_kmh):
 
 
 def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=None, precision=3,
-                        field_map=None, complemento=None, defaults=None):
+                        field_map=None, complemento=None, defaults=None,
+                        capacidade_em_ucp=False):
     """Constrói os arcos direcionados (1 ou 2 arcos por link) para um link rodoviário (D1, D5).
 
     Args:
@@ -198,6 +199,10 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
         field_map (dict | None): Parâmetro -> nome do campo mapeado na camada (D2).
         complemento (dict | None): Atributos da camada complementar deste link (D4).
         defaults (dict | None): Valor onde não há dado, por parâmetro (D4).
+        capacidade_em_ucp (bool): Modo multiclasse (issue #4). A capacidade HCM é
+            calculada com % de pesados = 0 (f_HV = 1), porque os pesados já entram
+            pela UCP, e a proveniência do parâmetro de pesados vira `'multiclasse'`.
+            Capacidade informada pelo usuário (`capacidade > 0`) é lida como UCP/h.
 
     Returns:
         tuple: (arc_fw, arc_bw) com os arcos direto e reverso (arc_bw é None quando mão única).
@@ -210,7 +215,16 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
 
     valores, origens = resolve(feature=feature, overrides=overrides, field_map=field_map,
                                complemento=complemento, defaults=defaults)
-    cap_hcm, scope = segment_capacity(valores)
+    if capacidade_em_ucp:
+        # Pesados entram pela UCP: capacidade sem f_HV (não descontar duas vezes).
+        valores_cap = dict(valores)
+        valores_cap['pct_veic_pesados'] = 0.0
+        valores_cap.pop('pct_hv', None)
+        cap_hcm, scope = segment_capacity(valores_cap)
+        origens = dict(origens)
+        origens['pct_veic_pesados'] = 'multiclasse'
+    else:
+        cap_hcm, scope = segment_capacity(valores)
 
     cap_inf = valores.get('capacidade', 0.0)
     try:
@@ -267,7 +281,7 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
 
 
 def build_network(features, overrides=None, precision=3, id_field=None, field_map=None,
-                  complementos=None, defaults=None):
+                  complementos=None, defaults=None, capacidade_em_ucp=False):
     """Processa uma coleção de feições/links rodoviários e constrói a rede de arcos direcionados.
 
     Args:
@@ -279,6 +293,7 @@ def build_network(features, overrides=None, precision=3, id_field=None, field_ma
         complementos (dict | None): {id da feição: attrs} da camada complementar (D4).
             A chave é ``feat.id()`` em QgsFeature e ``feat.get('fid')`` em dict.
         defaults (dict | None): Valor onde não há dado, por parâmetro (D4).
+        capacidade_em_ucp (bool): Modo multiclasse; ver `build_directed_arcs`.
 
     Returns:
         list: Lista de objetos Arc direcionados (1 ou 2 arcos por link).
@@ -344,6 +359,7 @@ def build_network(features, overrides=None, precision=3, id_field=None, field_ma
             field_map=field_map,
             complemento=complementos.get(fid) if fid is not None else None,
             defaults=defaults,
+            capacidade_em_ucp=capacidade_em_ucp,
         )
         if fw is not None:
             arcs.append(fw)

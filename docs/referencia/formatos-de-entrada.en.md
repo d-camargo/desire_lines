@@ -101,9 +101,9 @@ Centroids are the point representation of each traffic zone and serve as origin 
 
 ---
 
-## 3. Road Network (Tab 4 — Highway Assignment)
+## 3. Road Network (Tab 4 — Macro-simulation (Highway))
 
-For traffic assignment on real networks (the **Highway assignment** tab), the road layer has specific geometry and attribute requirements.
+For traffic assignment on real networks (the **Macro-simulation (Highway)** tab), the road layer has specific geometry and attribute requirements.
 
 * **Geometry type:** Line (`LineString`) or MultiLineString (`MultiLineString`).
 * **Data source:** A highway vector layer loaded in QGIS (e.g. SNV/DER) or downloaded directly through the integration with the **GISBR** plugin.

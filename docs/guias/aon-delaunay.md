@@ -4,7 +4,7 @@ A aba **AoN (Delaunay)** faz uma alocação **Tudo-ou-Nada** ("All-or-Nothing")
 da matriz OD sobre uma **rede sintética** construída a partir dos próprios
 centroides das zonas. É o passo intermediário entre a leitura por par
 ([Linhas de desejo](linhas-de-desejo.md)) e o carregamento da malha viária de
-verdade ([Alocação em rodovias](alocacao-rodovias.md)).
+verdade ([Macrossimulação (Rodoviário)](alocacao-rodovias.md)).
 
 !!! danger "A rede de Delaunay **não** é a malha viária real"
     A rede é a **triangulação de Delaunay** dos centroides: cada zona fica
@@ -13,7 +13,7 @@ verdade ([Alocação em rodovias](alocacao-rodovias.md)).
     — não existem estradas, sentidos, capacidade nem velocidade ali. Os
     volumes por aresta dizem *por onde a demanda atravessa o território*, não
     quantos veículos passam numa rodovia. Para volume em rodovia, use a aba
-    [Alocação em rodovias](alocacao-rodovias.md).
+    [Macrossimulação (Rodoviário)](alocacao-rodovias.md).
 
 ## O que "Tudo-ou-Nada" significa aqui
 
@@ -109,4 +109,4 @@ Não serve para:
 - estudar rotas ou desvios: não há caminhos alternativos no Tudo-ou-Nada, e as
   arestas não são estradas.
 
-**Próximo passo:** [Alocação em rodovias](alocacao-rodovias.md).
+**Próximo passo:** [Macrossimulação (Rodoviário)](alocacao-rodovias.md).

@@ -15,8 +15,8 @@
     </message>
     <message>
         <location filename="../desirelines.py" line="190"/>
-        <source>Alocação em rodovias</source>
-        <translation>Alocação em rodovias</translation>
+        <source>Macro-simulation (Highway)</source>
+        <translation>Macrossimulação (Rodoviário)</translation>
     </message>
     <message>
         <location filename="../desirelines.py" line="229"/>
@@ -274,8 +274,8 @@
     <name>DesireLinesTrafficPanel</name>
     <message>
         <location filename="../traffic_panel_base.ui" line="14"/>
-        <source>Desire Lines — Alocação em rodovias</source>
-        <translation>Desire Lines — Alocação em rodovias</translation>
+        <source>Desire Lines — Macro-simulation (Highway)</source>
+        <translation>Desire Lines — Macrossimulação (Rodoviário)</translation>
     </message>
     <message>
         <location filename="../traffic_panel_base.ui" line="21"/>
@@ -1384,6 +1384,198 @@
         <location filename="../traffic_panel.py" line="1346"/>
         <source>gap target not reached: final gap {} &gt; {} after {} iteration(s) — increase the iterations</source>
         <translation>gap-alvo não atingido: gap final {} &gt; {} após {} iteração(ões) — aumente as iterações</translation>
+    </message>
+    <message>
+        <source>Demand classes</source>
+        <translation>Classes de demanda</translation>
+    </message>
+    <message>
+        <source>Empty table: single class (the demand field above). One row per class: multiclass equilibrium in PCE (passenger-car equivalents).</source>
+        <translation>Tabela vazia: classe única (o campo de demanda acima). Uma linha por classe: equilíbrio multiclasse em UCP (unidades de carro de passeio).</translation>
+    </message>
+    <message>
+        <source>Field</source>
+        <translation>Campo</translation>
+    </message>
+    <message>
+        <source>PCE</source>
+        <translation>UCP</translation>
+    </message>
+    <message>
+        <source>Heavy</source>
+        <translation>Pesado</translation>
+    </message>
+    <message>
+        <source>PCE (UCP) is the passenger-car equivalent of one vehicle of the class. All classes share one cost: BPR on the total flow in PCE.</source>
+        <translation>UCP é a unidade de carro de passeio equivalente a um veículo da classe. Todas as classes compartilham um só custo: BPR sobre o fluxo total em UCP.</translation>
+    </message>
+    <message>
+        <source>Add class</source>
+        <translation>Adicionar classe</translation>
+    </message>
+    <message>
+        <source>Remove class</source>
+        <translation>Remover classe</translation>
+    </message>
+    <message>
+        <source>PNT preset</source>
+        <translation>Preset PNT</translation>
+    </message>
+    <message>
+        <source>PNT = Pesquisa Nacional de Tráfego. Fills the three PNT classes (L, P_I, P_II) with the DNIT PCE values, the unit veh/day (AADT) and K = 0.10 (inferred from the DNIT capacity table). Editable.</source>
+        <translation>PNT = Pesquisa Nacional de Tráfego. Preenche as três classes da PNT (L, P_I, P_II) com as UCP do DNIT, a unidade veíc/dia (VMDa) e K = 0,10 (inferido da tabela de capacidades do DNIT). Editável.</translation>
+    </message>
+    <message>
+        <source>Matrix unit</source>
+        <translation>Unidade da matriz</translation>
+    </message>
+    <message>
+        <source>veh/h (peak hour)</source>
+        <translation>veíc/h (hora de pico)</translation>
+    </message>
+    <message>
+        <source>veh/day (AADT)</source>
+        <translation>veíc/dia (VMDa)</translation>
+    </message>
+    <message>
+        <source>Peak-hour factor K</source>
+        <translation>Fator de hora de pico K</translation>
+    </message>
+    <message>
+        <source>Peak-hour demand = K × daily demand (0 &lt; K ≤ 1). Required with veh/day; 0 means "not informed" and blocks the run.</source>
+        <translation>Demanda na hora de pico = K × demanda diária (0 &lt; K ≤ 1). Obrigatório com veíc/dia; 0 significa "não informado" e bloqueia a execução.</translation>
+    </message>
+    <message>
+        <source>required</source>
+        <translation>obrigatório</translation>
+    </message>
+    <message>
+        <source>Demand classes: row {0} has no field selected.</source>
+        <translation>Classes de demanda: a linha {0} não tem campo selecionado.</translation>
+    </message>
+    <message>
+        <source>Demand classes: field '{1}' is used more than once (row {0}).</source>
+        <translation>Classes de demanda: o campo '{1}' é usado mais de uma vez (linha {0}).</translation>
+    </message>
+    <message>
+        <source>Demand classes: row {0} ('{1}') needs a PCE greater than zero.</source>
+        <translation>Classes de demanda: a linha {0} ('{1}') precisa de UCP maior que zero.</translation>
+    </message>
+    <message>
+        <source>The matrix unit is veh/day: set the peak-hour factor K (0 &lt; K ≤ 1) before running.</source>
+        <translation>A unidade da matriz é veíc/dia: informe o fator de hora de pico K (0 &lt; K ≤ 1) antes de executar.</translation>
+    </message>
+    <message>
+        <source>classes (PCE): {}</source>
+        <translation>classes (UCP): {}</translation>
+    </message>
+    <message>
+        <source>capacity in PCE/h (heavy vehicles enter through the PCE, without the HCM f_HV)</source>
+        <translation>capacidade em UCP/h (os pesados entram pela UCP, sem o f_HV do HCM)</translation>
+    </message>
+    <message>
+        <source>matrix unit: veh/day (AADT), K = {:g}</source>
+        <translation>unidade da matriz: veíc/dia (VMDa), K = {:g}</translation>
+    </message>
+    <message>
+        <source>for daily counts use calibration factor 1/K = {:g}</source>
+        <translation>para contagens diárias use o fator de calibração 1/K = {:g}</translation>
+    </message>
+    <message>
+        <source>PNT preset (DNIT)</source>
+        <translation>preset PNT (DNIT)</translation>
+    </message>
+    <message>
+        <source>ODME requires a single class: clear the Demand classes table and use the demand field.</source>
+        <translation>O ODME exige classe única: esvazie a tabela de Classes de demanda e use o campo de demanda.</translation>
+    </message>
+    <message>
+        <source>ODME works on a peak-hour matrix: set the matrix unit to veh/h (peak hour).</source>
+        <translation>O ODME trabalha com matriz de hora de pico: ajuste a unidade da matriz para veíc/h (hora de pico).</translation>
+    </message>
+    <message>
+        <source>Matrix unit: {0}</source>
+        <translation>Unidade da matriz: {0}</translation>
+    </message>
+    <message>
+        <source>Peak-hour factor K: {0}</source>
+        <translation>Fator de hora de pico K: {0}</translation>
+    </message>
+    <message>
+        <source>Classes (PCE): {0}</source>
+        <translation>Classes (UCP): {0}</translation>
+    </message>
+    <message>
+        <source>Import class matrices (XLSX/CSV)…</source>
+        <translation>Importar matrizes por classe (XLSX/CSV)…</translation>
+    </message>
+    <message>
+        <source>Reads wide zone × zone matrices, one per class: an XLSX (each sheet with O/D in A1 is a class) or several CSV files (the file name is the class). Writes the long table matriz_od_classes to the output GeoPackage and fills the class table.</source>
+        <translation>Lê matrizes largas zona × zona, uma por classe: um XLSX (cada aba com O/D em A1 é uma classe) ou vários CSV (o nome do arquivo é a classe). Grava a tabela longa matriz_od_classes no GeoPackage de saída e preenche a tabela de classes.</translation>
+    </message>
+    <message>
+        <source>Import class matrices</source>
+        <translation>Importar matrizes por classe</translation>
+    </message>
+    <message>
+        <source>Matrices (*.xlsx *.csv)</source>
+        <translation>Matrizes (*.xlsx *.csv)</translation>
+    </message>
+    <message>
+        <source>Choose either a single XLSX (one class per sheet) or one or more CSV files (one class per file).</source>
+        <translation>Escolha um único XLSX (uma classe por aba) ou um ou mais CSV (uma classe por arquivo).</translation>
+    </message>
+    <message>
+        <source>Reading class matrices…</source>
+        <translation>Lendo as matrizes por classe…</translation>
+    </message>
+    <message>
+        <source>Two CSV files have the same name: the file name is the class.</source>
+        <translation>Dois CSV têm o mesmo nome: o nome do arquivo é a classe.</translation>
+    </message>
+    <message>
+        <source>Could not read the matrices: {}</source>
+        <translation>Não foi possível ler as matrizes: {}</translation>
+    </message>
+    <message>
+        <source>The matrices have no OD pair with demand.</source>
+        <translation>As matrizes não têm nenhum par OD com demanda.</translation>
+    </message>
+    <message>
+        <source>Could not write the table: {}</source>
+        <translation>Não foi possível gravar a tabela: {}</translation>
+    </message>
+    <message>
+        <source>{} class(es), {} OD pairs, table matriz_od_classes</source>
+        <translation>{} classe(s), {} pares OD, tabela matriz_od_classes</translation>
+    </message>
+    <message>
+        <source>totals: {}</source>
+        <translation>totais: {}</translation>
+    </message>
+    <message>
+        <source>intrazonal totals (ignored by the assignment): {}</source>
+        <translation>totais intrazonais (ignorados pela alocação): {}</translation>
+    </message>
+    <message>
+        <source>PNT preset applied (PCE, unit veh/day, K)</source>
+        <translation>preset PNT aplicado (UCP, unidade veíc/dia, K)</translation>
+    </message>
+    <message>
+        <source>fill the PCE of each class before assigning (no PNT preset match)</source>
+        <translation>preencha a UCP de cada classe antes de alocar (nomes não casam com o preset PNT)</translation>
+    </message>
+    <message>
+        <source>zones missing in some classes (treated as 0): {}</source>
+        <translation>zonas ausentes em algumas classes (tratadas como 0): {}</translation>
+    </message>
+    <message>
+        <source>non-numeric cells ignored: {}</source>
+        <translation>células não numéricas ignoradas: {}</translation>
+    </message>
+    <message>
+        <source>Imported — {}</source>
+        <translation>Importado — {}</translation>
     </message>
 </context>
 </TS>

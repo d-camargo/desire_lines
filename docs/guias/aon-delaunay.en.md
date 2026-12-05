@@ -4,7 +4,7 @@ The **AoN (Delaunay)** tab performs an **All-or-Nothing** assignment of the OD
 matrix over a **synthetic network** built from the zone centroids themselves.
 It is the intermediate step between the per-pair reading
 ([Desire lines](linhas-de-desejo.md)) and the loading of the actual road
-network ([Highway Assignment](alocacao-rodovias.md)).
+network ([Macro-simulation (Highway)](alocacao-rodovias.md)).
 
 !!! danger "The Delaunay network is **not** the real road network"
     The network is the **Delaunay triangulation** of the centroids: each zone
@@ -13,7 +13,7 @@ network ([Highway Assignment](alocacao-rodovias.md)).
     highways — there are no roads, directions, capacity or speed in it. The
     volumes per edge tell *where demand crosses the territory*, not how many
     vehicles use a highway. For highway volumes, use the
-    [Highway Assignment](alocacao-rodovias.md) tab.
+    [Macro-simulation (Highway)](alocacao-rodovias.md) tab.
 
 ## What "All-or-Nothing" means here
 
@@ -110,4 +110,4 @@ It is not suitable for:
 - studying routes or detours: there are no alternative paths in
   All-or-Nothing, and the edges are not roads.
 
-**Next step:** [Highway Assignment](alocacao-rodovias.md).
+**Next step:** [Macro-simulation (Highway)](alocacao-rodovias.md).

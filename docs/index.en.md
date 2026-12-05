@@ -18,11 +18,11 @@ writes a table to the same output GeoPackage.
   width proportional to the flow.
 - **AoN (Delaunay)** — assigns demand by All-or-Nothing on a synthetic Delaunay
   network between the centroids.
-- **Highway Assignment** (dockable panel) — computes capacity by the HCM 6th
+- **Macro-simulation (Highway)** (dockable panel) — computes capacity by the HCM 6th
   Edition and assigns demand on the real highway network (SNV), by AoN, by
   MSA/BPR equilibrium or by Frank-Wolfe equilibrium (default).
 
-!!! warning "Scope of Highway Assignment"
+!!! warning "Scope of Macro-simulation (Highway)"
     This tool was developed for **rural and interurban highways**: urban
     crossings inside the network are flagged with `escopo = 'urbano'` and
     warned about, not recomputed with an urban procedure. The GISBR plugin is

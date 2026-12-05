@@ -103,7 +103,7 @@ Os centroides são a representação pontual de cada zona de tráfego, servindo 
 
 ## 3. Malha Rodoviária (Aba 4 — Alocação em Rodovias)
 
-Para a alocação de tráfego sobre redes reais (aba **Alocação em rodovias**), a camada de vias possui requisitos geométricos e de atributos específicos.
+Para a alocação de tráfego sobre redes reais (aba **Macrossimulação (Rodoviário)**), a camada de vias possui requisitos geométricos e de atributos específicos.
 
 * **Tipo de Geometria:** Linha (`LineString`) ou Multilinha (`MultiLineString`).
 * **Origem dos Dados:** Camada vetorial de rodovias carregada no QGIS (ex.: SNV/DER) ou baixada diretamente via integração com o plugin **GISBR**.

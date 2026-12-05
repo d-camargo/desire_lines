@@ -84,7 +84,7 @@ your own highway layer.
     column produces a v/c with no physical meaning. Convert first (cargo →
     equivalent vehicles → design hour) or read the result only as a **relative
     distribution** of flow over the network, not as v/c. See
-    [Highway Assignment](alocacao-rodovias.md).
+    [Macro-simulation (Highway)](alocacao-rodovias.md).
 
 ## Example 2 — RMSP (wide matrix)
 

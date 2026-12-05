@@ -5,6 +5,7 @@ import math
 import os
 import tempfile
 import unittest
+from qgis.PyQt import sip
 from unittest.mock import MagicMock, patch
 
 from qgis.core import (
@@ -131,6 +132,7 @@ class TestCloseNodesRegression(unittest.TestCase):
         self._layers_to_remove.extend([road_lyr, centroid_lyr, od_lyr])
 
         panel = TrafficAssignmentPanel(None)
+        self.addCleanup(sip.delete, panel)
         panel.taNetFromLayer.setChecked(True)
         panel.taNetworkCombo.setLayer(road_lyr)
         panel.taCentroidsCombo.setLayer(centroid_lyr)

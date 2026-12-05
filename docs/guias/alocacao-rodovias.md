@@ -1,12 +1,12 @@
-# Alocação em rodovias
+# Macrossimulação (Rodoviário)
 
-O painel **Alocação em rodovias** carrega a matriz OD sobre a **malha rodoviária
+O painel **Macrossimulação (Rodoviário)** carrega a matriz OD sobre a **malha rodoviária
 real** (SNV/DER), calcula a **capacidade de cada trecho pelo procedimento do
 HCM 6ª edição** e devolve volume, relação volume/capacidade (`vc`) e nível de
 serviço por arco. É o resultado que a rede sintética da aba
 [AoN (Delaunay)](aon-delaunay.md) não consegue dar — lá não há capacidade.
 
-Para abrir o painel, use o **botão único da barra com seta de menu** (o clique abre o diálogo principal; a seta, o menu com *Desire Lines* e *Alocação em rodovias* ["Highway Assignment"]) ou acesse o menu **Vetor ▸ Desire Lines ▸ Alocação em rodovias**.
+Para abrir o painel, use o **botão único da barra com seta de menu** (o clique abre o diálogo principal; a seta, o menu com *Desire Lines* e *Macrossimulação (Rodoviário)* ["Highway Assignment"]) ou acesse o menu **Vetor ▸ Desire Lines ▸ Macrossimulação (Rodoviário)**.
 O painel ancora no lado direito da janela do QGIS e pode permanecer aberto
 enquanto você navega no mapa ou edita camadas.
 
@@ -209,6 +209,44 @@ O método selecionado por padrão é o **Equilíbrio Frank-Wolfe biconjugado (BF
 O botão **Alocar** ("Assign"), no rodapé da aba, executa o processo completo de construção do grafo, leitura da matriz OD e alocação de tráfego, publicando a camada **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`** (conforme o método escolhido) no GeoPackage compartilhado.
 
 Ao concluir com sucesso, o plugin preenche e seleciona automaticamente a camada recém-publicada no campo *Camada de alocação* da **Aba Calibração**.
+
+## Matrizes por classe (ex.: PNT)
+
+A alocação pode tratar **várias classes de veículos** ao mesmo tempo (leves e pesados, por exemplo), cada uma com sua demanda e sua **UCP** (unidade de carro de passeio). O caso de uso é a **PNT** — Pesquisa Nacional de Tráfego —, cujas matrizes vêm em três classes: `Matriz_L` (leves), `Matriz_P_I` e `Matriz_P_II` (pesados), em **veículos por dia (VMDa)**.
+
+Fluxo de trabalho:
+
+1. **Tabela de demanda.** A camada/tabela da *Matriz OD* precisa estar no **formato longo**: uma linha por par origem-destino, com as colunas *Origem*, *Destino* e **uma coluna numérica por classe**. Se você tem as matrizes **largas** (zona × zona, uma por classe), use o botão **Importar matrizes por classe (XLSX/CSV)…** ([veja abaixo](#importar-as-matrizes-por-classe-formato-do-arquivo-da-pnt)).
+2. **Grupo *Classes de demanda*** ("Demand classes"). A tabela vazia significa **classe única** (o campo *Demanda* do grupo *Alocação* continua valendo). Com **uma ou mais linhas** a alocação é multiclasse e o campo *Demanda* fica desabilitado. Cada linha tem *Campo* ("Field": a coluna da classe), *UCP* ("PCE": obrigatória, maior que zero) e *Pesado* ("Heavy": define o cálculo de `pct_pesados_mod`). Use **Adicionar classe** e **Remover classe** para editar a tabela.
+3. **Botão *Preset PNT*** ("PNT preset"). Cria as três linhas (`Matriz_L`, `Matriz_P_I`, `Matriz_P_II`), casa cada *Campo* pelo nome da coluna (fica vazio se a coluna não existe), preenche as UCP **1, 2 e 2**, marca *Pesado* em P_I e P_II, ajusta a unidade para *veíc/dia (VMDa)* e o fator **K = 0,10**. Tudo pode ser editado depois.
+4. **Unidade e fator K.** *Unidade da matriz* ("Matrix unit") é *veíc/h (hora de pico)* (padrão, sem conversão) ou *veíc/dia (VMDa)*. Com veíc/dia o **fator de hora de pico K** ("Peak-hour factor K", `0 < K ≤ 1`) é obrigatório e **toda a demanda de todas as classes é multiplicada por K** antes de alocar. K = 0 significa "não informado" e bloqueia a execução com um aviso.
+5. **Alocar.** Antes de rodar, o plugin avisa (e não roda) se alguma UCP está vazia ou ≤ 0, se algum *Campo* está vazio ou repetido, ou se falta o K; o aviso nomeia a linha. A mensagem final lista as classes e UCP, a unidade e o K, e traz a dica *"para contagens diárias use o fator de calibração 1/K = …"* (o campo de calibração **não** é alterado sozinho). Com o preset intacto a mensagem cita *"preset PNT (DNIT)"*.
+
+!!! warning "Capacidade em UCP/h no modo multiclasse"
+    Os pesados já entram pela UCP, então a capacidade HCM é calculada **sem o fator f_HV** (percentual de pesados = 0 na conta) e fica em **UCP/h**; o parâmetro de pesados desses arcos recebe `src_pct_veic_pesados = 'multiclasse'`. Uma **capacidade informada** por você (campo de capacidade > 0) também é lida como **UCP/h** nesse modo. No modo de classe única nada muda.
+
+**Origem dos valores do preset.** As classes seguem DNIT (2018), *Síntese do desenvolvimento técnico-científico da metodologia do VMDa*: matrizes da Pesquisa Nacional de Tráfego (PNT) 2016-2017 em Veículos Leves (L), Pesados_I (P_I; caminhões e ônibus com até 4 eixos) e Pesados_II (P_II; caminhões com 5 ou mais eixos). As UCP seguem DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, item iii: **PCE 1 para Leves e 2 para Pesados**; como o DNIT agrega P_I e P_II em Pesados, os dois recebem 2. O **K = 0,10** é a razão capacidade/hora ÷ capacidade/dia da tabela de capacidades por tipo de pista do DNIT (2026), em que cap/dia = 10 × cap/hora: é uma **inferência da tabela, não um K declarado**. Na tabela `_resumo` a proveniência desses valores é `padrao` (preset) ou `usuario` (editado). Na mesma nota o DNIT usa **500 iterações** e **gap relativo de 0,0001** na alocação do VMDa, o que coincide com o padrão BFW / 500 / 1e-4 do plugin.
+
+### Importar as matrizes por classe (formato do arquivo da PNT)
+
+O botão **Importar matrizes por classe (XLSX/CSV)…** ("Import class matrices (XLSX/CSV)…"), no grupo *Classes de demanda*, abre um seletor de arquivos e aceita **um único XLSX** ou **um ou mais CSV**:
+
+* **XLSX**: cada **aba** cuja célula A1 é `O/D` é uma classe (o nome da aba é o nome da classe); abas sem `O/D` em A1, como a de cadastro dos centroides, são ignoradas. Em cada aba a **linha 1 e a coluna A** trazem os ids das zonas, na mesma ordem; **célula vazia vale 0**; os valores são inteiros ≥ 0 e a **diagonal** (viagens intrazonais) pode ser diferente de zero. O arquivo da PNT 2016-2017 tem as abas `Centroides` (Node_ID, Centroide, UF), `Matriz_L`, `Matriz_P_I` e `Matriz_P_II`, matrizes de 5576 × 5576 zonas, esparsas.
+* **CSV**: um arquivo largo por classe, no mesmo formato (`O/D` na primeira coluna); o **nome do arquivo** (sem extensão) é o nome da classe; o separador (`;`, tab ou `,`) é detectado.
+
+O que o botão faz: lê o arquivo (sem pandas, em fluxo), grava a tabela longa **`matriz_od_classes`** (*Origem*, *Destino* e uma coluna `Double` por classe, só com os pares de demanda > 0) no GeoPackage de saída, seleciona essa tabela como *Matriz OD* com *Origem*/*Destino* nos campos certos e **preenche a tabela de classes**. Se os nomes das classes casam com o preset PNT (`Matriz_L`, `Matriz_P_I`, `Matriz_P_II`), as UCP (1, 2, 2), o *Pesado*, a unidade *veíc/dia (VMDa)* e o K = 0,10 do preset são aplicados, com proveniência `padrao`; senão a UCP fica vazia e precisa ser preenchida.
+
+A mensagem final informa as classes, o número de pares, o **total por classe** e o **total intrazonal** (a diagonal, que a alocação ignora). Zonas ausentes em alguma classe (tratadas como 0) e células não numéricas ignoradas viram **aviso** (amarelo), nunca passam em silêncio. Valor negativo ou arquivo ilegível interrompe a importação com erro.
+
+!!! warning "Os ids das zonas têm de ser os ids dos centroides"
+    As zonas da PNT são os **Node_ID da rede rodoviária vetorizada do DNIT**. A camada de *Centroides* precisa ter esse id no campo *ID de Tráfego*, senão os pares não casam e a alocação avisa.
+
+**Resultado.** A camada de alocação ganha `vol_<classe>` (veículos, uma coluna por classe), `volume_ucp` e `pct_pesados_mod`; `volume` passa a ser o total em **veículos** e `vc` usa `volume_ucp` ÷ capacidade (ver [campos de saída](../referencia/campos-de-saida.md)). A calibração GEH continua funcionando, porque usa o campo `volume` (veículos).
+
+!!! note "ODME só em classe única"
+    O botão **Estimar matriz OD (ODME)** avisa e não roda com a tabela de classes preenchida, nem com a unidade veíc/dia (o ODME trabalha com matriz de hora de pico). Esvazie a tabela e use o campo *Demanda* para estimar a matriz.
+
+Detalhes do modelo: [Alocação multiclasse e fator K](../referencia/metodos.md#9-alocacao-multiclasse-e-fator-k).
 
 ## Aba Calibração
 

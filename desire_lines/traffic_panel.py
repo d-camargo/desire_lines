@@ -1,6 +1,7 @@
 import os
 from qgis.PyQt import uic, QtWidgets
-from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtCore import Qt, QLocale
+from qgis.PyQt.QtGui import QDoubleValidator
 from qgis.PyQt.QtWidgets import QApplication, QFileDialog
 from qgis.core import (
     NULL,
@@ -21,7 +22,7 @@ from qgis.gui import QgsFieldComboBox, QgsFileWidget, QgsDockWidget
 from qgis.utils import iface
 
 try:
-    from . import aon, scenario_layout, ui_common
+    from . import aon, scenario_layout, ui_common, od_matrix
     from .traffic import (
         scenarios,
         params,
@@ -35,9 +36,10 @@ try:
         calibration,
         complemento,
         odme,
+        multiclass,
     )
 except ImportError:
-    import aon, scenario_layout, ui_common
+    import aon, scenario_layout, ui_common, od_matrix
     from traffic import (
         scenarios,
         params,
@@ -51,6 +53,7 @@ except ImportError:
         calibration,
         complemento,
         odme,
+        multiclass,
     )
 
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
@@ -71,6 +74,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.last_scenario_layout = None
 
         self._build_traffic_params_ui()
+        self._build_class_ui()
         # QGIS 4/Qt6 can emit layerChanged before currentLayer() reflects the
         # new layer (or not at all when the model auto-selects it): the same
         # handlers are also bound to currentIndexChanged, which always fires
@@ -416,6 +420,422 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         """Return the selected assignment method id ('aon', 'msa', 'fw', 'cfw' or 'bfw')."""
         return self.TRAFFIC_METHODS[self.taMethod.currentIndex()]
 
+    # --- Demand classes, matrix unit and peak-hour factor K (issue #4) -------
+
+    UNIT_HOUR = 'hora'
+    UNIT_DAY = 'dia'
+    # Canonical (untranslated) unit labels stored in the summary table.
+    UNIT_LABELS = {'hora': 'veh/h (peak hour)', 'dia': 'veh/day (AADT)'}
+
+    def _build_class_ui(self):
+        """Create the "Demand classes" group, the matrix unit combo and the K field.
+
+        The group goes right under the Assignment group. An empty class table
+        keeps the single-class behaviour (``taValueField``); with one or more
+        rows the run is multiclass in PCE.
+        """
+        group = QtWidgets.QGroupBox(self.tr('Demand classes'))
+        group.setObjectName('taClassGroup')
+        grid = QtWidgets.QGridLayout(group)
+        self.taClassGroup = group
+
+        hint = QtWidgets.QLabel(self.tr(
+            'Empty table: single class (the demand field above). One row per '
+            'class: multiclass equilibrium in PCE (passenger-car equivalents).'))
+        hint.setWordWrap(True)
+        grid.addWidget(hint, 0, 0, 1, 3)
+
+        table = QtWidgets.QTableWidget(0, 3)
+        table.setObjectName('taClassTable')
+        table.setHorizontalHeaderLabels(
+            [self.tr('Field'), self.tr('PCE'), self.tr('Heavy')])
+        table.horizontalHeader().setStretchLastSection(False)
+        table.horizontalHeader().setSectionResizeMode(
+            0, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        table.setMinimumHeight(110)
+        table.setToolTip(self.tr(
+            'PCE (UCP) is the passenger-car equivalent of one vehicle of the '
+            'class. All classes share one cost: BPR on the total flow in PCE.'))
+        self.taClassTable = table
+        grid.addWidget(table, 1, 0, 1, 3)
+
+        self.taClassAdd = QtWidgets.QPushButton(self.tr('Add class'))
+        self.taClassRemove = QtWidgets.QPushButton(self.tr('Remove class'))
+        self.taClassPnt = QtWidgets.QPushButton(self.tr('PNT preset'))
+        self.taClassPnt.setToolTip(self.tr(
+            'PNT = Pesquisa Nacional de Tráfego. Fills the three PNT classes '
+            '(L, P_I, P_II) with the DNIT PCE values, the unit veh/day (AADT) '
+            'and K = 0.10 (inferred from the DNIT capacity table). Editable.'))
+        grid.addWidget(self.taClassAdd, 2, 0)
+        grid.addWidget(self.taClassRemove, 2, 1)
+        grid.addWidget(self.taClassPnt, 2, 2)
+        self.taImportClassMatrices = QtWidgets.QPushButton(
+            self.tr('Import class matrices (XLSX/CSV)…'))
+        self.taImportClassMatrices.setToolTip(self.tr(
+            'Reads wide zone × zone matrices, one per class: an XLSX (each sheet '
+            'with O/D in A1 is a class) or several CSV files (the file name is '
+            'the class). Writes the long table matriz_od_classes to the output '
+            'GeoPackage and fills the class table.'))
+        grid.addWidget(self.taImportClassMatrices, 3, 0, 1, 3)
+        self.tabAllocationLayout.insertWidget(1, group)
+
+        # Matrix unit and K live in the Assignment grid (they also apply to a
+        # single class).
+        self.taLabelMatrixUnit = QtWidgets.QLabel(self.tr('Matrix unit'))
+        self.taMatrixUnit = QtWidgets.QComboBox()
+        self.taMatrixUnit.addItem(self.tr('veh/h (peak hour)'), self.UNIT_HOUR)
+        self.taMatrixUnit.addItem(self.tr('veh/day (AADT)'), self.UNIT_DAY)
+        self.taLabelPeakFactorK = QtWidgets.QLabel(self.tr('Peak-hour factor K'))
+        self.taPeakFactorK = QtWidgets.QDoubleSpinBox()
+        self.taPeakFactorK.setDecimals(4)
+        self.taPeakFactorK.setRange(0.0, 1.0)
+        self.taPeakFactorK.setSingleStep(0.01)
+        self.taPeakFactorK.setValue(0.0)
+        self.taPeakFactorK.setToolTip(self.tr(
+            'Peak-hour demand = K × daily demand (0 < K ≤ 1). Required with '
+            'veh/day; 0 means "not informed" and blocks the run.'))
+        self.taAssignGrid.addWidget(self.taLabelMatrixUnit, 9, 0)
+        self.taAssignGrid.addWidget(self.taMatrixUnit, 9, 1)
+        self.taAssignGrid.addWidget(self.taLabelPeakFactorK, 9, 2)
+        self.taAssignGrid.addWidget(self.taPeakFactorK, 9, 3)
+
+        self._preset_pnt = False
+        self.taClassAdd.clicked.connect(self._on_class_add)
+        self.taClassRemove.clicked.connect(self._on_class_remove)
+        self.taClassPnt.clicked.connect(self._apply_pnt_preset)
+        self.taImportClassMatrices.clicked.connect(self.import_class_matrices)
+        self.taMatrixUnit.currentIndexChanged.connect(self._update_traffic_tab_state)
+
+    def _class_field_combo(self, field=''):
+        """New numeric field combo of a class row, pointed at the matrix layer."""
+        combo = QgsFieldComboBox()
+        combo.setAllowEmptyFieldName(True)
+        combo.setFilters(
+            QgsFieldProxyModel.Filter.Numeric
+            if hasattr(QgsFieldProxyModel, 'Filter')
+            else QgsFieldProxyModel.Numeric)
+        combo.setLayer(self.taMatrixCombo.currentLayer())
+        if field:
+            combo.setField(field)
+        combo.fieldChanged.connect(self._update_traffic_tab_state)
+        return combo
+
+    def _add_class_row(self, field='', ucp='', heavy=False):
+        """Append a row (Field, PCE, Heavy) to the class table."""
+        table = self.taClassTable
+        row = table.rowCount()
+        table.insertRow(row)
+        table.setCellWidget(row, 0, self._class_field_combo(field))
+        edit = QtWidgets.QLineEdit(str(ucp))
+        edit.setValidator(QDoubleValidator(0.0, 1.0e6, 4, edit))
+        edit.setPlaceholderText(self.tr('required'))
+        table.setCellWidget(row, 1, edit)
+        check = QtWidgets.QCheckBox()
+        check.setChecked(bool(heavy))
+        table.setCellWidget(row, 2, check)
+
+    def _on_class_add(self):
+        """"Add class": a blank row; the preset no longer applies unchanged."""
+        self._preset_pnt = False
+        self._add_class_row()
+        self._update_traffic_tab_state()
+
+    def _on_class_remove(self):
+        """"Remove class": drop the selected row (or the last one)."""
+        table = self.taClassTable
+        row = table.currentRow()
+        if row < 0:
+            row = table.rowCount() - 1
+        if row >= 0:
+            table.removeRow(row)
+        self._preset_pnt = False
+        self._update_traffic_tab_state()
+
+    def _apply_pnt_preset(self):
+        """"PNT preset": the 3 PNT classes, veh/day (AADT) and K = 0.10.
+
+        Each Field is matched by name to a column of the matrix layer (blank
+        when there is none, which blocks the run until the user picks one).
+        Values come from ``multiclass.PRESET_PNT`` / ``PRESET_PNT_K`` and stay
+        editable.
+        """
+        layer = self.taMatrixCombo.currentLayer()
+        nomes = [f.name() for f in layer.fields()] if layer is not None else []
+        self.taClassTable.setRowCount(0)
+        for nome, ucp, pesado in multiclass.PRESET_PNT:
+            self._add_class_row(nome if nome in nomes else '', '{:g}'.format(ucp), pesado)
+        self.taMatrixUnit.setCurrentIndex(self.taMatrixUnit.findData(self.UNIT_DAY))
+        self.taPeakFactorK.setValue(multiclass.PRESET_PNT_K)
+        self._preset_pnt = True
+        self._update_traffic_tab_state()
+
+    def _build_class_matrix_layer(self, linhas, classes):
+        """Memory table (Origem, Destino, one double column per class), loaded in batches."""
+        ids = [v for o, d, _c in linhas for v in (o, d)]
+        texto = any(isinstance(v, str) for v in ids)
+        grande = (not texto) and any(abs(v) > 2147483647 for v in ids)
+        tipo_id = 'string' if texto else ('int64' if grande else 'int')
+        layer = QgsVectorLayer('None', 'matriz_od_classes', 'memory')
+        provider = layer.dataProvider()
+        provider.addAttributes(
+            [outputs._create_field('Origem', tipo_id), outputs._create_field('Destino', tipo_id)]
+            + [outputs._create_field(c, 'double') for c in classes])
+        layer.updateFields()
+        lote = []
+        for o, d, valores in linhas:
+            feat = QgsFeature(layer.fields())
+            feat.setAttributes([o, d] + [float(valores.get(c, 0.0)) for c in classes])
+            lote.append(feat)
+            if len(lote) >= 20000:
+                provider.addFeatures(lote)
+                lote = []
+        if lote:
+            provider.addFeatures(lote)
+        layer.updateExtents()
+        return layer
+
+    def _fill_classes_from_import(self, classes):
+        """Fill the class table from imported class names, matching ``PRESET_PNT``.
+
+        Names that match a preset class get its PCE and Heavy flag. When all
+        three PNT classes are present the rows follow the preset order, the
+        unit becomes veh/day with K = ``PRESET_PNT_K`` and the preset counts as
+        in use (provenance ``padrao``). Otherwise PCE of the unmatched classes
+        stays empty and the run is blocked until the user fills it.
+
+        Returns:
+            bool: True when the PNT preset was applied.
+        """
+        preset = {nome: (ucp, pesado) for nome, ucp, pesado in multiclass.PRESET_PNT}
+        todos = set(classes) == set(preset) and len(classes) == len(preset)
+        ordem = [n for n, _u, _p in multiclass.PRESET_PNT] if todos else list(classes)
+        self.taClassTable.setRowCount(0)
+        for nome in ordem:
+            ucp, pesado = preset.get(nome, (None, False))
+            self._add_class_row(nome, '' if ucp is None else '{:g}'.format(ucp), pesado)
+        self._preset_pnt = todos
+        if todos:
+            self.taMatrixUnit.setCurrentIndex(self.taMatrixUnit.findData(self.UNIT_DAY))
+            self.taPeakFactorK.setValue(multiclass.PRESET_PNT_K)
+        return todos
+
+    def import_class_matrices(self):
+        """"Import class matrices": wide XLSX/CSV matrices -> long table + class table.
+
+        One XLSX gives one class per sheet; several CSV files give one class per
+        file (name without extension). The long table ``matriz_od_classes`` is
+        written to the output GeoPackage, selected as the OD matrix, and the
+        class table is filled. The message reports classes, pairs, totals per
+        class and the intrazonal total (which the assignment ignores); zones
+        missing in a class or non-numeric cells turn it into a warning.
+        """
+        paths, _flt = QFileDialog.getOpenFileNames(
+            self, self.tr('Import class matrices'), '',
+            self.tr('Matrices (*.xlsx *.csv)'))
+        if not paths:
+            return
+        xlsx = [p for p in paths if p.lower().endswith('.xlsx')]
+        csvs = [p for p in paths if p.lower().endswith('.csv')]
+        if len(xlsx) + len(csvs) != len(paths) or (xlsx and csvs) or len(xlsx) > 1:
+            self._push_message(self.tr(
+                'Choose either a single XLSX (one class per sheet) or one or '
+                'more CSV files (one class per file).'), level='critical')
+            return
+        progress = (self._push_progress(self.tr('Reading class matrices…'))
+                    if iface is not None and iface.messageBar() is not None else None)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            try:
+                if xlsx:
+                    linhas, classes, rel = od_matrix.ler_matrizes_xlsx(xlsx[0])
+                else:
+                    nomes = [os.path.splitext(os.path.basename(p))[0] for p in csvs]
+                    if len(set(nomes)) != len(nomes):
+                        self._push_message(self.tr(
+                            'Two CSV files have the same name: the file name is the class.'),
+                            level='critical')
+                        return
+                    linhas, classes, rel = od_matrix.ler_matrizes_csv(dict(zip(nomes, csvs)))
+            except (od_matrix.MatrixFormatError, OSError) as err:
+                self._push_message(
+                    self.tr('Could not read the matrices: {}').format(err), level='critical')
+                return
+            if not linhas:
+                self._push_message(self.tr('The matrices have no OD pair with demand.'),
+                                   level='critical')
+                return
+            mem = self._build_class_matrix_layer(linhas, classes)
+            try:
+                out_layer = self._write_layer_to_gpkg(mem, 'matriz_od_classes')
+            except RuntimeError as err:
+                self._push_message(
+                    self.tr('Could not write the table: {}').format(err), level='critical')
+                return
+            if out_layer is None:
+                out_layer = mem
+                QgsProject.instance().addMapLayer(mem)
+        finally:
+            QApplication.restoreOverrideCursor()
+            if iface is not None and progress is not None:
+                iface.messageBar().popWidget(progress)
+
+        self.taMatrixCombo.setLayer(out_layer)
+        self._traffic_matrix_changed()
+        self.taOriginField.setField('Origem')
+        self.taDestField.setField('Destino')
+        preset = self._fill_classes_from_import(classes)
+        self._update_traffic_tab_state()
+
+        totais = '; '.join('{}: {:.0f}'.format(c, rel['total_por_classe'][c]) for c in classes)
+        diag = '; '.join('{}: {:.0f}'.format(c, rel['diagonal_por_classe'][c]) for c in classes)
+        notes = [
+            self.tr('{} class(es), {} OD pairs, table matriz_od_classes').format(
+                len(classes), len(linhas)),
+            self.tr('totals: {}').format(totais),
+            self.tr('intrazonal totals (ignored by the assignment): {}').format(diag),
+        ]
+        if preset:
+            notes.append(self.tr('PNT preset applied (PCE, unit veh/day, K)'))
+        else:
+            notes.append(self.tr(
+                'fill the PCE of each class before assigning (no PNT preset match)'))
+        aviso = False
+        faltam = {c: z for c, z in rel['zonas_faltantes'].items() if z}
+        if faltam:
+            aviso = True
+            notes.append(self.tr('zones missing in some classes (treated as 0): {}').format(
+                '; '.join('{}: {}'.format(c, self._format_zone_ids(z))
+                          for c, z in faltam.items())))
+        ignoradas = {c: n for c, n in rel['nao_numericas'].items() if n}
+        if ignoradas:
+            aviso = True
+            notes.append(self.tr('non-numeric cells ignored: {}').format(
+                '; '.join('{}: {}'.format(c, n) for c, n in ignoradas.items())))
+        self._push_message(self.tr('Imported — {}').format(' — '.join(notes)),
+                           level='warning' if aviso else 'success')
+
+    def _is_multiclass(self):
+        """True when the class table has at least one row."""
+        return self.taClassTable.rowCount() >= 1
+
+    @staticmethod
+    def _parse_number(text):
+        """Parse a number typed in the locale or with a dot; None when invalid."""
+        text = (text or '').strip()
+        if not text:
+            return None
+        value, ok = QLocale().toDouble(text)
+        if ok:
+            return value
+        try:
+            return float(text.replace(',', '.'))
+        except ValueError:
+            return None
+
+    def _class_specs(self):
+        """Rows of the class table as dicts (row, field, ucp, heavy)."""
+        specs = []
+        for row in range(self.taClassTable.rowCount()):
+            combo = self.taClassTable.cellWidget(row, 0)
+            edit = self.taClassTable.cellWidget(row, 1)
+            check = self.taClassTable.cellWidget(row, 2)
+            specs.append({
+                'row': row + 1,
+                'field': combo.currentField() if combo is not None else '',
+                'ucp': self._parse_number(edit.text()) if edit is not None else None,
+                'heavy': bool(check.isChecked()) if check is not None else False,
+            })
+        return specs
+
+    def _validate_class_inputs(self):
+        """Check the class table; push a warning naming the row and return None on error.
+
+        Returns:
+            list | None: the specs from ``_class_specs`` when valid.
+        """
+        import math
+        specs = self._class_specs()
+        seen = set()
+        for spec in specs:
+            row, field, ucp = spec['row'], spec['field'], spec['ucp']
+            if not field:
+                self._push_message(self.tr(
+                    'Demand classes: row {0} has no field selected.').format(row))
+                return None
+            if field in seen:
+                self._push_message(self.tr(
+                    "Demand classes: field '{1}' is used more than once "
+                    "(row {0}).").format(row, field))
+                return None
+            seen.add(field)
+            if ucp is None or not math.isfinite(ucp) or ucp <= 0.0:
+                self._push_message(self.tr(
+                    "Demand classes: row {0} ('{1}') needs a PCE greater "
+                    "than zero.").format(row, field))
+                return None
+        return specs
+
+    def _validate_peak_factor(self):
+        """K when the unit is veh/day: warn and return None if not in (0, 1]."""
+        k = self.taPeakFactorK.value()
+        if not (0.0 < k <= 1.0):
+            self._push_message(self.tr(
+                'The matrix unit is veh/day: set the peak-hour factor K '
+                '(0 < K ≤ 1) before running.'))
+            return None
+        return k
+
+    def _unit_is_daily(self):
+        return self.taMatrixUnit.currentData() == self.UNIT_DAY
+
+    def _ucp_is_preset(self):
+        """True when the PNT preset was applied and PCE/heavy values are unchanged."""
+        if not self._preset_pnt:
+            return False
+        specs = self._class_specs()
+        if len(specs) != len(multiclass.PRESET_PNT):
+            return False
+        for spec, (_n, ucp, pesado) in zip(specs, multiclass.PRESET_PNT):
+            if spec['ucp'] is None or abs(spec['ucp'] - ucp) > 1e-9:
+                return False
+            if spec['heavy'] != pesado:
+                return False
+        return True
+
+    def _k_is_preset(self):
+        """True when the preset was applied and unit and K are unchanged."""
+        return (self._preset_pnt and self._unit_is_daily()
+                and abs(self.taPeakFactorK.value() - multiclass.PRESET_PNT_K) < 1e-9)
+
+    def _annotate_stats(self, stats, specs, k):
+        """Add unit, K, PCE and their provenance ('padrao' preset / 'usuario') to the stats."""
+        stats = dict(stats)
+        if specs or self._unit_is_daily():
+            stats['unidade_matriz'] = self.UNIT_LABELS[self.taMatrixUnit.currentData()]
+        if k is not None:
+            stats['fator_k'] = k
+            stats['fator_k_origem'] = 'padrao' if self._k_is_preset() else 'usuario'
+        if specs:
+            stats['ucp_origem'] = 'padrao' if self._ucp_is_preset() else 'usuario'
+        return stats
+
+    def _class_notes(self, stats, specs, k):
+        """Translated notes about classes, unit, K and the 1/K hint for the final message."""
+        notes = []
+        if specs:
+            notes.append(self.tr('classes (PCE): {}').format('; '.join(
+                '{}: {:g}'.format(n, u) for n, u, _p in stats.get('classes', []))))
+            notes.append(self.tr(
+                'capacity in PCE/h (heavy vehicles enter through the PCE, '
+                'without the HCM f_HV)'))
+        if k is not None:
+            notes.append(self.tr('matrix unit: veh/day (AADT), K = {:g}').format(k))
+            notes.append(self.tr(
+                'for daily counts use calibration factor 1/K = {:g}').format(1.0 / k))
+        if specs and self._ucp_is_preset() and self._k_is_preset():
+            notes.append(self.tr('PNT preset (DNIT)'))
+        return notes
+
     def _traffic_network_changed(self):
         """Point the highway-layer field combos at the selected network layer."""
         layer = self.taNetworkCombo.currentLayer()
@@ -432,6 +852,13 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         layer = self.taMatrixCombo.currentLayer()
         for combo in (self.taOriginField, self.taDestField, self.taValueField):
             combo.setLayer(layer)
+        for row in range(self.taClassTable.rowCount()):
+            combo = self.taClassTable.cellWidget(row, 0)
+            if combo is not None:
+                keep = combo.currentField()
+                combo.setLayer(layer)
+                if keep:
+                    combo.setField(keep)
 
     def _traffic_centroids_changed(self):
         """Point the traffic-id field combo at the selected centroids layer."""
@@ -526,12 +953,18 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         # D1: the runs work on the selected layer only — no layer, no run.
         network_ready = bool(self.taNetworkCombo.currentLayer())
         self.taRunCapacity.setEnabled(network_ready)
+        multiclass_mode = self._is_multiclass()
+        for widget in (self.taValueField, self.taLabelValue):
+            widget.setEnabled(not multiclass_mode)
+        self.taPeakFactorK.setEnabled(self._unit_is_daily())
+        self.taLabelPeakFactorK.setEnabled(self._unit_is_daily())
+        value_ready = multiclass_mode or bool(self.taValueField.currentField())
         assign_ready = network_ready and bool(
             self.taMatrixCombo.currentLayer()
             and self.taCentroidsCombo.currentLayer()
             and self.taOriginField.currentField()
             and self.taDestField.currentField()
-            and self.taValueField.currentField()
+            and value_ready
             and self.taZoneIdField.currentField()
         )
         self.taRunAssign.setEnabled(assign_ready)
@@ -596,6 +1029,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         compl_max_dist_m=None,
         connector_ffs_kmh=None,
         connector_capacity_vph=None,
+        capacidade_em_ucp=False,
     ):
         """Turn a highway layer into directed arcs plus a routable graph (steps 18-19).
 
@@ -654,6 +1088,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             connector_capacity_vph (float | None): Directional capacity of
                 centroid connectors, in veh/h (D4). When None, defaults to
                 ``network.CONNECTOR_CAPACITY_VPH``.
+            capacidade_em_ucp (bool): Multiclass mode (issue #4): HCM capacity
+                without f_HV, in PCE/h (see ``network.build_directed_arcs``).
 
         Returns:
             tuple: ``(graph, arcs, zone_node, unconnected)``. ``graph`` is None
@@ -804,7 +1240,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         arcs = network.build_network(
             features, overrides=overrides, precision=precision,
             id_field=id_field, field_map=field_map,
-            complementos=complementos, defaults=defaults) if features else []
+            complementos=complementos, defaults=defaults,
+            capacidade_em_ucp=capacidade_em_ucp) if features else []
 
         if not arcs:
             self._push_message(
@@ -897,7 +1334,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def read_od_pairs(self, od_matrix, zone_node,
                       origin_field=None, dest_field=None, value_field=None,
-                      with_ids=False):
+                      with_ids=False, value_fields=None):
         """Read the OD matrix into ``(origin node, dest node, demand)`` triples.
 
         Rows whose zone ids have no connected centroid, or whose demand is not
@@ -907,11 +1344,39 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             with_ids (bool): When True, also return a parallel list of
                 ``(orig_id, dest_id)`` tuples with the original zone ids read
                 from the matrix rows.
+            value_fields (list | None): Multiclass (issue #4): one demand field
+                per class, read in a single pass. A row with unknown zone ids
+                counts once as unmatched; a row whose demand in some field is
+                not a number counts once and skips only that field. Cannot be
+                combined with ``with_ids``.
 
         Returns:
             tuple: ``(od_pairs, unmatched)`` when ``with_ids`` is False, or
-            ``(od_pairs, unmatched, od_ids)`` when ``with_ids`` is True.
+            ``(od_pairs, unmatched, od_ids)`` when ``with_ids`` is True. With
+            ``value_fields``, ``od_pairs`` is ``{field: [triples]}``.
         """
+        if value_fields is not None:
+            if od_matrix is None:
+                return {f: [] for f in value_fields}, 0
+            rows = (od_matrix.getFeatures() if hasattr(od_matrix, 'getFeatures')
+                    else od_matrix)
+            by_field = {f: [] for f in value_fields}
+            unmatched = 0
+            for row in rows:
+                o_node = zone_node.get(self._zone_key(row[origin_field]))
+                d_node = zone_node.get(self._zone_key(row[dest_field]))
+                if o_node is None or d_node is None:
+                    unmatched += 1
+                    continue
+                bad = False
+                for field in value_fields:
+                    try:
+                        by_field[field].append((o_node, d_node, float(row[field])))
+                    except (TypeError, ValueError):
+                        bad = True
+                if bad:
+                    unmatched += 1
+            return by_field, unmatched
         if od_matrix is None:
             return ([], 0, []) if with_ids else ([], 0)
         rows = (od_matrix.getFeatures() if hasattr(od_matrix, 'getFeatures')
@@ -1197,7 +1662,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 len(arcs), self._provenance_note(arcs)),
             level='success')
 
-    def _prepare_assignment(self, with_ids=False):
+    def _prepare_assignment(self, with_ids=False, class_specs=None):
         """Build the traffic network and read OD pairs from the Assignment tab (D5).
 
         Pushes the same critical messages and returns ``None`` on any missing
@@ -1207,6 +1672,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         Args:
             with_ids (bool): When True, also return the parallel list of
                 original ``(orig_id, dest_id)`` tuples from ``read_od_pairs``.
+            class_specs (list | None): Validated rows of the class table
+                (multiclass mode, issue #4). The network is then built with
+                capacity in PCE/h and ``od_pairs`` is a list of
+                ``multiclass.Classe`` (demand as read, before the K factor).
+                Not combinable with ``with_ids``.
 
         Returns:
             tuple | None: ``(graph, arcs, zone_node, od_pairs, unmatched)``
@@ -1250,9 +1720,29 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             compl_max_dist_m=self.taComplMaxDist.value(),
             connector_ffs_kmh=self.taConnSpeed.value(),
             connector_capacity_vph=self.taConnCapacity.value(),
+            capacidade_em_ucp=bool(class_specs),
         )
         if g is None or not zone_node:
             return None
+
+        if class_specs:
+            by_field, unmatched = self.read_od_pairs(
+                self.taMatrixCombo.currentLayer(), zone_node,
+                origin_field=self.taOriginField.currentField(),
+                dest_field=self.taDestField.currentField(),
+                value_fields=[spec['field'] for spec in class_specs])
+            classes = [
+                multiclass.Classe(spec['field'], by_field[spec['field']],
+                                  spec['ucp'], spec['heavy'])
+                for spec in class_specs
+            ]
+            if not any(c.od_pairs for c in classes):
+                self._push_message(
+                    self.tr('No OD pair matches the connected centroids. Check '
+                            'that Origin, Destination and Traffic id use the '
+                            'same id scheme.'), level='critical')
+                return None
+            return g, arcs, zone_node, classes, unmatched
 
         if with_ids:
             od_pairs, unmatched, od_ids = self.read_od_pairs(
@@ -1291,6 +1781,19 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         scenario_name = self.taScenarioName.text().strip()
         ind = None
 
+        # Multiclass (issue #4) and the daily-unit factor K are validated
+        # before anything runs: nothing is assumed in silence (D7).
+        specs = None
+        if self._is_multiclass():
+            specs = self._validate_class_inputs()
+            if specs is None:
+                return
+        k = None
+        if self._unit_is_daily():
+            k = self._validate_peak_factor()
+            if k is None:
+                return
+
         progress = (
             self._push_progress(
                 self.tr('Assigning traffic ({})…').format(method.upper()))
@@ -1298,16 +1801,30 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         )
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            prepared = self._prepare_assignment()
+            prepared = self._prepare_assignment(class_specs=specs)
             if prepared is None:
                 return
             g, arcs, _zone_node, od_pairs, unmatched = prepared
 
             gap_tol = self.taGapTol.value()
-            flows, _history, stats = assignment.assign(
-                g, arcs, od_pairs, method=method,
-                max_iter=self.taMaxIter.value(),
-                gap_tol=gap_tol)
+            if specs:
+                classes = od_pairs
+                if k is not None:
+                    classes = multiclass.aplicar_fator_k(classes, k)
+                flows, _history, stats = multiclass.assign_multiclasse(
+                    g, arcs=arcs, classes=classes, method=method,
+                    max_iter=self.taMaxIter.value(),
+                    gap_tol=gap_tol)
+            else:
+                if k is not None:
+                    od_pairs = multiclass.aplicar_fator_k(
+                        [multiclass.Classe('demanda', od_pairs, 1.0, False)], k
+                    )[0].od_pairs
+                flows, _history, stats = assignment.assign(
+                    g, arcs, od_pairs, method=method,
+                    max_iter=self.taMaxIter.value(),
+                    gap_tol=gap_tol)
+            stats = self._annotate_stats(stats, specs, k)
             suffix = scenarios.slug(scenario_name)
             table = (f"alocacao_{stats.get('metodo', method)}_{suffix}"
                      if suffix else None)
@@ -1336,6 +1853,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 iface.messageBar().popWidget(progress)
 
         notes = [self._provenance_note(arcs)]
+        notes.extend(self._class_notes(stats, specs, k))
         gap_not_reached = False
         if stats['gap'] is None:
             notes.append(self.tr(
@@ -1723,6 +2241,16 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def run_odme(self):
         """Estimate the OD matrix from traffic counts via bi-level Spiess ODME (D3, D5)."""
+        if self._is_multiclass():
+            self._push_message(self.tr(
+                'ODME requires a single class: clear the Demand classes table '
+                'and use the demand field.'))
+            return
+        if self._unit_is_daily():
+            self._push_message(self.tr(
+                'ODME works on a peak-hour matrix: set the matrix unit to '
+                'veh/h (peak hour).'))
+            return
         method = self._traffic_method()
         max_iter = self.taMaxIter.value()
         gap_tol = self.taGapTol.value()

@@ -205,6 +205,18 @@ Os campos `src_*` podem assumir um dos quatro valores possíveis:
 
 ---
 
+### Campos da alocação multiclasse
+
+Quando a alocação usa a tabela *Classes de demanda*, a camada ganha, depois de `escopo`:
+
+| Campo | Tipo | Unidade | Descrição |
+|---|---|---|---|
+| `vol_<classe>` | Decimal (`Double`) | veíc/h | Volume da classe no arco, em veículos (uma coluna por classe; o nome é o do campo da classe em minúsculas, sem acentos e com `_`, ex.: `vol_matriz_p_i`). |
+| `volume_ucp` | Decimal (`Double`) | UCP/h | Fluxo total em UCP, $\sum_c UCP_c \cdot vol_c$. |
+| `pct_pesados_mod` | Decimal (`Double`) | % | $100 \cdot \sum vol_{pesados} / \sum vol$; vazio (`NULL`) se o volume total é 0. |
+
+Nesse modo `volume` é o total em **veículos**, `vc = volume_ucp / capacidade` (capacidade em UCP/h) e `tempo_h`/`atraso_h` usam o BPR com `volume_ucp`. A tabela `<camada>_resumo` traz as linhas extras `unidade_matriz`, `fator_k`, `classes` (`nome:ucp;…`) e a proveniência `ucp_origem`/`fator_k_origem` (`padrao` do preset ou `usuario`).
+
 ## 6. Simbologia e Estilo Graduado por v/c
 
 As camadas de saída de alocação em rodovias (`alocacao_aon`, `alocacao_msa` e `alocacao_fw`) são configuradas automaticamente com um renderizador de simbologia graduada nativo do QGIS (`QgsGraduatedSymbolRenderer`) aplicado sobre o campo **`vc`**.

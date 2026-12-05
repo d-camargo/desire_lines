@@ -189,7 +189,7 @@ class DesireLines:
 
         self.traffic_action = self.add_action(
             icon_path,
-            text=self.tr(u'Alocação em rodovias'),
+            text=self.tr(u'Macro-simulation (Highway)'),
             callback=self.show_traffic_panel,
             parent=self.iface.mainWindow(),
             checkable=True,

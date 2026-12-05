@@ -18,11 +18,11 @@ tabela no mesmo GeoPackage de saída.
   centroides, com espessura proporcional ao fluxo.
 - **AoN (Delaunay)** — aloca a demanda por All-or-Nothing sobre uma rede sintética de
   Delaunay entre os centroides.
-- **Alocação em rodovias** (painel acoplável) — calcula a capacidade pelo HCM 6ª
+- **Macrossimulação (Rodoviário)** (painel acoplável) — calcula a capacidade pelo HCM 6ª
   edição e aloca a demanda sobre a malha rodoviária real (SNV), por AoN, por
   equilíbrio MSA/BPR ou por equilíbrio Frank-Wolfe (padrão).
 
-!!! warning "Escopo da Alocação em rodovias"
+!!! warning "Escopo da Macrossimulação (Rodoviário)"
     Esta ferramenta foi desenvolvida para **rodovias rurais e interurbanas**:
     travessias urbanas dentro da malha são marcadas com `escopo = 'urbano'` e
     avisadas, não recalculadas por procedimento urbano. O plugin GISBR é

@@ -73,7 +73,7 @@ the matrix CSV and the zones layer, see [Input formats](../referencia/formatos-d
 ## What the next tabs will ask of this matrix
 
 The *Origin*, *Destination* and *Traffic ID* combos appear in the following
-tabs (Desire Lines, AoN (Delaunay), Highway Assignment), not in this one — but
+tabs (Desire Lines, AoN (Delaunay), Macro-simulation (Highway)), not in this one — but
 this is where you decide whether they will have anything to choose from:
 
 - the matrix must have an origin column, a destination column and a

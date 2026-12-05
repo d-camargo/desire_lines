@@ -684,5 +684,36 @@ class TestNetworkModule(unittest.TestCase):
                     connector_capacity_vph=bad_cap)
 
 
+class TestCapacidadeEmUcp(unittest.TestCase):
+    """Capacidade em UCP/h no modo multiclasse (issue #4)."""
+
+    PTS = [(0.0, 0.0), (1000.0, 0.0)]
+
+    def test_sem_fhv_e_proveniencia_multiclasse(self):
+        """Com 20 % de pesados, a capacidade é c_base·PHF (f_HV = 1)."""
+        feature = {'pct_veic_pesados': 20.0, 'phf': 0.92, 'faixas': 1,
+                   'tipo_pista': 'simples'}
+        normal, _ = build_directed_arcs(1, self.PTS, feature=feature)
+        ucp, _ = build_directed_arcs(1, self.PTS, feature=feature, capacidade_em_ucp=True)
+        c_base = 1600.0 * 0.92  # min(1700, 3200 * 50 %) * PHF
+        self.assertAlmostEqual(ucp.capacity, c_base, places=6)
+        self.assertLess(normal.capacity, ucp.capacity)
+        self.assertEqual(ucp.sources['pct_veic_pesados'], 'multiclasse')
+        self.assertNotEqual(normal.sources.get('pct_veic_pesados'), 'multiclasse')
+
+    def test_capacidade_informada_nao_muda(self):
+        fw, _ = build_directed_arcs(1, self.PTS, feature={'capacidade': 1234.0},
+                                    capacidade_em_ucp=True)
+        self.assertEqual(fw.capacity, 1234.0)
+
+    def test_build_network_repassa_e_resumo_ignora(self):
+        from desire_lines.traffic.outputs import provenance_summary
+        feats = [{'id': 1, 'geometry': self.PTS, 'attributes': {'pct_veic_pesados': 20.0}}]
+        arcs = build_network(feats, capacidade_em_ucp=True)
+        self.assertTrue(all(a.sources['pct_veic_pesados'] == 'multiclasse' for a in arcs))
+        resumo = provenance_summary(arcs)
+        self.assertEqual(set(resumo), {'oficial', 'complementar', 'padrao', 'usuario'})
+
+
 if __name__ == '__main__':
     unittest.main()
