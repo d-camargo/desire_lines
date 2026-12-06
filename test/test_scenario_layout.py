@@ -131,6 +131,36 @@ class TestScenarioLayout(unittest.TestCase):
         layout = self.project.layoutManager().layoutByName('com')
         self.assertEqual(layout.pageCollection().pageCount(), 5)
 
+    def test_metadados_de_d_e_fator_conversao_na_folha_1(self):
+        """Com fator_d e fator_conversao no meta, a caixa os mostra; sem, não (issue #7)."""
+        from qgis.core import QgsLayoutItemLabel
+
+        def textos(layout):
+            return '\n'.join(i.text() for i in layout.items()
+                             if isinstance(i, QgsLayoutItemLabel))
+
+        sem = textos(self._criar('sem_d'))
+        self.assertNotIn('Directional factor D', sem)
+        self.assertNotIn('Total conversion factor', sem)
+
+        self.cenarios['base']['meta'].update({
+            'unidade_matriz': 'veh/day (AADT)',
+            'fator_k': 0.1,
+            'fator_d': 0.6,
+            'fator_conversao': 0.06,
+        })
+        texto = textos(self._criar('com_d'))
+        self.assertIn(
+            'Directional factor D: {}'.format(QLocale().toString(0.6, 'g', 4)),
+            texto,
+        )
+        self.assertIn(
+            'Total conversion factor: {}'.format(QLocale().toString(0.06, 'g', 4)),
+            texto,
+        )
+        layout = self.project.layoutManager().layoutByName('com_d')
+        self.assertEqual(layout.pageCollection().pageCount(), 5)
+
     def test_chamar_de_novo_substitui(self):
         self._criar()
         layout2 = self._criar()

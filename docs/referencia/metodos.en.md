@@ -420,9 +420,19 @@ where $x_{c,a}$ is the flow of class $c$ on arc $a$ (vehicles) and $C_a$ is the 
 
 In multiclass mode heavy vehicles already enter through the PCE. Discounting them again in the HCM (factor $f_{HV}$) would count them twice; so the capacity is computed with **heavy-vehicle percentage = 0** ($f_{HV} = 1$): $C = c_{base}\cdot PHF$ (two-lane) or the multilane equivalent, in **PCE/h**. The heavy-vehicle parameter of these arcs gets the provenance `'multiclasse'` (`src_pct_veic_pesados`), and the provenance summary does not count it. A **capacity entered** by the user is interpreted as PCE/h.
 
-### 9.3 Factor K and matrix unit
+### 9.3 Factor K, period, directional split D, and matrix unit
 
-Daily matrices (AADT) become peak-hour demand through $q_{hour} = K \cdot q_{day}$, with $0 < K \le 1$, for **all classes**. K is required with the *veh/day* unit; the unit and K go to the `stats`, the `_resumo` table and the final message, together with the $1/K$ hint for daily counts.
+Assignment and HCM capacity always operate in **peak-hour directional** flows. *Matrix unit* supports three options (in both single-class and multiclass modes):
+
+* **veh/h (peak hour)**: no temporal conversion ($K = 1$).
+* **veh/day (AADT)**: requires the peak-hour factor $K$ ($0 < K \le 1$).
+* **veh/period (N hours)**: requires the period duration $N > 0$ (in hours) and the peak-hour factor $K$ ($0 < K \le 1$), which converts the demand accumulated over the $N$-hour period to the peak hour.
+
+When the OD matrix holds **two-way** demand (*Two-way matrix*), the **directional factor** $D$ ($0.5 \le D \le 1$, required when checked; $D = 1$ otherwise) is also applied. The combined conversion factor (`fator_conversao`) is:
+
+$$f = K \cdot D, \qquad q_{\text{hour,dir}} = f \cdot q_{\text{input}}$$
+
+applied to **all demand** (every class in multiclass mode). A value of `0` in any required field ($N$, $K$, or $D$) means "not informed" and blocks the run. The unit (`unidade_matriz`), period (`periodo_h`), $K$ (`fator_k`), $D$ (`fator_d`), and combined factor (`fator_conversao`) are written to `stats`, the `_resumo` table, and the final message, along with the $1/K$ or $1/f$ calibration hint (which can also be applied explicitly via the *Use 1/f from matrix unit* button on the Calibration tab).
 
 ### 9.4 Sources of the PNT preset
 
@@ -435,7 +445,7 @@ PNT is the **Pesquisa Nacional de Tráfego** (Brazilian National Traffic Survey)
 
 ### 9.5 ODME and limitations
 
-* **ODME also runs in multiclass mode**, with counts by class (see [Multiclass](#multiclass) in 7.5), and accepts a veh/day matrix with factor K (K applied on input, estimated matrix ÷K on output).
+* **ODME also runs in multiclass mode**, with counts by class (see [Multiclass](#multiclass) in 7.5), and accepts input conversions (*veh/day*, *veh/period (N hours)*, and/or *Two-way matrix*) with the combined factor $f = K \cdot D$ ($f$ applied on input, estimated matrix $\div f$ on output).
 * **Fixed PCE per class.** The PCE does not vary with the arc, the terrain or the congestion level.
 * **Same cost function for all classes.** There is no per-class time, toll or value of time; classes differ only by PCE and demand.
 * **The PCE comes from the user or the preset.** The plugin does not infer PCE.

@@ -215,7 +215,7 @@ When the assignment uses the *Demand classes* table, the layer gains, after `esc
 | `volume_ucp` | Decimal (`Double`) | PCE/h | Total flow in PCE, $\sum_c PCE_c \cdot vol_c$. |
 | `pct_pesados_mod` | Decimal (`Double`) | % | $100 \cdot \sum vol_{heavy} / \sum vol$; empty (`NULL`) if the total volume is 0. |
 
-In this mode `volume` is the total in **vehicles**, `vc = volume_ucp / capacity` (capacity in PCE/h) and `tempo_h`/`atraso_h` use the BPR with `volume_ucp`. The `<layer>_resumo` table carries the extra rows `unidade_matriz`, `fator_k`, `classes` (`name:pce;…`) and the provenance `ucp_origem`/`fator_k_origem` (`padrao` from the preset or `usuario`).
+In this mode `volume` is the total in **vehicles**, `vc = volume_ucp / capacity` (capacity in PCE/h) and `tempo_h`/`atraso_h` use the BPR with `volume_ucp`. The `<layer>_resumo` table carries the extra unit and conversion rows — also written in single-class mode whenever an input conversion is active — `unidade_matriz`, `periodo_h` (duration $N$ in hours, when `veh/period`), `fator_k` (when `veh/day` or `veh/period`), `fator_d` (directional factor $D$, when two-way matrix is ticked), and `fator_conversao` (combined factor $f = K \cdot D$), in addition to `classes` (`name:pce;…`) and the provenance `ucp_origem`/`fator_k_origem` (`padrao` from the preset or `usuario`).
 
 ## 6. v/c Graduated Symbology and Style
 

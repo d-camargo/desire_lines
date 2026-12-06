@@ -4640,6 +4640,496 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertIn('vol_sl_matriz_p_ii', field_names)
         self.assertIn('PCE', d.last_message[1])
 
+    # --- Period unit, two-way directional split D and _input_conversion (issue #7, D3) ---
+
+    def test_matrix_unit_period_and_two_way_widgets_and_enabling(self):
+        """Controles de período (N), fator K e two-way (D) no taAssignGrid sem colidir com skim (D3)."""
+        d = self.dialog
+        self.assertEqual(d.UNIT_PERIOD, 'periodo')
+        self.assertEqual(d.UNIT_LABELS[d.UNIT_PERIOD], 'veh/period (N hours)')
+        self.assertEqual(d.taMatrixUnit.count(), 3)
+        self.assertEqual(
+            [d.taMatrixUnit.itemData(i) for i in range(d.taMatrixUnit.count())],
+            ['hora', 'dia', 'periodo'],
+        )
+        self.assertEqual(d.taMatrixUnit.itemText(2), d.tr('veh/period (N hours)'))
+
+        for widget in (
+            d.taLabelPeriodHours, d.taPeriodHours,
+            d.taTwoWayCheck, d.taLabelDirSplit, d.taDirSplit,
+            d.taSkimCheck,
+        ):
+            self.assertTrue(d.taAssignGroup.isAncestorOf(widget))
+
+        # Sem colisão no taAssignGrid entre unidade/K, período N, two-way/D e skim
+        grid = d.taAssignGrid
+        pos_unit = grid.getItemPosition(grid.indexOf(d.taMatrixUnit))
+        pos_n = grid.getItemPosition(grid.indexOf(d.taPeriodHours))
+        pos_tw = grid.getItemPosition(grid.indexOf(d.taTwoWayCheck))
+        pos_d = grid.getItemPosition(grid.indexOf(d.taDirSplit))
+        pos_skim = grid.getItemPosition(grid.indexOf(d.taSkimCheck))
+        self.assertGreater(pos_n[0], pos_unit[0])
+        self.assertGreater(pos_tw[0], pos_unit[0])
+        self.assertNotEqual(pos_skim[0], pos_n[0])
+        self.assertNotEqual(pos_skim[0], pos_tw[0])
+        self.assertNotEqual(pos_skim[0], pos_d[0])
+
+        # Estado inicial: hora, two-way desligado -> K, N e D desabilitados
+        self.assertFalse(d.taTwoWayCheck.isChecked())
+        self.assertFalse(d.taPeakFactorK.isEnabled())
+        self.assertFalse(d.taLabelPeakFactorK.isEnabled())
+        self.assertFalse(d.taPeriodHours.isEnabled())
+        self.assertFalse(d.taLabelPeriodHours.isEnabled())
+        self.assertFalse(d.taDirSplit.isEnabled())
+        self.assertFalse(d.taLabelDirSplit.isEnabled())
+
+        # dia -> K habilitado, N desabilitado, D segue o checkbox
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        self.assertTrue(d.taPeakFactorK.isEnabled())
+        self.assertTrue(d.taLabelPeakFactorK.isEnabled())
+        self.assertFalse(d.taPeriodHours.isEnabled())
+        self.assertFalse(d.taLabelPeriodHours.isEnabled())
+        self.assertFalse(d.taDirSplit.isEnabled())
+
+        # periodo -> K e N habilitados, D segue o checkbox
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('periodo'))
+        self.assertTrue(d.taPeakFactorK.isEnabled())
+        self.assertTrue(d.taLabelPeakFactorK.isEnabled())
+        self.assertTrue(d.taPeriodHours.isEnabled())
+        self.assertTrue(d.taLabelPeriodHours.isEnabled())
+        self.assertFalse(d.taDirSplit.isEnabled())
+
+        # two-way ligado habilita D em qualquer unidade
+        d.taTwoWayCheck.setChecked(True)
+        self.assertTrue(d.taDirSplit.isEnabled())
+        self.assertTrue(d.taLabelDirSplit.isEnabled())
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        self.assertFalse(d.taPeakFactorK.isEnabled())
+        self.assertFalse(d.taPeriodHours.isEnabled())
+        self.assertTrue(d.taDirSplit.isEnabled())
+        self.assertTrue(d.taLabelDirSplit.isEnabled())
+
+        # two-way desligado desabilita D
+        d.taTwoWayCheck.setChecked(False)
+        self.assertFalse(d.taDirSplit.isEnabled())
+        self.assertFalse(d.taLabelDirSplit.isEnabled())
+
+    def test_input_conversion_hour_without_two_way_returns_true_none(self):
+        """Unidade hora sem two-way devolve (True, None) mesmo se houver valores antigos em K/N/D (D3)."""
+        d = self.dialog
+        self.assertEqual(d._input_conversion(), (True, None))
+
+        d.taPeakFactorK.setValue(0.1)
+        d.taPeriodHours.setValue(3.0)
+        d.taDirSplit.setValue(0.6)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        d.taTwoWayCheck.setChecked(False)
+        self.assertEqual(d._input_conversion(), (True, None))
+
+    def test_input_conversion_blocks_missing_n_k_or_d_naming_field(self):
+        """Período sem N ou sem K, dia sem K e two-way sem D bloqueiam com aviso nomeando o campo (D3)."""
+        d = self.dialog
+
+        # Período sem N (com K preenchido)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('periodo'))
+        d.taPeriodHours.setValue(0.0)
+        d.taPeakFactorK.setValue(0.4)
+        self.assertEqual(d._input_conversion(), (False, None))
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('N', d.last_message[1])
+
+        # Período sem K (com N preenchido)
+        d.taPeriodHours.setValue(3.0)
+        d.taPeakFactorK.setValue(0.0)
+        self.assertEqual(d._input_conversion(), (False, None))
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('K', d.last_message[1])
+
+        # Dia sem K
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.0)
+        self.assertEqual(d._input_conversion(), (False, None))
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('K', d.last_message[1])
+
+        # Two-way sem D (0.0 e < 0.5) em hora
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        d.taTwoWayCheck.setChecked(True)
+        for bad_d in (0.0, 0.4):
+            d.taDirSplit.setValue(bad_d)
+            self.assertEqual(d._input_conversion(), (False, None))
+            self.assertEqual(d.last_message[0], 'warning')
+            self.assertIn('D', d.last_message[1])
+
+        # Dia com K válido + two-way sem D
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.1)
+        d.taDirSplit.setValue(0.0)
+        self.assertEqual(d._input_conversion(), (False, None))
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('D', d.last_message[1])
+
+    def test_input_conversion_valid_combinations(self):
+        """Combinações válidas de dia, período e two-way devolvem (True, conv) com fator K*D (D3)."""
+        d = self.dialog
+
+        # Dia sem two-way
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.1)
+        d.taTwoWayCheck.setChecked(False)
+        ok, conv = d._input_conversion()
+        self.assertTrue(ok)
+        self.assertEqual(conv['unidade'], 'dia')
+        self.assertIsNone(conv['periodo_h'])
+        self.assertAlmostEqual(conv['fator_k'], 0.1)
+        self.assertIsNone(conv['fator_d'])
+        self.assertAlmostEqual(conv['fator_conversao'], 0.1)
+
+        # Período sem two-way
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('periodo'))
+        d.taPeriodHours.setValue(3.0)
+        d.taPeakFactorK.setValue(0.4)
+        ok, conv = d._input_conversion()
+        self.assertTrue(ok)
+        self.assertEqual(conv['unidade'], 'periodo')
+        self.assertAlmostEqual(conv['periodo_h'], 3.0)
+        self.assertAlmostEqual(conv['fator_k'], 0.4)
+        self.assertIsNone(conv['fator_d'])
+        self.assertAlmostEqual(conv['fator_conversao'], 0.4)
+
+        # Hora com two-way
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        d.taTwoWayCheck.setChecked(True)
+        d.taDirSplit.setValue(0.6)
+        ok, conv = d._input_conversion()
+        self.assertTrue(ok)
+        self.assertEqual(conv['unidade'], 'hora')
+        self.assertIsNone(conv['periodo_h'])
+        self.assertIsNone(conv['fator_k'])
+        self.assertAlmostEqual(conv['fator_d'], 0.6)
+        self.assertAlmostEqual(conv['fator_conversao'], 0.6)
+
+        # Período com two-way (K * D)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('periodo'))
+        d.taPeriodHours.setValue(4.0)
+        d.taPeakFactorK.setValue(0.25)
+        d.taDirSplit.setValue(0.6)
+        ok, conv = d._input_conversion()
+        self.assertTrue(ok)
+        self.assertEqual(conv['unidade'], 'periodo')
+        self.assertAlmostEqual(conv['periodo_h'], 4.0)
+        self.assertAlmostEqual(conv['fator_k'], 0.25)
+        self.assertAlmostEqual(conv['fator_d'], 0.6)
+        self.assertAlmostEqual(conv['fator_conversao'], 0.15)
+
+    # --- _input_conversion applied in the runs: total factor f and D4 keys (issue #7, D4) ---
+
+    def test_hour_without_two_way_keeps_volumes_and_resumo(self):
+        """(a) hora sem two-way: mesmos volumes e mesmo _resumo de antes, sem chave/nota nova (D4)."""
+        from desire_lines.traffic import outputs
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        mock_write = self._run_assignment_headless('base', tmpdir)
+        d = self.dialog
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertNotIn('matrix unit', d.last_message[1])
+        regs, _g = outputs.registros_da_camada(d._last_assignment_mem)
+        self.assertAlmostEqual(max(r['volume'] for r in regs), 500.0)
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        for chave in ('unidade_matriz', 'periodo_h', 'fator_k', 'fator_d',
+                      'fator_conversao', 'fator_k_origem'):
+            self.assertNotIn(chave, meta, chave)
+
+    def test_single_class_daily_k_equals_manual_scaled_hour_matrix(self):
+        """(b) classe única dia com K=0,10 aloca o mesmo que a demanda × 0,10 à mão em hora (D4)."""
+        from desire_lines.traffic import outputs
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taMethod.setCurrentIndex(0)
+
+        # Rodada 1: dia + K = 0,10 (f = 0,10) sobre a demanda 500
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.10)
+        d._write_layer_to_gpkg = MagicMock(return_value=None)
+        d._prepare_assignment = MagicMock(return_value=self._prepared_assignment())
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri'):
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        regs_dia, _g = outputs.registros_da_camada(d._last_assignment_mem)
+
+        # Rodada 2: hora com a demanda multiplicada por 0,10 à mão
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        g, arcs, zone_node, od_pairs, unmatched = self._prepared_assignment()
+        od_manual = [(o, dst, dem * 0.10) for o, dst, dem in od_pairs]
+        d._prepare_assignment = MagicMock(
+            return_value=(g, arcs, zone_node, od_manual, unmatched))
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri'):
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        regs_hora, _g = outputs.registros_da_camada(d._last_assignment_mem)
+
+        vols_dia = sorted(r['volume'] for r in regs_dia)
+        vols_hora = sorted(r['volume'] for r in regs_hora)
+        self.assertEqual(len(vols_dia), len(vols_hora))
+        for vol_dia, vol_hora in zip(vols_dia, vols_hora):
+            self.assertAlmostEqual(vol_dia, vol_hora, places=6)
+
+    def test_period_two_way_scales_volumes_and_resumo(self):
+        """(c) periodo N=3, K=0,4 e two-way D=0,6: volumes × 0,24 e _resumo com periodo_h, fator_d e fator_conversao (D4)."""
+        from desire_lines.traffic import outputs
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taMethod.setCurrentIndex(0)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('periodo'))
+        d.taPeriodHours.setValue(3.0)
+        d.taPeakFactorK.setValue(0.4)
+        d.taTwoWayCheck.setChecked(True)
+        d.taDirSplit.setValue(0.6)
+        d._write_layer_to_gpkg = MagicMock(return_value=None)
+        d._prepare_assignment = MagicMock(return_value=self._prepared_assignment())
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri') as mock_write:
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        regs, _g = outputs.registros_da_camada(d._last_assignment_mem)
+        f = 0.4 * 0.6
+        self.assertAlmostEqual(
+            max(r['volume'] for r in regs), 500.0 * f, places=6)
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertEqual(meta['unidade_matriz'], 'veh/period (3 h)')
+        self.assertAlmostEqual(meta['periodo_h'], 3.0)
+        self.assertAlmostEqual(meta['fator_k'], 0.4)
+        self.assertAlmostEqual(meta['fator_d'], 0.6)
+        self.assertAlmostEqual(meta['fator_conversao'], f)
+        self.assertIn('N = 3 h, K = 0.4, D = 0.6', d.last_message[1])
+        self.assertIn('1/f = {:g}'.format(1.0 / f), d.last_message[1])
+
+    def test_odme_two_way_returns_matrix_divided_by_f(self):
+        """(d) ODME classe única com two-way: matriz_od_odme sai dividida por f = D (D4)."""
+        from qgis.core import QgsProject, QgsVectorLayer
+        from desire_lines.traffic import assignment, counts, outputs
+        from test import sioux_falls
+
+        sioux_falls.init_processing()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_tw.gpkg'))
+
+        d_val = 0.5
+        sf_roads = sioux_falls.road_layer('EPSG:32614', tntp_attrs=True)
+        sf_cents = self._create_sioux_falls_centroids_layer('EPSG:32614')
+        ref_trips = sioux_falls.load_trips()
+        fields = ('zona_orig', 'zona_dest', 'viagens_h')
+        matrix_ref = self._create_od_matrix_layer(ref_trips, fields=fields)
+
+        project = QgsProject.instance()
+        base_layers = [sf_roads, sf_cents, matrix_ref]
+        project.addMapLayers(base_layers)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in base_layers]))
+
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(sf_roads)
+        d.taCentroidsCombo.setLayer(sf_cents)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix_ref)
+        d.taOriginField.setField('zona_orig')
+        d.taDestField.setField('zona_dest')
+        d.taValueField.setField('viagens_h')
+        d.taMethod.setCurrentIndex(0)  # AoN
+
+        # Postos com contagens iguais aos volumes da alocação de referência
+        g_ref, arcs_ref, _zn, od_ref, _unm = d._prepare_assignment()
+        flows_ref, _, stats_ref = assignment.assign(
+            g_ref, arcs_ref, od_ref, method='aon')
+        ref_assign_layer = outputs.flows_to_layer(
+            arcs_ref, flows_ref, stats=stats_ref, crs=d.traffic_crs
+        )
+        cand_points = []
+        seen = set()
+        for feat in ref_assign_layer.getFeatures():
+            if (feat['volume'] or 0.0) <= 0.0:
+                continue
+            geom = feat.geometry()
+            mid = geom.interpolate(geom.length() * 0.5).asPoint()
+            key = (round(mid.x(), 1), round(mid.y(), 1))
+            if key in seen:
+                continue
+            seen.add(key)
+            cand_points.append((mid.x(), mid.y()))
+        step = max(1, len(cand_points) // 10)
+        chosen_pts = cand_points[::step][:10]
+        probe_layer = self._create_posts_layer(
+            [(f'P{i+1}', pt, 1.0) for i, pt in enumerate(chosen_pts)],
+            crs_auth=d.traffic_crs.authid(),
+        )
+        ref_matched, _ = counts.casar_postos(
+            assign_layer=ref_assign_layer,
+            posts_layer=probe_layer,
+            count_field='contagem',
+            id_field='posto_id',
+            max_dist_m=200.0,
+            fator=1.0,
+            transform_context=project.transformContext(),
+        )
+        posts = self._create_posts_layer(
+            [
+                (r['posto'], chosen_pts[i], r['modelado'])
+                for i, r in enumerate(ref_matched)
+                if r['faixa'] != 'sem_link' and r['modelado'] > 0.0
+            ],
+            crs_auth=d.traffic_crs.authid(),
+        )
+        project.addMapLayers([posts])
+        self.addCleanup(lambda: project.removeMapLayers([posts.id()]))
+
+        d.taCountsCombo.setLayer(posts)
+        d.taCountField.setField('contagem')
+        d.taPostIdField.setField('posto_id')
+        d.taCalibFactor.setValue(1.0)
+        d.taOdmeOuterIter.setValue(5)
+        d.taOdmeInnerIter.setValue(10)
+
+        added_layers = {}
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            project.addMapLayers([lyr])
+            self.addCleanup(lambda lid=lyr.id(): project.removeMapLayers([lid]))
+            added_layers[name] = lyr
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+
+        # Rodada A: hora sem two-way, semente 0,7×ref → matriz estimada em veh/h
+        matrix_a = self._create_od_matrix_layer(
+            [(o, dst, dem * 0.7) for o, dst, dem in ref_trips], fields=fields)
+        project.addMapLayers([matrix_a])
+        self.addCleanup(lambda: project.removeMapLayers([matrix_a.id()]))
+        d.taMatrixCombo.setLayer(matrix_a)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        d.taTwoWayCheck.setChecked(False)
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.run_odme()
+        self.assertIn('matriz_od_odme', added_layers)
+        rows_a = {
+            (int(f['zona_orig']), int(f['zona_dest'])): float(f['viagens_h'])
+            for f in added_layers['matriz_od_odme'].getFeatures()
+        }
+
+        # Rodada B: hora com two-way D e semente 0,7×ref/D → mesma matriz de
+        # trabalho (D × semente_B = 0,7×ref) e mesmos alvos: a otimização é a
+        # mesma, então a matriz devolvida é a estimada dividida por f = D
+        added_layers.clear()
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_tw_b.gpkg'))
+        matrix_b = self._create_od_matrix_layer(
+            [(o, dst, dem * 0.7 / d_val) for o, dst, dem in ref_trips],
+            fields=fields,
+        )
+        project.addMapLayers([matrix_b])
+        self.addCleanup(lambda: project.removeMapLayers([matrix_b.id()]))
+        d.taMatrixCombo.setLayer(matrix_b)
+        d.taTwoWayCheck.setChecked(True)
+        d.taDirSplit.setValue(d_val)
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.run_odme()
+        self.assertIn('matriz_od_odme', added_layers)
+        level_b, msg_b = d.last_message
+        self.assertIn(level_b, ('success', 'warning'), msg_b)
+        self.assertIn('matrix unit: veh/h (peak hour), D = 0.5', msg_b)
+        rows_b = {
+            (int(f['zona_orig']), int(f['zona_dest'])): float(f['viagens_h'])
+            for f in added_layers['matriz_od_odme'].getFeatures()
+        }
+
+        self.assertEqual(set(rows_b.keys()), set(rows_a.keys()))
+        for pair, val_a in rows_a.items():
+            self.assertAlmostEqual(rows_b[pair], val_a / d_val, places=4)
+
+    # --- Apply 1/f to calibration factor button (issue #7, D5) ---
+
+    def test_apply_calib_factor_button_enabling(self):
+        """taApplyCalibFactor fica desabilitado em hora sem two-way e habilitado nos demais casos (D5)."""
+        d = self.dialog
+        self.assertTrue(d.taCalibGroup.isAncestorOf(d.taApplyCalibFactor))
+        self.assertGreaterEqual(d.taCalibGrid.indexOf(d.taApplyCalibFactor), 0)
+
+        # Estado inicial: hora sem two-way -> desabilitado
+        self.assertEqual(d.taMatrixUnit.currentData(), 'hora')
+        self.assertFalse(d.taTwoWayCheck.isChecked())
+        self.assertFalse(d.taApplyCalibFactor.isEnabled())
+
+        # dia -> habilitado
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        self.assertTrue(d.taApplyCalibFactor.isEnabled())
+
+        # periodo -> habilitado
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('periodo'))
+        self.assertTrue(d.taApplyCalibFactor.isEnabled())
+
+        # hora com two-way -> habilitado
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        self.assertFalse(d.taApplyCalibFactor.isEnabled())
+        d.taTwoWayCheck.setChecked(True)
+        self.assertTrue(d.taApplyCalibFactor.isEnabled())
+
+        # hora sem two-way novamente -> desabilitado
+        d.taTwoWayCheck.setChecked(False)
+        self.assertFalse(d.taApplyCalibFactor.isEnabled())
+
+    def test_apply_calib_factor_sets_inverse_f_with_message(self):
+        """dia K=0,10 põe taCalibFactor=10 com mensagem; período + two-way usa 1/(K*D) (D5)."""
+        d = self.dialog
+
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.10)
+        d.taTwoWayCheck.setChecked(False)
+        d.taApplyCalibFactor.click()
+        self.assertAlmostEqual(d.taCalibFactor.value(), 10.0, places=4)
+        self.assertEqual(d.last_message[0], 'info')
+        self.assertIn('1/f = 10', d.last_message[1])
+
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('periodo'))
+        d.taPeriodHours.setValue(3.0)
+        d.taPeakFactorK.setValue(0.4)
+        d.taTwoWayCheck.setChecked(True)
+        d.taDirSplit.setValue(0.5)
+        d.taApplyCalibFactor.click()
+        self.assertAlmostEqual(d.taCalibFactor.value(), 5.0, places=4)
+        self.assertEqual(d.last_message[0], 'info')
+        self.assertIn('1/f = 5', d.last_message[1])
+
+    def test_apply_calib_factor_missing_k_warns_and_keeps_field_intact(self):
+        """K não informado emite aviso e mantém taCalibFactor intacto (D5)."""
+        d = self.dialog
+        d.taCalibFactor.setValue(2.5)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.0)
+        d.taTwoWayCheck.setChecked(False)
+
+        d.taApplyCalibFactor.click()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('K', d.last_message[1])
+        self.assertAlmostEqual(d.taCalibFactor.value(), 2.5, places=4)
+
+        # Two-way sem D também avisa e mantém o campo intacto
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        d.taTwoWayCheck.setChecked(True)
+        d.taDirSplit.setValue(0.0)
+        d.taApplyCalibFactor.click()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('D', d.last_message[1])
+        self.assertAlmostEqual(d.taCalibFactor.value(), 2.5, places=4)
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(TrafficAssignmentPanelTest)

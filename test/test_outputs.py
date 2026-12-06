@@ -438,6 +438,47 @@ class TestCamadaMulticlasse(unittest.TestCase):
         regs, _g = registros_da_camada(flows_to_layer(self.arcs, [500.0, 0.0], stats=self.stats))
         self.assertAlmostEqual(regs[0]['volume'], 400.0)
 
+    def test_resumo_periodo_fator_d_e_fator_conversao(self):
+        """periodo_h, fator_d e fator_conversao gravados como numéricos quando presentes (issue #7)."""
+        from desire_lines.traffic.outputs import resumo_to_layer, ler_resumo
+        stats = {
+            'metodo': 'bfw',
+            'unidade_matriz': 'veh/day (AADT)',
+            'periodo_h': 24.0,
+            'fator_k': 0.1,
+            'fator_d': 0.6,
+            'fator_conversao': 0.06,
+        }
+        layer = resumo_to_layer({}, stats, 'base', 'alocacao_bfw')
+        linhas = {f['chave']: (f['valor'], f['texto']) for f in layer.getFeatures()}
+        for chave, esperado in (
+            ('periodo_h', 24.0),
+            ('fator_k', 0.1),
+            ('fator_d', 0.6),
+            ('fator_conversao', 0.06),
+        ):
+            self.assertIn(chave, linhas)
+            self.assertAlmostEqual(linhas[chave][0], esperado)
+            self.assertEqual(linhas[chave][1], NULL)
+
+        meta = ler_resumo(layer)
+        self.assertAlmostEqual(meta['periodo_h'], 24.0)
+        self.assertAlmostEqual(meta['fator_k'], 0.1)
+        self.assertAlmostEqual(meta['fator_d'], 0.6)
+        self.assertAlmostEqual(meta['fator_conversao'], 0.06)
+
+        sem = ler_resumo(resumo_to_layer({}, {'metodo': 'msa'}, 'base', 'x'))
+        for chave in ('periodo_h', 'fator_d', 'fator_conversao'):
+            self.assertNotIn(chave, sem)
+
+        com_none = ler_resumo(resumo_to_layer(
+            {},
+            {'metodo': 'msa', 'periodo_h': None, 'fator_d': None, 'fator_conversao': None},
+            'base', 'x',
+        ))
+        for chave in ('periodo_h', 'fator_d', 'fator_conversao'):
+            self.assertNotIn(chave, com_none)
+
 
 def _expected_field_types(variant_name, meta_name):
     """Tipos esperados de QgsField compatíveis com Qt5 (QVariant) e Qt6 (QMetaType)."""

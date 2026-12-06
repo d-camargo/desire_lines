@@ -1451,9 +1451,9 @@
         <translation>Fator de hora de pico K</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="500"/>
-        <source>Peak-hour demand = K × daily demand (0 &lt; K ≤ 1). Required with veh/day; 0 means &quot;not informed&quot; and blocks the run.</source>
-        <translation>Demanda na hora de pico = K × demanda diária (0 &lt; K ≤ 1). Obrigatório com veíc/dia; 0 significa &quot;não informado&quot; e bloqueia a execução.</translation>
+        <location filename="../traffic_panel.py" line="514"/>
+        <source>Peak-hour demand = K × daily/period demand (0 &lt; K ≤ 1). Required with veh/day or veh/period; 0 means &quot;not informed&quot; and blocks the run.</source>
+        <translation>Demanda na hora de pico = K × demanda diária/do período (0 &lt; K ≤ 1). Obrigatório com veíc/dia ou veíc/período; 0 significa &quot;não informado&quot; e bloqueia a execução.</translation>
     </message>
     <message>
         <location filename="../traffic_panel.py" line="537"/>
@@ -1794,6 +1794,111 @@
         <location filename="../traffic_panel.py" line="2474"/>
         <source>Select link ({method}): {n_arcs} arc(s), {n_pairs} OD pair(s), selected demand {dem:.1f} {unit} — layers: {arcs_tbl}, {matrix_tbl}, {desire_tbl}</source>
         <translation>Select-link ({method}): {n_arcs} arco(s), {n_pairs} par(es) OD, demanda selecionada {dem:.1f} {unit} — camadas: {arcs_tbl}, {matrix_tbl}, {desire_tbl}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="507"/>
+        <source>veh/period (N hours)</source>
+        <translation>veíc/período (N horas)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="517"/>
+        <source>Period (N hours)</source>
+        <translation>Período (N horas)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="525"/>
+        <source>Duration N of the matrix period, in hours (N &gt; 0). Required with veh/period; 0 means &quot;not informed&quot; and blocks the run.</source>
+        <translation>Duração N do período da matriz, em horas (N &gt; 0). Obrigatório com veíc/período; 0 significa &quot;não informado&quot; e bloqueia a execução.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="529"/>
+        <source>Two-way matrix (apply directional split D)</source>
+        <translation>Matriz nos dois sentidos (aplicar divisão direcional D)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="532"/>
+        <source>Tick when the OD matrix holds two-way demand and must be multiplied by the directional factor D (0.5 ≤ D ≤ 1).</source>
+        <translation>Marque quando a matriz OD contiver demanda nos dois sentidos e precisar ser multiplicada pela divisão direcional D (0,5 ≤ D ≤ 1).</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="535"/>
+        <source>Directional factor D</source>
+        <translation>Divisão direcional D</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="543"/>
+        <source>Directional factor D (0.5 ≤ D ≤ 1). Required when the matrix is two-way; 0 means &quot;not informed&quot; and blocks the run.</source>
+        <translation>Divisão direcional D (0,5 ≤ D ≤ 1). Obrigatória quando a matriz é nos dois sentidos; 0 significa &quot;não informado&quot; e bloqueia a execução.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="559"/>
+        <source>Use 1/f from matrix unit</source>
+        <translation>Usar 1/f da unidade da matriz</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="561"/>
+        <source>Sets the Model → count factor to 1/f (f = K × D from the matrix unit and two-way settings) so peak-hour modelled flows compare against counts in the matrix unit.</source>
+        <translation>Define o fator modelo → contagem como 1/f (f = K × D da unidade da matriz e da opção de dois sentidos) para comparar os fluxos modelados de hora de pico com contagens na unidade da matriz.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="897"/>
+        <source>The matrix unit is veh/period: set the period duration N (N &gt; 0 hours) before running.</source>
+        <translation>A unidade da matriz é veíc/período: informe a duração do período N (N &gt; 0 horas) antes de executar.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="912"/>
+        <source>The matrix unit is veh/period: set the peak-hour factor K (0 &lt; K ≤ 1) before running.</source>
+        <translation>A unidade da matriz é veíc/período: informe o fator de hora de pico K (0 &lt; K ≤ 1) antes de executar.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="922"/>
+        <source>The matrix is marked as two-way: set the directional factor D (0.5 ≤ D ≤ 1) before running.</source>
+        <translation>A matriz está marcada como nos dois sentidos: informe a divisão direcional D (0,5 ≤ D ≤ 1) antes de executar.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="947"/>
+        <source>Model → count factor set to 1/f = {:g} ({}).</source>
+        <translation>Fator modelo → contagem definido como 1/f = {:g} ({}).</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1002"/>
+        <source>matrix unit: veh/period (N hours), N = {:g} h, K = {:g}</source>
+        <translation>unidade da matriz: veíc/período (N horas), N = {:g} h, K = {:g}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1006"/>
+        <source>matrix unit: veh/h (peak hour)</source>
+        <translation>unidade da matriz: veíc/h (hora de pico)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1008"/>
+        <source>D = {:g}</source>
+        <translation>D = {:g}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1029"/>
+        <source>for counts in the matrix unit use calibration factor 1/f = {:g}</source>
+        <translation>para contagens na unidade da matriz use o fator de calibração 1/f = {:g}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="3026"/>
+        <source>factor = {:g}</source>
+        <translation>fator = {:g}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="3034"/>
+        <source>counts compared as peak-hour volumes (factor 1); for counts in the matrix unit use 1/f = {:g}</source>
+        <translation>contagens comparadas como volumes de hora de pico (fator 1); para contagens na unidade da matriz use 1/f = {:g}</translation>
+    </message>
+    <message>
+        <location filename="../scenario_layout.py" line="394"/>
+        <source>Directional factor D: {0}</source>
+        <translation>Divisão direcional D: {0}</translation>
+    </message>
+    <message>
+        <location filename="../scenario_layout.py" line="398"/>
+        <source>Total conversion factor: {0}</source>
+        <translation>Fator de conversão total: {0}</translation>
     </message>
 </context>
 </TS>

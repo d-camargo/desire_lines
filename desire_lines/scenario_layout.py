@@ -390,6 +390,14 @@ def _folha_resumo(layout, cenarios, ind_base, ind_prop, linhas):
             extras.append(QCoreApplication.translate(
                 'TrafficAssignmentPanel', 'Peak-hour factor K: {0}').format(
                     QLocale().toString(float(meta['fator_k']), 'g', 4)))
+        if meta.get('fator_d') is not None:
+            extras.append(QCoreApplication.translate(
+                'TrafficAssignmentPanel', 'Directional factor D: {0}').format(
+                    QLocale().toString(float(meta['fator_d']), 'g', 4)))
+        if meta.get('fator_conversao') is not None:
+            extras.append(QCoreApplication.translate(
+                'TrafficAssignmentPanel', 'Total conversion factor: {0}').format(
+                    QLocale().toString(float(meta['fator_conversao']), 'g', 4)))
         if meta.get('classes'):
             extras.append(QCoreApplication.translate(
                 'TrafficAssignmentPanel', 'Classes (PCE): {0}').format(meta['classes']))

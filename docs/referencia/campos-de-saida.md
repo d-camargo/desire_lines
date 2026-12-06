@@ -215,7 +215,7 @@ Quando a alocação usa a tabela *Classes de demanda*, a camada ganha, depois de
 | `volume_ucp` | Decimal (`Double`) | UCP/h | Fluxo total em UCP, $\sum_c UCP_c \cdot vol_c$. |
 | `pct_pesados_mod` | Decimal (`Double`) | % | $100 \cdot \sum vol_{pesados} / \sum vol$; vazio (`NULL`) se o volume total é 0. |
 
-Nesse modo `volume` é o total em **veículos**, `vc = volume_ucp / capacidade` (capacidade em UCP/h) e `tempo_h`/`atraso_h` usam o BPR com `volume_ucp`. A tabela `<camada>_resumo` traz as linhas extras `unidade_matriz`, `fator_k`, `classes` (`nome:ucp;…`) e a proveniência `ucp_origem`/`fator_k_origem` (`padrao` do preset ou `usuario`).
+Nesse modo `volume` é o total em **veículos**, `vc = volume_ucp / capacidade` (capacidade em UCP/h) e `tempo_h`/`atraso_h` usam o BPR com `volume_ucp`. A tabela `<camada>_resumo` traz as linhas extras de unidade e conversão — também gravadas em classe única sempre que há conversão de entrada — `unidade_matriz`, `periodo_h` (duração $N$ em horas, quando `veíc/período`), `fator_k` (quando `veíc/dia` ou `veíc/período`), `fator_d` (divisão direcional $D$, quando matriz nos dois sentidos) e `fator_conversao` (fator combinado $f = K \cdot D$), além de `classes` (`nome:ucp;…`) e da proveniência `ucp_origem`/`fator_k_origem` (`padrao` do preset ou `usuario`).
 
 ## 6. Simbologia e Estilo Graduado por v/c
 
