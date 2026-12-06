@@ -14,6 +14,7 @@ from qgis.core import (
     QgsGraduatedSymbolRenderer,
     QgsGeometry,
     QgsPointXY,
+    QgsWkbTypes,
     NULL,
 )
 from qgis.PyQt.QtCore import QVariant
@@ -23,7 +24,7 @@ except ImportError:
     QMetaType = None
 
 from desire_lines import ui_common
-from desire_lines.traffic.network import Arc, CONNECTOR_LINK_ID
+from desire_lines.traffic.network import Arc, CONNECTOR_LINK_ID, MOVIMENTO_SCOPE
 from desire_lines.traffic import outputs as outputs_mod
 from desire_lines.traffic.outputs import (
     flows_to_layer,
@@ -31,12 +32,18 @@ from desire_lines.traffic.outputs import (
     calibration_to_layer,
     apply_geh_style,
     provenance_summary,
+    registros_da_camada,
+    resumo_to_layer,
+    ler_resumo,
     skims_to_layer,
     select_link_to_layer,
     select_link_matrix_to_layer,
     gravity_matrix_to_layer,
     desire_lines_to_layer,
+    atraso_intersecoes_veic_h,
+    movimentos_to_layer,
 )
+from desire_lines.traffic.scenarios import indicadores
 
 
 class TestOutputsModule(unittest.TestCase):
@@ -990,6 +997,338 @@ class TestSelectLinkOutputs(unittest.TestCase):
         with patch('desire_lines.ui_common.apply_desire_lines_style') as mock_style:
             DesireLinesDialog._apply_desire_lines_style(None, layer, 'demanda')
             mock_style.assert_called_once_with(layer, 'demanda')
+
+
+class TestMovimentosOutputs(unittest.TestCase):
+    """Testes unitários para saídas dos movimentos em interseções (A3)."""
+
+    def setUp(self):
+        self.crs = QgsCoordinateReferenceSystem.fromEpsgId(31983)
+        self.arc1 = Arc(
+            arc_id=(10, 'fw'),
+            link_id=10,
+            from_node=(0.0, 0.0),
+            to_node=(1000.0, 0.0),
+            length=1000.0,
+            t0=0.6,
+            capacity=1000.0,
+            scope='rodoviario',
+            params={'lanes': 1, 'vel_livre': 100.0},
+            sources={},
+            geometry=[(0.0, 0.0), (1000.0, 0.0)],
+            forward=True,
+        )
+        self.arc2 = Arc(
+            arc_id=(20, 'fw'),
+            link_id=20,
+            from_node=(1000.0, 0.0),
+            to_node=(1000.0, 1000.0),
+            length=1000.0,
+            t0=0.6,
+            capacity=1000.0,
+            scope='rodoviario',
+            params={'lanes': 1, 'vel_livre': 100.0},
+            sources={},
+            geometry=[(1000.0, 0.0), (1000.0, 1000.0)],
+            forward=True,
+        )
+        self.arc_conn = Arc(
+            arc_id=('conector-Z1', 'fw'),
+            link_id=CONNECTOR_LINK_ID,
+            from_node=(CONNECTOR_LINK_ID, 'Z1'),
+            to_node=(0.0, 0.0),
+            length=50.0,
+            t0=0.05,
+            capacity=999999.0,
+            scope=CONNECTOR_LINK_ID,
+            params={},
+            sources={},
+            geometry=[(0.0, -50.0), (0.0, 0.0)],
+            forward=True,
+        )
+        self.arc_mov1 = Arc(
+            arc_id=(MOVIMENTO_SCOPE, (1000.0, 0.0), (10, 'fw'), (20, 'fw')),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(1000.0, 0.0, '2_in', 0),
+            to_node=(1000.0, 0.0, '3_out', 1),
+            length=0.0,
+            t0=0.5,  # 30 s
+            capacity=999999.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'funcao_atraso': 'bpr',
+                'bpr_alpha': 0.0,
+                'bpr_beta': 1.0,
+                'no': (1000.0, 0.0),
+                'de_link_id': 10,
+                'para_link_id': 20,
+                'de_arc_id': (10, 'fw'),
+                'para_arc_id': (20, 'fw'),
+                'movimento': 'esquerda',
+                'controle': 'semaforo',
+                'penalidade_s': 30.0,
+            },
+            sources={'penalidade_s': 'padrao'},
+            geometry=[(1000.0, 0.0), (1000.0, 0.0)],
+            forward=True,
+        )
+        self.arc_mov2 = Arc(
+            arc_id=(MOVIMENTO_SCOPE, (1000.0, 0.0), (20, 'fw'), (10, 'fw')),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(1000.0, 0.0, '2_in', 1),
+            to_node=(1000.0, 0.0, '3_out', 0),
+            length=0.0,
+            t0=0.25,  # 15 s
+            capacity=999999.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'funcao_atraso': 'bpr',
+                'bpr_alpha': 0.0,
+                'bpr_beta': 1.0,
+                'no': (1000.0, 0.0),
+                'de_link_id': 20,
+                'para_link_id': 10,
+                'de_arc_id': (20, 'fw'),
+                'para_arc_id': (10, 'fw'),
+                'movimento': 'frente',
+                'penalidade_s': 15.0,
+            },
+            sources={'penalidade_s': 'usuario'},
+            geometry=[(1000.0, 0.0), (1000.0, 0.0)],
+            forward=True,
+        )
+        self.arc_mov_conn = Arc(
+            arc_id=(MOVIMENTO_SCOPE, (1000.0, 0.0), 'conector_in', (20, 'fw')),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(1000.0, 0.0, '1_conn_in', 0),
+            to_node=(1000.0, 0.0, '3_out', 1),
+            length=0.0,
+            t0=0.0,
+            capacity=999999.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'funcao_atraso': 'bpr',
+                'bpr_alpha': 0.0,
+                'bpr_beta': 1.0,
+                'no': (1000.0, 0.0),
+                'para_link_id': 20,
+                'para_arc_id': (20, 'fw'),
+                'movimento': CONNECTOR_LINK_ID,
+                'penalidade_s': 0.0,
+            },
+            sources={},
+            geometry=[(1000.0, 0.0), (1000.0, 0.0)],
+            forward=True,
+        )
+
+    def test_funcoes_exportadas_em_all(self):
+        self.assertIn('atraso_intersecoes_veic_h', outputs_mod.__all__)
+        self.assertIn('movimentos_to_layer', outputs_mod.__all__)
+
+    def test_flows_to_layer_omite_movimentos_preserva_indices_e_link_id_int64(self):
+        """scope='movimento' fica fora da camada de links e dos indicadores por link."""
+        arcs = [self.arc1, self.arc_mov1, self.arc_conn, self.arc2, self.arc_mov_conn]
+        fluxos = [400.0, 360.0, 400.0, 250.0, 50.0]
+
+        layer = flows_to_layer(arcs, fluxos, stats={'metodo': 'bfw'}, crs=self.crs)
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.featureCount(), 2)
+        self.assertIn(
+            layer.fields().field('link_id').type(),
+            _expected_field_types('LongLong', 'LongLong'),
+        )
+
+        feats = list(layer.getFeatures())
+        for feat in feats:
+            self.assertNotIn(feat['escopo'], (CONNECTOR_LINK_ID, MOVIMENTO_SCOPE))
+            self.assertNotIn(feat['link_id'], (CONNECTOR_LINK_ID, MOVIMENTO_SCOPE))
+
+        self.assertEqual(feats[0]['link_id'], 10)
+        self.assertAlmostEqual(feats[0]['volume'], 400.0)
+        self.assertEqual(feats[1]['link_id'], 20)
+        self.assertAlmostEqual(feats[1]['volume'], 250.0)
+
+        regs, _geoms = registros_da_camada(layer)
+        ind = indicadores(regs)
+        self.assertEqual(ind['n_arcos'], 2)
+        self.assertAlmostEqual(ind['extensao_km'], 2.0)
+
+    def test_select_link_to_layer_omite_movimentos_preserva_indices_e_link_id_int64(self):
+        """select_link_to_layer omite movimentos assim como conectores."""
+        arcs = [self.arc1, self.arc_mov1, self.arc_conn, self.arc2]
+        fluxos_sl = [100.0, 999.0, 999.0, 250.0]
+        fluxos_total = [400.0, 999.0, 999.0, 250.0]
+
+        layer = select_link_to_layer(
+            arcs, fluxos_sl, fluxos_total, arcos_sel=[3], crs=self.crs,
+        )
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.featureCount(), 2)
+        self.assertIn(
+            layer.fields().field('link_id').type(),
+            _expected_field_types('LongLong', 'LongLong'),
+        )
+
+        feats = list(layer.getFeatures())
+        self.assertEqual(feats[0]['link_id'], 10)
+        self.assertAlmostEqual(feats[0]['volume_sl'], 100.0)
+        self.assertEqual(feats[0]['selecionado'], 0)
+        self.assertEqual(feats[1]['link_id'], 20)
+        self.assertAlmostEqual(feats[1]['volume_sl'], 250.0)
+        self.assertEqual(feats[1]['selecionado'], 1)
+
+    def test_movimentos_to_layer_pontos_campos_e_atraso(self):
+        """Camada Point <tabela>_movimentos com campos A3, sem pontes de conector."""
+        arcs = [self.arc1, self.arc_conn, self.arc2, self.arc_mov1, self.arc_mov2, self.arc_mov_conn]
+        fluxos = [400.0, 400.0, 250.0, 360.0, 720.0, 100.0]
+
+        layer = movimentos_to_layer(
+            arcs, fluxos, crs=self.crs, layer_name='alocacao_bfw_movimentos',
+        )
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.name(), 'alocacao_bfw_movimentos')
+        self.assertEqual(layer.geometryType(), QgsWkbTypes.PointGeometry)
+        self.assertEqual(layer.crs().authid(), 'EPSG:31983')
+        self.assertEqual(layer.featureCount(), 2)
+
+        self.assertEqual(
+            [f.name() for f in layer.fields()],
+            [
+                'no', 'de_link_id', 'para_link_id', 'de_arc_id', 'para_arc_id',
+                'movimento', 'controle', 'penalidade_s', 'volume',
+                'atraso_veic_h', 'src_penalidade_s',
+            ],
+        )
+        int64_types = _expected_field_types('LongLong', 'LongLong')
+        self.assertIn(layer.fields().field('de_link_id').type(), int64_types)
+        self.assertIn(layer.fields().field('para_link_id').type(), int64_types)
+
+        f1, f2 = list(layer.getFeatures())
+        pt1 = f1.geometry().asPoint()
+        self.assertAlmostEqual(pt1.x(), 1000.0)
+        self.assertAlmostEqual(pt1.y(), 0.0)
+        self.assertEqual(f1['no'], '(1000.0, 0.0)')
+        self.assertEqual(f1['de_link_id'], 10)
+        self.assertEqual(f1['para_link_id'], 20)
+        self.assertEqual(f1['de_arc_id'], "(10, 'fw')")
+        self.assertEqual(f1['para_arc_id'], "(20, 'fw')")
+        self.assertEqual(f1['movimento'], 'esquerda')
+        self.assertEqual(f1['controle'], 'semaforo')
+        self.assertAlmostEqual(f1['penalidade_s'], 30.0)
+        self.assertAlmostEqual(f1['volume'], 360.0)
+        self.assertAlmostEqual(f1['atraso_veic_h'], 3.0)
+        self.assertEqual(f1['src_penalidade_s'], 'padrao')
+
+        self.assertEqual(f2['de_link_id'], 20)
+        self.assertEqual(f2['para_link_id'], 10)
+        self.assertEqual(f2['movimento'], 'frente')
+        self.assertEqual(f2['controle'], NULL)
+        self.assertAlmostEqual(f2['penalidade_s'], 15.0)
+        self.assertAlmostEqual(f2['volume'], 720.0)
+        self.assertAlmostEqual(f2['atraso_veic_h'], 3.0)
+        self.assertEqual(f2['src_penalidade_s'], 'usuario')
+
+        total_atraso = atraso_intersecoes_veic_h(arcs, fluxos)
+        self.assertAlmostEqual(total_atraso, 6.0)
+        self.assertAlmostEqual(
+            total_atraso,
+            sum(f['atraso_veic_h'] for f in (f1, f2)),
+        )
+
+    def test_movimentos_to_layer_link_id_string_multiclasse_e_vazia(self):
+        """Link id textual vira string; multiclasse usa veículos no volume/atraso; vazia é válida."""
+        arc_mov_str = Arc(
+            arc_id=(MOVIMENTO_SCOPE, (10.0, 20.0), ('A', 'fw'), ('B', 'fw')),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(10.0, 20.0, '2_in', 0),
+            to_node=(10.0, 20.0, '3_out', 1),
+            length=0.0,
+            t0=0.5,
+            capacity=999999.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'no': (10.0, 20.0),
+                'de_link_id': 'A',
+                'para_link_id': 'B',
+                'de_arc_id': ('A', 'fw'),
+                'para_arc_id': ('B', 'fw'),
+                'movimento': 'direita',
+                'penalidade_s': 30.0,
+            },
+            sources={'penalidade_s': 'oficial'},
+            geometry=[(10.0, 20.0), (10.0, 20.0)],
+            forward=True,
+        )
+        stats = {
+            'classes': [('Leves', 1.0, False), ('Pesados', 2.0, True)],
+            'fluxos_classe': {'Leves': [240.0], 'Pesados': [120.0]},
+        }
+        # 240*1 + 120*2 = 480 UCP; total veículos = 360 -> 360 * 30 / 3600 = 3.0 veíc·h
+        layer = movimentos_to_layer([arc_mov_str], [480.0], stats=stats, crs=self.crs)
+        self.assertEqual(layer.name(), 'movimentos')
+        self.assertIn(
+            layer.fields().field('de_link_id').type(),
+            _expected_field_types('String', 'QString'),
+        )
+        self.assertIn('vol_leves', [f.name() for f in layer.fields()])
+        self.assertIn('vol_pesados', [f.name() for f in layer.fields()])
+        self.assertIn('volume_ucp', [f.name() for f in layer.fields()])
+
+        feat = next(layer.getFeatures())
+        self.assertEqual(feat['de_link_id'], 'A')
+        self.assertEqual(feat['para_link_id'], 'B')
+        self.assertAlmostEqual(feat['volume'], 360.0)
+        self.assertAlmostEqual(feat['vol_leves'], 240.0)
+        self.assertAlmostEqual(feat['vol_pesados'], 120.0)
+        self.assertAlmostEqual(feat['volume_ucp'], 480.0)
+        self.assertAlmostEqual(feat['atraso_veic_h'], 3.0)
+        self.assertEqual(feat['src_penalidade_s'], 'oficial')
+        self.assertAlmostEqual(
+            atraso_intersecoes_veic_h([arc_mov_str], [480.0], stats=stats),
+            3.0,
+        )
+
+        # Sem movimentos -> camada válida com 0 feições e atraso 0.0
+        vazia = movimentos_to_layer([self.arc1, self.arc_conn], [100.0, 100.0], crs=self.crs)
+        self.assertTrue(vazia.isValid())
+        self.assertEqual(vazia.featureCount(), 0)
+        self.assertAlmostEqual(atraso_intersecoes_veic_h([self.arc1], [100.0]), 0.0)
+
+    def test_resumo_to_layer_atraso_intersecoes_veic_h(self):
+        """atraso_intersecoes_veic_h é gravado no <tabela>_resumo quando informado."""
+        ind = indicadores([])
+        stats = {'metodo': 'bfw', 'iteracoes': 10, 'gap': 0.001}
+
+        # Por parâmetro explícito
+        layer_arg = resumo_to_layer(
+            ind, stats, 'base', 'alocacao_bfw', atraso_intersecoes_veic_h=6.25,
+        )
+        linhas = {f['chave']: (f['valor'], f['texto']) for f in layer_arg.getFeatures()}
+        self.assertIn('atraso_intersecoes_veic_h', linhas)
+        self.assertAlmostEqual(linhas['atraso_intersecoes_veic_h'][0], 6.25)
+        self.assertEqual(linhas['atraso_intersecoes_veic_h'][1], NULL)
+        self.assertAlmostEqual(ler_resumo(layer_arg)['atraso_intersecoes_veic_h'], 6.25)
+
+        # Via ind ou stats
+        meta_ind = ler_resumo(resumo_to_layer(
+            dict(ind, atraso_intersecoes_veic_h=2.5), stats, 'base', 'x',
+        ))
+        self.assertAlmostEqual(meta_ind['atraso_intersecoes_veic_h'], 2.5)
+        meta_stats = ler_resumo(resumo_to_layer(
+            ind, dict(stats, atraso_intersecoes_veic_h=1.75), 'base', 'x',
+        ))
+        self.assertAlmostEqual(meta_stats['atraso_intersecoes_veic_h'], 1.75)
+
+        # Zero explícito também é gravado
+        meta_zero = ler_resumo(resumo_to_layer(
+            ind, stats, 'base', 'x', atraso_intersecoes_veic_h=0.0,
+        ))
+        self.assertIn('atraso_intersecoes_veic_h', meta_zero)
+        self.assertAlmostEqual(meta_zero['atraso_intersecoes_veic_h'], 0.0)
+
+        # Sem movimentos (None) não grava a linha
+        meta_sem = ler_resumo(resumo_to_layer(ind, stats, 'base', 'x'))
+        self.assertNotIn('atraso_intersecoes_veic_h', meta_sem)
 
 
 if __name__ == '__main__':

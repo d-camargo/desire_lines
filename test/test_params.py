@@ -3,8 +3,10 @@
 
 import unittest
 from desire_lines.traffic.params import (
+    CAPACIDADE_POR_FAIXA_CLASSE,
     PADRAO_POR_CLASSE,
     PARAMS,
+    _classe,
     _coerce_value,
     _get_attribute_from_feature,
     resolve,
@@ -328,6 +330,98 @@ class TestGetAttributeFromFeature(unittest.TestCase):
         feat = BuggyContainer()
         with self.assertRaises(RuntimeError):
             _get_attribute_from_feature(feat, ['campo1'])
+
+
+class TestClasseFuncionalUrbana(unittest.TestCase):
+    """Classe funcional urbana na primeira passada e tabela da A4."""
+
+    TABELA_A4 = {
+        'motorway': (2, 90.0, 2000.0),
+        'trunk': (2, 80.0, 1800.0),
+        'primary': (2, 60.0, 900.0),
+        'secondary': (1, 50.0, 800.0),
+        'tertiary': (1, 40.0, 700.0),
+        'unclassified': (1, 40.0, 600.0),
+        'residential': (1, 30.0, 500.0),
+        'living_street': (1, 20.0, 300.0),
+        'service': (1, 20.0, 400.0),
+    }
+
+    def test_param_e_candidatos(self):
+        """classe_funcional está no catálogo com os candidatos esperados da A4."""
+        spec = PARAMS['classe_funcional']
+        self.assertIs(spec['tipo'], str)
+        self.assertEqual(spec['default'], '')
+        self.assertEqual(
+            spec['campos_candidatos'],
+            ['classe_funcional', 'highway', 'fclass', 'hierarquia', 'classe_via'],
+        )
+        for cand in spec['campos_candidatos']:
+            val, orig = resolve(feature={cand: 'primary'})
+            self.assertEqual(val['classe_funcional'], 'primary')
+            self.assertEqual(orig['classe_funcional'], 'oficial')
+
+    def test_tabela_a4_padrao_e_capacidade_por_faixa(self):
+        """PADRAO_POR_CLASSE e CAPACIDADE_POR_FAIXA_CLASSE batem exatamente com a A4."""
+        self.assertEqual(set(CAPACIDADE_POR_FAIXA_CLASSE), set(self.TABELA_A4))
+        for classe, (lanes, ffs, cap_faixa) in self.TABELA_A4.items():
+            self.assertEqual(PADRAO_POR_CLASSE[classe]['lanes'], lanes)
+            self.assertEqual(PADRAO_POR_CLASSE[classe]['vel_livre'], ffs)
+            self.assertEqual(CAPACIDADE_POR_FAIXA_CLASSE[classe], cap_faixa)
+
+    def test_highway_primary_sem_outros_dados(self):
+        """highway=primary sem outros dados ⇒ 2 faixas, 60 km/h, proveniência 'padrao'."""
+        val, orig = resolve(feature={'highway': 'primary'})
+        self.assertEqual((val['classe_funcional'], orig['classe_funcional']), ('primary', 'oficial'))
+        self.assertEqual((val['lanes'], orig['lanes']), (2, 'padrao'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (60.0, 'padrao'))
+        self.assertEqual((val['capacidade'], orig['capacidade']), (0.0, 'padrao'))
+
+    def test_link_cai_na_classe_base(self):
+        """Classes *_link são normalizadas para a classe base em _classe e resolve."""
+        for base in ('motorway', 'trunk', 'primary', 'secondary', 'tertiary'):
+            self.assertEqual(_classe({'classe_funcional': f'{base}_link'}), base)
+        self.assertEqual(_classe({'classe_funcional': '  PRIMARY_LINK '}), 'primary')
+
+        val, orig = resolve(feature={'highway': 'trunk_link'})
+        self.assertEqual((val['lanes'], orig['lanes']), (2, 'padrao'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (80.0, 'padrao'))
+
+    def test_classe_desconhecida_ou_ausente_mantem_regra_rodoviaria(self):
+        """Sem classe reconhecida, _classe cai na regra rodoviária atual."""
+        self.assertEqual(
+            _classe({'classe_funcional': 'track', 'tipo_segmento': 'pista_dupla', 'pavimentado': True}),
+            'pista_dupla',
+        )
+        self.assertEqual(
+            _classe({'classe_funcional': 'desconhecida_link', 'pavimentado': False}),
+            'nao_pavimentada',
+        )
+        val, orig = resolve(feature={'highway': 'track'})
+        self.assertEqual((val['lanes'], orig['lanes']), (1, 'padrao'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (80.0, 'padrao'))
+
+    def test_usuario_e_campo_vencem_padrao_da_classe(self):
+        """lanes/vel_livre da feição ou do usuário (override/default) vencem o padrão."""
+        val, orig = resolve(feature={'highway': 'primary', 'lanes': 4})
+        self.assertEqual((val['lanes'], orig['lanes']), (4, 'oficial'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (60.0, 'padrao'))
+
+        val, orig = resolve(
+            feature={'highway': 'primary'},
+            overrides={'lanes': 3, 'vel_livre': 70.0},
+        )
+        self.assertEqual((val['lanes'], orig['lanes']), (3, 'usuario'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (70.0, 'usuario'))
+
+        val, orig = resolve(feature={'highway': 'primary'}, defaults={'lanes': 3})
+        self.assertEqual((val['lanes'], orig['lanes']), (3, 'usuario'))
+
+        # Override de classe_funcional na primeira passada guia a segunda passada
+        val, orig = resolve(feature={}, overrides={'classe_funcional': 'residential'})
+        self.assertEqual((val['classe_funcional'], orig['classe_funcional']), ('residential', 'usuario'))
+        self.assertEqual((val['lanes'], orig['lanes']), (1, 'padrao'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (30.0, 'padrao'))
 
 
 if __name__ == '__main__':

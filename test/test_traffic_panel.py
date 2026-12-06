@@ -1289,9 +1289,10 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             self.dialog.run_assignment()
 
     def test_methods_cfw_bfw_in_combo_behave_like_fw(self):
-        """O combo traz CFW (3) e BFW (4); ambos habilitam iterações e gap como o FW."""
-        self.assertEqual(self.dialog.TRAFFIC_METHODS, ('aon', 'msa', 'fw', 'cfw', 'bfw'))
-        self.assertEqual(self.dialog.taMethod.count(), 5)
+        """O combo traz CFW (3), BFW (4) e SUE (5); CFW e BFW habilitam iterações e gap como o FW."""
+        self.assertEqual(
+            self.dialog.TRAFFIC_METHODS, ('aon', 'msa', 'fw', 'cfw', 'bfw', 'sue'))
+        self.assertEqual(self.dialog.taMethod.count(), 6)
         for idx, mid in ((3, 'cfw'), (4, 'bfw')):
             self.dialog.taMethod.setCurrentIndex(idx)
             self.assertEqual(self.dialog._traffic_method(), mid)
@@ -5456,6 +5457,532 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(d.last_message[0], 'critical')
         self.assertIn('fora do alcance', d.last_message[1])
         self.assertEqual(published, [])
+
+    # --- SUE (logit, Dial) (issue #9, passo 5) ------------------------------
+
+    def test_sue_method_and_theta_field_enabling(self):
+        """SUE (logit, Dial) entra no combo com θ (1/min) habilitado só nele e sem colisão no grid."""
+        d = self.dialog
+        self.assertEqual(d.TRAFFIC_METHODS[5], 'sue')
+        self.assertEqual(d.taMethod.itemText(5), 'SUE (logit, Dial)')
+        self.assertEqual(d.taLabelTheta.text(), 'θ (1/min)')
+        self.assertAlmostEqual(d.taTheta.value(), 1.0)
+        self.assertGreater(d.taTheta.minimum(), 0.0)
+
+        # Sem colisão de linha no taAssignGrid entre θ, cenário, unidade e skim
+        grid = d.taAssignGrid
+        rows = [
+            grid.getItemPosition(grid.indexOf(w))[0]
+            for w in (
+                d.taMaxIter, d.taTheta, d.taScenarioName,
+                d.taMatrixUnit, d.taPeriodHours, d.taTwoWayCheck, d.taSkimCheck,
+            )
+        ]
+        self.assertEqual(len(rows), len(set(rows)))
+
+        # θ habilitado somente quando SUE está selecionado
+        for idx, mid in enumerate(d.TRAFFIC_METHODS):
+            d.taMethod.setCurrentIndex(idx)
+            self.assertEqual(d._traffic_method(), mid)
+            expected = (mid == 'sue')
+            self.assertEqual(d.taTheta.isEnabled(), expected, mid)
+            self.assertEqual(d.taLabelTheta.isEnabled(), expected, mid)
+            if mid == 'sue':
+                self.assertTrue(d.taMaxIter.isEnabled())
+                self.assertTrue(d.taGapTol.isEnabled())
+
+    def test_sue_assignment_passes_theta_and_writes_resumo(self):
+        """Rodada SUE passa taTheta ao assign e grava theta em <tabela>_resumo (e BFW não grava)."""
+        from desire_lines.traffic import outputs
+
+        d = self.dialog
+        published = self._gravity_setup()
+        d.taMethod.setCurrentIndex(5)  # SUE (logit, Dial)
+        d.taTheta.setValue(0.75)
+        d.taMaxIter.setValue(10)
+        d.taGapTol.setValue(0.01)
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file') as mock_write:
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertIn('SUE done:', d.last_message[1])
+        self.assertIn('θ = 0.75 1/min', d.last_message[1])
+        self.assertEqual([t for t, _l in published], ['alocacao_sue'])
+        mock_write.assert_called_once()
+        summary_layer = mock_write.call_args[0][0]
+        self.assertEqual(mock_write.call_args[0][2], 'alocacao_sue_resumo')
+        meta = outputs.ler_resumo(summary_layer)
+        self.assertEqual(meta['metodo'], 'sue')
+        self.assertAlmostEqual(meta['theta'], 0.75)
+
+        # Contraste: método determinístico não grava theta no resumo
+        d.taMethod.setCurrentIndex(0)  # AoN
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file') as mock_write_aon:
+            d.run_assignment()
+        meta_aon = outputs.ler_resumo(mock_write_aon.call_args[0][0])
+        self.assertNotIn('theta', meta_aon)
+
+    def test_sue_blocked_with_demand_classes(self):
+        """SUE com classes de demanda é bloqueado com aviso claro e sem executar alocação."""
+        d = self.dialog
+        self._multiclass_setup()
+        d.taClassPnt.click()
+        d.taMethod.setCurrentIndex(5)  # SUE
+        d._write_layer_to_gpkg = MagicMock()
+        with patch('desire_lines.traffic_panel.multiclass.assign_multiclasse') as mock_mc, \
+             patch('desire_lines.traffic_panel.assignment.assign') as mock_asg:
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('SUE', d.last_message[1])
+        self.assertIn('single demand class', d.last_message[1])
+        mock_mc.assert_not_called()
+        mock_asg.assert_not_called()
+        d._write_layer_to_gpkg.assert_not_called()
+
+    def test_sue_blocked_in_odme(self):
+        """ODME com SUE é bloqueado (classe única e multiclasse) com aviso claro."""
+        d = self.dialog
+        d.taMethod.setCurrentIndex(5)  # SUE
+        with patch('desire_lines.traffic_panel.odme.estimar_matriz') as mock_odme, \
+             patch('desire_lines.traffic_panel.odme.estimar_matriz_multiclasse') as mock_odme_mc:
+            d.run_odme()
+            self.assertEqual(d.last_message[0], 'warning')
+            self.assertIn('ODME', d.last_message[1])
+            self.assertIn('SUE', d.last_message[1])
+
+            d.taClassAdd.click()
+            d.run_odme()
+            self.assertEqual(d.last_message[0], 'warning')
+            self.assertIn('ODME', d.last_message[1])
+            self.assertIn('SUE', d.last_message[1])
+
+        mock_odme.assert_not_called()
+        mock_odme_mc.assert_not_called()
+
+    def test_sue_blocked_in_select_link(self):
+        """Select link com SUE é bloqueado com aviso claro e sem executar alocação."""
+        d = self.dialog
+        d.taMethod.setCurrentIndex(5)  # SUE
+        with patch('desire_lines.traffic_panel.selectlink.analisar') as mock_sl, \
+             patch('desire_lines.traffic_panel.assignment.assign') as mock_asg:
+            d.run_select_link()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('Select-link', d.last_message[1])
+        self.assertIn('SUE', d.last_message[1])
+        mock_sl.assert_not_called()
+        mock_asg.assert_not_called()
+
+    # --- Controle de interseções e conversões (issue #9, passo 8) -----------
+
+    def _intersection_setup(self, demand=100.0):
+        """Rede em Y/losango com interseção C=(700100, 4830000) e duas rotas C -> D.
+
+        Links com ``link_id`` explícito:
+        - ``L_in``:   (700000, 4830000) -> C (100 m)
+        - ``L_fast``: C -> (700200, 4830000) (100 m, direto em frente)
+        - ``L_alt1``: C -> (700100, 4830150) (150 m, dobra à esquerda)
+        - ``L_alt2``: (700100, 4830150) -> (700200, 4830000) (~180 m)
+
+        Centróides: zona 1 em (700000, 4830000) e zona 2 em (700200, 4830000).
+        """
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+
+        road = QgsVectorLayer(
+            'LineString?crs=EPSG:32614&field=link_id:string&field=vel_livre:double',
+            'malha_inter', 'memory')
+        segs = [
+            ('L_in', [(700000.0, 4830000.0), (700100.0, 4830000.0)], 60.0),
+            ('L_fast', [(700100.0, 4830000.0), (700200.0, 4830000.0)], 60.0),
+            ('L_alt1', [(700100.0, 4830000.0), (700100.0, 4830150.0)], 60.0),
+            ('L_alt2', [(700100.0, 4830150.0), (700200.0, 4830000.0)], 60.0),
+        ]
+        r_feats = []
+        for lid, pts, vel in segs:
+            feat = QgsFeature(road.fields())
+            feat.setGeometry(QgsGeometry.fromPolylineXY(
+                [QgsPointXY(x, y) for x, y in pts]))
+            feat.setAttribute('link_id', lid)
+            feat.setAttribute('vel_livre', vel)
+            r_feats.append(feat)
+        road.dataProvider().addFeatures(r_feats)
+        road.updateExtents()
+
+        cent = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int', 'cent_inter', 'memory')
+        c_feats = []
+        for zid, (x, y) in [(1, (700000.0, 4830000.0)), (2, (700200.0, 4830000.0))]:
+            feat = QgsFeature(cent.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent.dataProvider().addFeatures(c_feats)
+        cent.updateExtents()
+
+        od = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double',
+            'od_inter', 'memory')
+        m_feat = QgsFeature(od.fields())
+        m_feat.setAttribute('origem', 1)
+        m_feat.setAttribute('destino', 2)
+        m_feat.setAttribute('fluxo', float(demand))
+        od.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road, cent, od])
+        self.addCleanup(project.removeAllMapLayers)
+
+        d = self.dialog
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road)
+        d.taIdField.setField('link_id')
+        d.taCentroidsCombo.setLayer(cent)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(od)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('fluxo')
+        d.taMethod.setCurrentIndex(0)  # AoN
+        d.taScenarioName.setText('')
+        d.taIntersectionsCombo.setLayer(None)
+        d.taTurnsCombo.setLayer(None)
+
+        published = []
+        d._write_layer_to_gpkg = lambda layer, table: (
+            published.append((table, layer)) or layer)
+        return published, (700100.0, 4830000.0)
+
+    def test_intersections_and_turns_combos_setup_and_grid_layout(self):
+        """Combos opcionais de interseções e conversões na aba Alocação, sem colisão no grid."""
+        from qgis.core import QgsMapLayerProxyModel, QgsProject, QgsVectorLayer
+
+        d = self.dialog
+        for widget in (
+            d.taLabelIntersections, d.taIntersectionsCombo,
+            d.taLabelTurns, d.taTurnsCombo,
+        ):
+            self.assertTrue(d.taAssignGroup.isAncestorOf(widget))
+
+        self.assertIn('controle', d.taLabelIntersections.text())
+        self.assertIn('de_link', d.taLabelTurns.text())
+        self.assertIn('para_link', d.taLabelTurns.text())
+        self.assertIn('penalidade_s', d.taLabelTurns.text())
+
+        self.assertTrue(d.taIntersectionsCombo.allowEmptyLayer())
+        self.assertIsNone(d.taIntersectionsCombo.currentLayer())
+        self.assertTrue(d.taTurnsCombo.allowEmptyLayer())
+        self.assertIsNone(d.taTurnsCombo.currentLayer())
+
+        # Sem colisão de linha no taAssignGrid
+        grid = d.taAssignGrid
+        rows = [
+            grid.getItemPosition(grid.indexOf(w))[0]
+            for w in (
+                d.taTheta, d.taScenarioName,
+                d.taIntersectionsCombo, d.taTurnsCombo,
+                d.taMatrixUnit, d.taPeriodHours, d.taTwoWayCheck, d.taSkimCheck,
+            )
+        ]
+        self.assertEqual(len(rows), len(set(rows)))
+
+        # Filtros: pontos para interseções; vetorial (inclui NoGeometry) para conversões
+        point_flag = (
+            QgsMapLayerProxyModel.Filter.PointLayer
+            if hasattr(QgsMapLayerProxyModel, 'Filter')
+            else QgsMapLayerProxyModel.PointLayer
+        )
+        nogeom_flag = (
+            QgsMapLayerProxyModel.Filter.NoGeometry
+            if hasattr(QgsMapLayerProxyModel, 'Filter')
+            else QgsMapLayerProxyModel.NoGeometry
+        )
+        self.assertEqual(d.taIntersectionsCombo.filters(), point_flag)
+        self.assertTrue(bool(d.taTurnsCombo.filters() & nogeom_flag))
+
+        # Adicionar camadas ao projeto mantém ambos vazios (opcionais)
+        pt = QgsVectorLayer('Point?crs=EPSG:32614&field=controle:string', 'pts', 'memory')
+        tbl = QgsVectorLayer('None?field=de_link:string&field=para_link:string', 'tbl', 'memory')
+        project = QgsProject.instance()
+        project.addMapLayers([pt, tbl])
+        self.addCleanup(project.removeAllMapLayers)
+        self.assertIsNone(d.taIntersectionsCombo.currentLayer())
+        self.assertIsNone(d.taTurnsCombo.currentLayer())
+
+    def test_assignment_without_intersection_layers_unchanged(self):
+        """Sem camadas de interseção/conversão, movimentos.expandir não roda e nada muda."""
+        from desire_lines.traffic import outputs
+
+        d = self.dialog
+        published, _c = self._intersection_setup(demand=100.0)
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic_panel.movimentos.expandir') as mock_exp, \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file') as mock_write:
+            d.run_assignment()
+
+        mock_exp.assert_not_called()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual([t for t, _l in published], ['alocacao_aon'])
+        self.assertNotIn('_movimentos', d.last_message[1])
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertNotIn('atraso_intersecoes_veic_h', meta)
+
+    def test_assignment_with_intersection_control_expands_and_writes_movimentos(self):
+        """Com camada de controle (campo controle), expande nó e grava <tabela>_movimentos e atraso no resumo."""
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+        from desire_lines.traffic import network, outputs
+
+        d = self.dialog
+        published, (cx, cy) = self._intersection_setup(demand=120.0)
+        d.taScenarioName.setText('semaforo')
+
+        # Ponto com leve deslocamento (2 m) para exercitar o snap ao nó C
+        ctrl = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=controle:string', 'controles', 'memory')
+        feat = QgsFeature(ctrl.fields())
+        feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(cx + 2.0, cy)))
+        feat.setAttribute('controle', 'semaforo')
+        ctrl.dataProvider().addFeatures([feat])
+        ctrl.updateExtents()
+        QgsProject.instance().addMapLayer(ctrl)
+        d.taIntersectionsCombo.setLayer(ctrl)
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file') as mock_write:
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual(d.traffic_movimentos_avisos, [])
+        self.assertEqual(
+            [t for t, _l in published],
+            ['alocacao_aon_semaforo', 'alocacao_aon_semaforo_movimentos'],
+        )
+        links_layer = published[0][1]
+        mov_layer = published[1][1]
+
+        # Camada de links não publica arcos virtuais de movimento (4 links bidirecionais = 8 arcos)
+        self.assertEqual(links_layer.featureCount(), 8)
+        for f in links_layer.getFeatures():
+            self.assertNotEqual(f['escopo'], network.MOVIMENTO_SCOPE)
+        self.assertIn('over 8 arcs', d.last_message[1])
+        self.assertIn('alocacao_aon_semaforo_movimentos', d.last_message[1])
+
+        # Movimento L_in -> L_fast recebeu os 120 veíc com penalidade padrão de semáforo frente (20 s, tabela A3)
+        movs = list(mov_layer.getFeatures())
+        self.assertGreater(len(movs), 0)
+        frente = [
+            f for f in movs
+            if f['de_link_id'] == 'L_in' and f['para_link_id'] == 'L_fast'
+        ]
+        self.assertEqual(len(frente), 1)
+        self.assertEqual(frente[0]['controle'], 'semaforo')
+        self.assertEqual(frente[0]['movimento'], 'frente')
+        self.assertAlmostEqual(frente[0]['penalidade_s'], 20.0, places=6)
+        self.assertAlmostEqual(frente[0]['volume'], 120.0, places=6)
+        esperado_atraso = 120.0 * (20.0 / 3600.0)
+        self.assertAlmostEqual(frente[0]['atraso_veic_h'], esperado_atraso, places=6)
+
+        # <tabela>_resumo registra atraso_intersecoes_veic_h
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertIn('atraso_intersecoes_veic_h', meta)
+        self.assertAlmostEqual(
+            meta['atraso_intersecoes_veic_h'], esperado_atraso, places=6)
+
+    def test_assignment_with_turn_rules_prohibition_and_penalty(self):
+        """Tabela de conversões proíbe movimento (desvia fluxo) ou penaliza (grava atraso e _movimentos)."""
+        from qgis.core import QgsFeature, QgsProject, QgsVectorLayer
+        from desire_lines.traffic import outputs
+
+        d = self.dialog
+        published, _c = self._intersection_setup(demand=100.0)
+
+        # 1) Proibição L_in -> L_fast desvia todo o fluxo para L_alt1 + L_alt2
+        regras_proib = QgsVectorLayer(
+            'None?field=de_link:string&field=para_link:string&field=proibido:int&field=penalidade_s:double',
+            'conversoes_proib', 'memory')
+        rf = QgsFeature(regras_proib.fields())
+        rf.setAttribute('de_link', 'L_in')
+        rf.setAttribute('para_link', 'L_fast')
+        rf.setAttribute('proibido', 1)
+        regras_proib.dataProvider().addFeatures([rf])
+        QgsProject.instance().addMapLayer(regras_proib)
+        d.taTurnsCombo.setLayer(regras_proib)
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file'):
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual(
+            [t for t, _l in published],
+            ['alocacao_aon', 'alocacao_aon_movimentos'],
+        )
+        vol_by_link = {}
+        for f in published[0][1].getFeatures():
+            vol_by_link[f['link_id']] = vol_by_link.get(f['link_id'], 0.0) + f['volume']
+        self.assertAlmostEqual(vol_by_link['L_fast'], 0.0, places=6)
+        self.assertAlmostEqual(vol_by_link['L_alt1'], 100.0, places=6)
+        self.assertAlmostEqual(vol_by_link['L_alt2'], 100.0, places=6)
+
+        mov_pares = {
+            (f['de_link_id'], f['para_link_id']): f['volume']
+            for f in published[1][1].getFeatures()
+        }
+        self.assertNotIn(('L_in', 'L_fast'), mov_pares)
+        self.assertAlmostEqual(mov_pares[('L_in', 'L_alt1')], 100.0, places=6)
+
+        # 2) Tabela apenas com (de_link, para_link, penalidade_s) aplica penalidade de usuário
+        published.clear()
+        regras_pen = QgsVectorLayer(
+            'None?field=de_link:string&field=para_link:string&field=penalidade_s:double',
+            'conversoes_pen', 'memory')
+        pf = QgsFeature(regras_pen.fields())
+        pf.setAttribute('de_link', 'L_in')
+        pf.setAttribute('para_link', 'L_fast')
+        pf.setAttribute('penalidade_s', 6.0)
+        regras_pen.dataProvider().addFeatures([pf])
+        QgsProject.instance().addMapLayer(regras_pen)
+        d.taTurnsCombo.setLayer(regras_pen)
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file') as mock_write:
+            d.run_assignment()
+
+        self.assertEqual(
+            [t for t, _l in published],
+            ['alocacao_aon', 'alocacao_aon_movimentos'],
+        )
+        frente = [
+            f for f in published[1][1].getFeatures()
+            if f['de_link_id'] == 'L_in' and f['para_link_id'] == 'L_fast'
+        ]
+        self.assertEqual(len(frente), 1)
+        self.assertAlmostEqual(frente[0]['penalidade_s'], 6.0, places=6)
+        self.assertAlmostEqual(frente[0]['volume'], 100.0, places=6)
+        self.assertEqual(frente[0]['src_penalidade_s'], 'usuario')
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertAlmostEqual(
+            meta['atraso_intersecoes_veic_h'], 100.0 * (6.0 / 3600.0), places=6)
+
+    def test_intersection_warnings_logged_and_no_movimentos_without_expanded_node(self):
+        """Avisos de movimentos.expandir vão ao QgsMessageLog e não grava _movimentos sem nó expandido."""
+        from qgis.core import (
+            Qgis, QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+        from desire_lines.traffic import outputs
+
+        d = self.dialog
+        published, _c = self._intersection_setup(demand=50.0)
+
+        # Ponto longe da malha + regra com links inexistentes -> avisos, 0 nós expandidos
+        ctrl = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=controle:string', 'ctrl_longe', 'memory')
+        cf = QgsFeature(ctrl.fields())
+        cf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(705000.0, 4835000.0)))
+        cf.setAttribute('controle', 'semaforo')
+        ctrl.dataProvider().addFeatures([cf])
+        ctrl.updateExtents()
+
+        regras = QgsVectorLayer(
+            'None?field=de_link:string&field=para_link:string&field=penalidade_s:double',
+            'regras_ruins', 'memory')
+        rf = QgsFeature(regras.fields())
+        rf.setAttribute('de_link', 'INEXISTENTE_1')
+        rf.setAttribute('para_link', 'INEXISTENTE_2')
+        rf.setAttribute('penalidade_s', 20.0)
+        regras.dataProvider().addFeatures([rf])
+
+        QgsProject.instance().addMapLayers([ctrl, regras])
+        d.taIntersectionsCombo.setLayer(ctrl)
+        d.taTurnsCombo.setLayer(regras)
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic_panel.QgsMessageLog.logMessage') as mock_log, \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file') as mock_write:
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual([t for t, _l in published], ['alocacao_aon'])
+        self.assertEqual(len(d.traffic_movimentos_avisos), 2)
+        logged_warnings = [
+            call.args[0]
+            for call in mock_log.call_args_list
+            if len(call.args) >= 3 and call.args[2] == Qgis.MessageLevel.Warning
+        ]
+        self.assertTrue(
+            any('nó não encontrado' in msg for msg in logged_warnings),
+            logged_warnings,
+        )
+        self.assertTrue(
+            any('INEXISTENTE_1' in msg for msg in logged_warnings),
+            logged_warnings,
+        )
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertNotIn('atraso_intersecoes_veic_h', meta)
+
+    def test_intersection_control_reprojects_geographic_layer_to_metric_work_crs(self):
+        """Camada de controle em CRS geográfico é reprojetada ao CRS métrico de trabalho antes de expandir."""
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer,
+        )
+        from desire_lines.traffic import network
+
+        road = QgsVectorLayer(
+            'LineString?crs=EPSG:4326&field=link_id:string', 'malha_geo', 'memory')
+        r1 = QgsFeature(road.fields())
+        r1.setGeometry(QgsGeometry.fromPolylineXY([
+            QgsPointXY(-46.650, -23.550), QgsPointXY(-46.640, -23.550),
+        ]))
+        r1.setAttribute('link_id', 'A')
+        r2 = QgsFeature(road.fields())
+        r2.setGeometry(QgsGeometry.fromPolylineXY([
+            QgsPointXY(-46.640, -23.550), QgsPointXY(-46.630, -23.550),
+        ]))
+        r2.setAttribute('link_id', 'B')
+        road.dataProvider().addFeatures([r1, r2])
+        road.updateExtents()
+
+        ctrl = QgsVectorLayer(
+            'Point?crs=EPSG:4326&field=controle:string', 'ctrl_geo', 'memory')
+        cf = QgsFeature(ctrl.fields())
+        cf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(-46.640, -23.550)))
+        cf.setAttribute('controle', 'pare')
+        ctrl.dataProvider().addFeatures([cf])
+        ctrl.updateExtents()
+
+        d = self.dialog
+        g, arcs, zone_node, _unc = d.build_traffic_network(
+            road_layer=road,
+            centroids=[(-46.650, -23.550), (-46.630, -23.550)],
+            zone_keys=[1, 2],
+            id_field='link_id',
+            centroids_crs=road.crs(),
+            controles_layer=ctrl,
+        )
+        self.assertIsNotNone(g)
+        self.assertEqual(d.traffic_movimentos_avisos, [])
+        self.assertTrue(d._has_expanded_intersections)
+        movs = [a for a in arcs if a.scope == network.MOVIMENTO_SCOPE]
+        self.assertGreater(len(movs), 0)
+        self.assertEqual(len(zone_node), 2)
 
 
 if __name__ == "__main__":

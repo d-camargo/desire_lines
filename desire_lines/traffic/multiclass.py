@@ -22,18 +22,16 @@ funções (BPR, busca linear, coeficientes CFW/BFW).
 
 from collections import namedtuple
 
+from . import vdf
 from .assignment import (
     VALID_METHODS,
     RESTART_LAMBDA,
     _bfw_coefs,
-    _bpr_coeffs,
-    _bpr_derivative,
     _cfw_alpha,
     _comb,
     _grava_registro,
     _line_search_fw,
     _unit,
-    bpr_time,
 )
 
 # Uma classe de demanda: `od_pairs` são triplas (nó_o, nó_d, veículos).
@@ -325,7 +323,8 @@ def assign_multiclasse(
         graph (Graph): Grafo direcionado.
         arcs (list | None): Arcos na ordem do grafo; None usa `graph.arcs`.
         classes (iterable): Objetos `Classe`.
-        method (str): Um de `assignment.VALID_METHODS`.
+        method (str): Um de `assignment.VALID_METHODS`, exceto `'sue'`
+            (SUE é classe única).
         zone_node (dict | callable | None): Mapeamento zona -> nó.
         max_iter (int): Máximo de iterações.
         gap_tol (float): Tolerância do gap relativo.
@@ -339,13 +338,21 @@ def assign_multiclasse(
         tuple: (fluxos_ucp_total, historico, stats)
 
     Raises:
-        ValueError: método desconhecido, classes vazias/repetidas ou UCP <= 0.
+        ValueError: método desconhecido, `method='sue'` (o SUE de Dial é
+            classe única — use `assignment.assign(method='sue', theta=...)`
+            com a demanda agregada), classes vazias/repetidas ou UCP <= 0.
     """
     metodo = str(method).lower() if method else 'bfw'
     if metodo not in VALID_METHODS:
         raise ValueError(
             "Método de alocação desconhecido: {!r}. Métodos válidos: {}".format(
                 method, ', '.join(VALID_METHODS)))
+    if metodo == 'sue':
+        raise ValueError(
+            "O método SUE (carregamento estocástico de Dial) é classe única e "
+            "não é suportado por assign_multiclasse; agregue a demanda e use "
+            "assignment.assign(method='sue', theta=...)."
+        )
     classes = _validar_classes(classes)
     if arcs is None:
         arcs = graph.arcs
@@ -353,7 +360,7 @@ def assign_multiclasse(
     n = len(arcs)
     t0_costs = [float(arc.t0) for arc in arcs]
     capacities = [float(arc.capacity) for arc in arcs]
-    alphas, betas = _bpr_coeffs(arcs, alpha=alpha, beta=beta)
+    specs = vdf.especificacoes(arcs, alpha=alpha, beta=beta)
 
     x, last_stats = aon_load_multi(graph, t0_costs, classes, zone_node=zone_node)
     historico = [{'iter': 1, 'max_diff': 0.0, 'gap': None}]
@@ -383,7 +390,7 @@ def assign_multiclasse(
     for k in range(2, max_iter + 1):
         x_tot = _total_ucp(classes, x)
         times = [
-            bpr_time(t0_costs[i], x_tot[i], capacities[i], alpha=alphas[i], beta=betas[i])
+            vdf.tempo(specs[i], t0_costs[i], x_tot[i], capacities[i])
             for i in range(n)
         ]
         y, last_stats = aon_load_multi(graph, times, classes, zone_node=zone_node)
@@ -425,7 +432,7 @@ def assign_multiclasse(
             if registro is not None:
                 w_novo = w_y
             lam = _line_search_fw(
-                x_tot, novo_tot, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30)
+                x_tot, novo_tot, t0_costs, capacities, specs=specs, max_evals=30)
         else:
             if s is None:
                 direcao = 'fw'
@@ -435,7 +442,7 @@ def assign_multiclasse(
             else:
                 s_tot = _total_ucp(classes, s)
                 h = [
-                    _bpr_derivative(t0_costs[i], x_tot[i], capacities[i], alphas[i], betas[i])
+                    vdf.derivada(specs[i], t0_costs[i], x_tot[i], capacities[i])
                     for i in range(n)
                 ]
                 usa_bfw = bi and s_prev is not None and not so_cfw and lam_prev < RESTART_LAMBDA
@@ -454,7 +461,7 @@ def assign_multiclasse(
                         w_novo = _comb((a, w_s), (1.0 - a, w_y))
             novo_tot = _total_ucp(classes, novo)
             lam = _line_search_fw(
-                x_tot, novo_tot, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30)
+                x_tot, novo_tot, t0_costs, capacities, specs=specs, max_evals=30)
             reinicio = False
             if lam == 0.0 and direcao != 'fw':
                 direcao = 'fw'
@@ -462,7 +469,7 @@ def assign_multiclasse(
                 novo_tot = y_tot
                 lam = _line_search_fw(
                     x_tot, novo_tot, t0_costs, capacities,
-                    alphas=alphas, betas=betas, max_evals=30)
+                    specs=specs, max_evals=30)
                 reinicio = True
                 if registro is not None:
                     w_novo = w_y

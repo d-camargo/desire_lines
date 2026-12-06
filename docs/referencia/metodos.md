@@ -1,12 +1,12 @@
 # Métodos de Alocação e Escopo Operacional
 
-Esta página detalha os métodos de alocação de tráfego disponíveis no **Desire Lines**, as diferenças conceituais entre as abordagens de rede sintética e rede real, a classificação aproximada de Nível de Serviço (LOS), as limitações de escopo em áreas urbanas, o envelope de desempenho do motor de alocação e o procedimento de calibração da macrossimulação com contagens pelo GEH.
+Esta página detalha os métodos de alocação de tráfego disponíveis no **Desire Lines**, as funções de atraso volume-tempo (VDF), as diferenças conceituais entre as abordagens de rede sintética e rede real, a classificação aproximada de Nível de Serviço (LOS), o escopo operacional rodoviário e urbano macroscópico, a modelagem de conversões e interseções, a capacidade por classe funcional urbana, o envelope de desempenho do motor de alocação e o procedimento de calibração da macrossimulação com contagens pelo GEH.
 
 ---
 
 ## 1. Métodos de Alocação de Tráfego
 
-O plugin disponibiliza cinco métodos principais de alocação de tráfego sobre redes viárias (definidos no módulo [`traffic/assignment.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/assignment.py)): **All-or-Nothing (AoN)**, **Equilíbrio por Médias Sucessivas (MSA + BPR)** e **Equilíbrio de Frank-Wolfe (FW + BPR)** (método padrão recomendado) e suas variantes **conjugada (CFW + BPR)** e **biconjugada (BFW + BPR)**.
+O plugin disponibiliza seis métodos principais de alocação de tráfego sobre redes viárias (definidos nos módulos [`traffic/assignment.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/assignment.py) e [`traffic/sue.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/sue.py)): **All-or-Nothing (AoN)**, **Equilíbrio por Médias Sucessivas (MSA)**, **Equilíbrio de Frank-Wolfe (FW)** e suas variantes **conjugada (CFW)** e **biconjugada (BFW)** (método padrão do painel), além do **Equilíbrio Estocástico do Usuário (SUE — logit de Dial)**. Todos os métodos iterativos avaliam o tempo de viagem pela função de atraso configurada por arco ([seção 11](#11-funcoes-de-atraso-vdf) — BPR no padrão, com cônica e Akçelik também disponíveis).
 
 ### 1.1 All-or-Nothing (AoN / Tudo-ou-Nada)
 
@@ -73,7 +73,7 @@ O método de **Frank-Wolfe (FW)** é o algoritmo clássico e consagrado para a r
 
 O FW puro "ziguezagueia" perto do equilíbrio: a direção $y - v$ aponta quase sempre para um vértice extremo e o gap cai devagar. As variantes **conjugada (CFW)** e **biconjugada (BFW)** de Mitradjieva e Lindberg (2013) trocam a direção-alvo $y$ por uma combinação de $y$ com as direções-alvo anteriores, ponderada pela curvatura (a derivada $H_a$ do BPR). O passo segue sendo o $\lambda$ da busca linear por bisseção do FW, agora sobre a direção $(s - x)$, onde $s$ é a direção-alvo escolhida. O custo por iteração é o do FW (um AoN) mais alguns produtos internos sobre os arcos.
 
-**Notação** (por arco $a$): $x$ é o fluxo corrente; $y$, o AoN nos tempos $t(x)$; $s$, a direção-alvo mais recente; $s_{prev}$, a anterior; $H_a = t'_a(x_a) = t_0\,\alpha\,\beta\,x_a^{\beta-1}/c^{\beta}$ (0 se $x_a \le 0$ ou $\beta = 0$); e $\langle u, w\rangle_H = \sum_a H_a u_a w_a$.
+**Notação** (por arco $a$): $x$ é o fluxo corrente; $y$, o AoN nos tempos $t(x)$; $s$, a direção-alvo mais recente; $s_{prev}$, a anterior; $H_a = t'_a(x_a)$ é a derivada da função de atraso do arco ([seção 11](#11-funcoes-de-atraso-vdf) — na BPR, $t_0\,\alpha\,\beta\,x_a^{\beta-1}/c^{\beta}$, ou 0 se $x_a \le 0$ ou $\beta = 0$); e $\langle u, w\rangle_H = \sum_a H_a u_a w_a$.
 
 * **FW:** $s = y$.
 * **CFW:**
@@ -104,26 +104,66 @@ O gap relativo e o critério de parada são os mesmos do FW. Cada entrada do his
 
 ---
 
-### 1.5 Quando usar Frank-Wolfe × MSA
+### 1.5 Equilíbrio Estocástico do Usuário (SUE — logit de Dial)
 
-| Critério | Frank-Wolfe + BPR (Recomendado) | MSA + BPR |
-|---|---|---|
-| **Velocidade de convergência** | **Rápida**: erro médio < 0,5% em 100 iterações; em Sioux Falls, gap < 0,001 a partir da iteração 132 | **Lenta**: com passo $1/k$, em Sioux Falls o gap só fica abaixo de 0,001 na iteração 915 |
-| **Passo de atualização** | Ótimo ($\lambda$ via busca linear na função de Beckmann) | Pré-determinado ($1/k$) |
-| **Recomendação de uso** | **Primeira escolha** para qualquer estudo de planejamento, modelagem de tráfego e projetos reais | Uso acadêmico/didático, comparações históricas ou baseline de métodos sem busca linear |
+O método **SUE (*Stochastic User Equilibrium*)** relaxa a hipótese determinística de Wardrop de que todos os motoristas conhecem perfeitamente os tempos de viagem e escolhem apenas a rota de menor custo. Implementado em [`traffic/sue.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/sue.py) (`dial_load` e `assign_sue`), ele combina o **carregamento estocástico logit de Dial (1971)** com o fechamento iterativo por **MSA (Sheffi e Powell, 1982)** sobre a função de atraso de cada arco ([seção 11](#11-funcoes-de-atraso-vdf)).
+
+* **Carregamento de Dial (por origem, sem enumerar rotas)**:
+    1. Executa um Dijkstra a partir da origem $u$, obtendo as distâncias mínimas $d(\cdot)$ e a **ordem de fechamento** $\text{rank}[\cdot]$.
+    2. Define como **eficientes** os arcos $a = (i, j)$ tais que $\text{rank}[i] < \text{rank}[j]$. Quando os custos são estritamente positivos esse critério coincide com o clássico $d(i) < d(j)$ de Dial, e além disso garante um grafo acíclico dirigido (DAG) em ordem topológica mesmo com arcos de custo zero (conectores de centróide ou movimentos de penalidade nula), sem travar o fluxo.
+    3. **Passada para frente** (ordem crescente de fechamento): para cada arco eficiente $a = (i, j)$, calcula a verossimilhança $l(a) = \exp\big(-\theta\,(d(i) + c_a - d(j))\big)$ e acumula os pesos nodais $W(j) = \sum_{a=(i,j)\text{ ef.}} W(i)\,l(a)$ em espaço logarítmico (*log-sum-exp*), evitando *overflow*/*underflow* para qualquer $\theta \ge 0$, com probabilidades de transição $p_{ij} = W(i)\,l(a) / W(j)$.
+    4. **Passada para trás** (ordem decrescente de fechamento): distribui simultaneamente todos os destinos alcançáveis da origem $u$, enviando $f_a = y_j\,p_{ij}$ para cada arco eficiente e somando ao nó $i$.
+
+* **Parâmetro de dispersão $\theta$ (`theta`)**:
+    - Informado em **$1/\text{min}$** (mesma base dos tempos de arco em minutos), estritamente positivo ($\theta > 0$; padrão no painel: **$\theta = 1{,}0\text{ min}^{-1}$**).
+    - Quanto **maior $\theta$**, maior a sensibilidade a pequenas diferenças de tempo e mais o fluxo se concentra na rota mínima (no limite $\theta \to \infty$, tende ao AoN / UE determinístico). Quanto **menor $\theta$**, mais a demanda se espalha entre rotas eficientes alternativas (no limite $\theta \to 0^+$, divisão uniforme entre rotas eficientes). Uma diferença $\Delta t$ (em minutos) entre duas rotas implica razão de probabilidade $e^{-\theta\,\Delta t}$.
+
+* **Equilíbrio (Dial + MSA) e gap relativo de fluxo**:
+    - A iteração 1 é o carregamento de Dial nos tempos livres $t_0$.
+    - A cada iteração $k = 2, \dots, N$: recalculam-se os custos $t_a(x_a^{(k-1)})$ pela VDF de cada arco, calcula-se a carga auxiliar $y^{(k)} = \text{dial\_load}(t, \theta)$ e atualizam-se os fluxos por MSA:
+
+        $$x_a^{(k)} = x_a^{(k-1)} + \frac{1}{k}\big(y_a^{(k)} - x_a^{(k-1)}\big)$$
+
+    - O critério de parada usa o **gap relativo de fluxo**:
+
+        $$\text{gap}_{\text{SUE}} = \frac{\sum_a \big|y_a^{(k)} - x_a^{(k-1)}\big|}{\sum_a x_a^{(k-1)}}$$
+
+        (0 se $\sum_a x_a^{(k-1)} = 0$), interrompendo quando $0 \le \text{gap}_{\text{SUE}} \le \text{gap\_tol}$.
+    - **Atenção — diferença para o gap de Wardrop**: nos métodos determinísticos (MSA/FW/CFW/BFW), o gap mede a diferença relativa de **tempo total** $|\sum t_a x_a - \sum t_a y_a| / \sum t_a x_a$; no SUE, o gap mede a distância relativa de **fluxo** entre a carga estocástica corrente e a média acumulada. As duas métricas não são diretamente comparáveis: para **$\theta$ grande**, o Dial alterna abruptamente entre rotas quase-ótimas e o gap de fluxo pode permanecer acima de zero mesmo próximo ao equilíbrio estocástico.
+
+* **Limitações**:
+    - **Classe única**: não suporta alocação multiclasse (`assign_multiclasse` e o painel recusam `sue` quando há classes configuradas; agregue a demanda para usar SUE).
+    - **Sem ODME e sem select-link**: `assign_sue` não gera o `registro` de pesos por carga AoN; os botões de ODME e análise *select-link* recusam o método SUE com aviso. (Skims e o modelo gravitacional funcionam normalmente com SUE.)
+    - **$\theta$ não calibrado**: o parâmetro de dispersão precisa ser escolhido pelo analista (padrão $1{,}0\text{ min}^{-1}$).
+    - **Sobreposição de rotas (IIA)**: como todo modelo logit multinomial, rotas alternativas que compartilham longos trechos em comum podem receber parcela inflada de fluxo (extensões como C-Logit, Path-Size Logit ou Probit não estão implementadas).
+    - **Convergência de MSA**: o passo $1/k$ converge mais lentamente que FW/CFW/BFW.
+
+**Referências:** Dial, R. B. (1971). *A probabilistic multipath traffic assignment model which obviates path enumeration*. Transportation Research 5(2):83-111. Sheffi, Y.; Powell, W. B. (1982). *An algorithm for the equilibrium assignment problem with random link times*. Networks 12(2):191-207.
+
+---
+
+### 1.6 Quando usar Frank-Wolfe × MSA × SUE
+
+| Critério | FW / CFW / BFW (Recomendado para UE) | MSA | SUE (logit, Dial) |
+|---|---|---|---|
+| **Modelo de escolha** | Equilíbrio determinístico de Wardrop (UE) | Equilíbrio determinístico de Wardrop (UE) | Equilíbrio estocástico (SUE logit, dispersão $\theta$) |
+| **Velocidade de convergência** | **Rápida**: em Sioux Falls, gap $\le 10^{-4}$ em 99 it (BFW), 193 it (CFW) e 1093 it (FW) | **Lenta**: passo $1/k$; em Sioux Falls o gap só cai abaixo de $10^{-3}$ na iteração 915 | **Lenta**: MSA com passo $1/k$ e gap de fluxo (mais sensível quando $\theta$ é alto) |
+| **Passo de atualização** | Ótimo ($\lambda$ via busca linear na função de Beckmann) | Pré-determinado ($1/k$) | Pré-determinado ($1/k$) sobre carga estocástica de Dial |
+| **Recomendação de uso** | **Primeira escolha** para planejamento rodoviário/urbano, multiclasse, ODME e *select-link* | Uso didático, comparações históricas ou baseline sem busca linear | Malhas densas (ex.: urbanas) onde se deseja repartição estocástica entre rotas eficientes de custo próximo (classe única, sem ODME/*select-link*) |
 
 ---
 
 ## 2. Comparativo de Métodos no Desire Lines
 
-| Característica | AoN Sintético (Delaunay — Aba 3) | AoN Rodoviário (Painel Rodovias) | MSA + BPR (Painel Rodovias) | Frank-Wolfe + BPR (Painel Rodovias) | CFW + BPR (Painel Rodovias) | BFW + BPR (Painel Rodovias) |
-|---|---|---|---|---| --- | --- |
-| **Tipo de Rede** | **Sintética** (Triangulação de Delaunay entre centroides) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) | **Real** (Malha rodoviária do SNV/DER via GISBR) |
-| **Passadas / Iterações** | Passada única (1-shot) | Passada única (1-shot) | Iterativo (passo 1/k) | Iterativo (passo ótimo λ) | Iterativo (direção conjugada, passo ótimo λ) | **Padrão do painel** — iterativo (duas direções anteriores, passo ótimo λ), 500 it, gap 1e-4 |
-| **Considera Capacidade?** | Não (rede abstrata sem atributos físicos) | Sim (calcula HCM, mas não realimenta tempo) | Sim (calcula HCM e realimenta tempos via BPR) | Sim (calcula HCM e realimenta tempos via BPR) | Sim (calcula HCM e realimenta tempos via BPR) | Sim (calcula HCM e realimenta tempos via BPR) |
-| **Redistribuição de Rotas?** | Não | Não | Sim (redistribui tráfego com passo 1/k) | Sim (redistribui tráfego com passo ótimo) | Sim (redistribui tráfego com direção conjugada) | Sim (redistribui tráfego com duas direções anteriores) |
-| **Interpretação do `v/c > 1`** | N/A | Diagnóstico de sobrecarga local | Tendência ao equilíbrio | Tendência ao equilíbrio rigoroso | Tendência ao equilíbrio rigoroso | Tendência ao equilíbrio rigoroso |
-| **Desempenho / Convergência** | Instantâneo | Uma passada (equilíbrio: uma por iteração) | Moderado (convergência assintótica lenta) | Rápido e preciso (convergência acelerada) | Mais rápido que o FW em iterações (seção 6) | Em gaps rigorosos (≤ 1e-4), menos iterações que o CFW (seção 6) |
+| Característica | AoN Sintético (Delaunay — Aba 3) | AoN Rodoviário (Painel Rodovias) | MSA (Painel Rodovias) | Frank-Wolfe (Painel Rodovias) | CFW (Painel Rodovias) | BFW (Painel Rodovias) | SUE — logit de Dial (Painel Rodovias) |
+|---|---|---|---|---|---|---|---|
+| **Tipo de Rede** | **Sintética** (Triangulação de Delaunay entre centroides) | **Real** (SNV/DER, OSM ou rede viária própria) | **Real** (SNV/DER, OSM ou rede viária própria) | **Real** (SNV/DER, OSM ou rede viária própria) | **Real** (SNV/DER, OSM ou rede viária própria) | **Real** (SNV/DER, OSM ou rede viária própria) | **Real** (SNV/DER, OSM ou rede viária própria) |
+| **Passadas / Iterações** | Passada única (1-shot) | Passada única (1-shot) | Iterativo (passo $1/k$) | Iterativo (passo ótimo $\lambda$) | Iterativo (direção conjugada, passo ótimo $\lambda$) | **Padrão do painel** — iterativo (duas direções anteriores, passo ótimo $\lambda$), 500 it, gap $10^{-4}$ | Iterativo (Dial + MSA, passo $1/k$, parâmetro $\theta$) |
+| **Considera Capacidade?** | Não (rede abstrata sem atributos físicos) | Sim (calcula capacidade, mas não realimenta tempo) | Sim (realimenta tempos via VDF; BPR padrão) | Sim (realimenta tempos via VDF; BPR padrão) | Sim (realimenta tempos via VDF; BPR padrão) | Sim (realimenta tempos via VDF; BPR padrão) | Sim (realimenta tempos via VDF; BPR padrão) |
+| **Redistribuição de Rotas?** | Não | Não | Sim (determinística, passo $1/k$) | Sim (determinística, passo ótimo) | Sim (determinística, direção conjugada) | Sim (determinística, duas direções anteriores) | Sim (estocástica logit entre rotas eficientes, passo $1/k$) |
+| **Multiclasse / ODME / Select-link?** | Não | Sim | Sim | Sim | Sim | Sim | Não (classe única; sem ODME nem *select-link*) |
+| **Interpretação do `v/c > 1`** | N/A | Diagnóstico de sobrecarga local | Tendência ao equilíbrio | Tendência ao equilíbrio rigoroso | Tendência ao equilíbrio rigoroso | Tendência ao equilíbrio rigoroso | Equilíbrio estocástico (gap de fluxo) |
+| **Desempenho / Convergência** | Instantâneo | Uma passada (equilíbrio: uma por iteração) | Moderado (convergência assintótica lenta) | Rápido e preciso (convergência acelerada) | Mais rápido que o FW em iterações (seção 6) | Em gaps rigorosos ($\le 10^{-4}$), menos iterações que o CFW (seção 6) | ~2× o tempo por iteração do BFW (Dijkstra + duas passadas Dial); convergência lenta do MSA |
 
 ---
 
@@ -151,27 +191,46 @@ Em cumprimento à **Decisão D3**, o Desire Lines reporta o LOS baseado estritam
 
 ---
 
-## 4. Escopo Operacional e Sinalização Urbana
+## 4. Escopo Operacional (Rodoviário e Urbano)
 
-### 4.1 Escopo Exclusivamente Rodoviário (Decisão D2)
+O **Desire Lines** atende tanto a **macrossimulação rodoviária** (seu escopo original, baseado no HCM 6ª Edição) quanto a **macrossimulação urbana em nível de planejamento estratégico**, mantendo transparência total sobre o que é modelado de forma aproximada e o que permanece fora de escopo (Regra D7).
 
-O módulo de cálculo de capacidade do Desire Lines foi desenvolvido especificamente para **rodovias rurais e interurbanas**:
+### 4.1 Escopo Rodoviário (HCM 6ª Edição)
+
+Para rodovias rurais e interurbanas — arcos sem `classe_funcional` urbana reconhecida — o cálculo de capacidade segue integralmente o **HCM 6ª Edição**:
 
 * **Pistas Simples / Duas Faixas**: Procedimento completo segundo o **HCM 6ª Edição, Capítulo 15**.
 * **Pistas Duplas / Multilane e Freeways**: Procedimento completo segundo o **HCM 6ª Edição, Capítulo 12**.
 
-**Fora de Escopo**: Interseções semaforizadas, cruzamentos urbanos, rotatórias, rampas de acesso e trechos de *weaving* (Capítulos 16 a 19 do HCM). A base oficial do SNV/DNIT não fornece parâmetros operacionais urbanos (como tempos de ciclo de semáforo, faseamento e distâncias entre cruzamentos), inviabilizando a aplicação rigorosa do HCM urbano sem invenção de dados.
+Esses arcos recebem `escopo = 'rodoviario'` (exceto quando marcados como travessia urbana; ver seção 4.3).
 
-### 4.2 Aviso e Marcação de Travessias Urbanas (Decisão D11)
+### 4.2 Escopo Urbano Macroscópico
 
-Em trechos de travessia urbana integrados à malha rodoviária, a capacidade real da via é governada por controles semafóricos e cruzamentos, e não pelas características geométricas do segmento. Aplicar a fórmula rodoviária nesses trechos **superestima a capacidade real da via urbana**.
+Para redes urbanas (como malhas extraídas do OpenStreetMap ou cadastros municipais), o motor combina quatro mecanismos macroscópicos opcionais e composáveis:
 
-Para tratar essa limitação com total transparência:
+1. **Capacidade e velocidade livre por classe funcional urbana** ([seção 13](#13-capacidade-por-classe-funcional-urbana)): quando o arco possui `classe_funcional` reconhecida na hierarquia OSM (`motorway` a `service`, incluindo `*_link`), a capacidade padrão é calculada por $C_{\text{faixa}} \times \text{lanes}$ (em vez do HCM rodoviário) e o arco recebe `escopo = 'urbano'`. Valores da tabela entram sempre com proveniência `padrao` e cedem lugar a `capacidade`, `lanes` ou `vel_livre` informados na camada, no complemento ou pelo usuário.
+2. **Funções de atraso para redes urbanas e saturadas** ([seção 11](#11-funcoes-de-atraso-vdf)): além da BPR, cada arco pode usar a função **cônica** (Spiess, 1990) ou a função de **Akçelik** (1991, com atraso aditivo dependente do período de análise $T$).
+3. **Alocação estocástica — SUE logit de Dial** ([seção 1.5](#15-equilibrio-estocastico-do-usuario-sue-logit-de-dial)): distribui fluxos entre rotas eficientes concorrentes em malhas densas.
+4. **Conversões e controle de interseções** ([seção 12](#12-conversoes-e-intersecoes)): expansão seletiva de nós com proibições de conversão (`de_link` → `para_link`) e penalidades fixas por tipo de controle (`semaforo`, `pare`, `rotatoria`, `preferencial`), publicando volumes e atrasos por movimento em `<tabela>_movimentos`.
 
-1. **Conectividade Mantida**: O plugin **não remove** as travessias urbanas do grafo, garantindo a integridade dos caminhos mínimos de transporte.
-2. **Marcação de Escopo**: Cada arco urbano processado é etiquetado com o atributo `escopo = 'urbano'` (enquanto os demais recebem `escopo = 'rodoviario'`).
-3. **Alerta no Log**: Ao finalizar o cálculo de capacidade e a alocação, o log do plugin reporta explicitamente a quantidade de trechos urbanos processados com a aproximação rodoviária.
-4. **Filtragem pelo Analista**: O analista pode utilizar o campo `escopo` para isolar ou filtrar trechos urbanos em relatórios e pós-processamentos cartográficos.
+### 4.3 Travessias Urbanas em Malhas Rodoviárias (Decisão D11)
+
+Em trechos de travessia urbana integrados a uma malha rodoviária (ex.: SNV/DNIT ou DER-SP) que **não** possuem `classe_funcional` urbana nem `capacidade` informada, a fórmula rodoviária do HCM **superestima a capacidade real da via urbana**, governada por semáforos e cruzamentos. Para tratar esse caso sem assumir dados em silêncio:
+
+1. **Conectividade mantida**: o plugin **não remove** as travessias urbanas do grafo, preservando a integridade dos caminhos mínimos.
+2. **Marcação de escopo**: cada arco urbano recebe `escopo = 'urbano'` (enquanto os demais recebem `escopo = 'rodoviario'`).
+3. **Alerta no log**: ao finalizar o cálculo de capacidade e a alocação, o log reporta explicitamente a quantidade de trechos urbanos processados.
+4. **Tratamento pelo analista**: o analista pode filtrar por `escopo` em relatórios, ou enriquecer esses trechos com `classe_funcional` (seção 13), `capacidade` medida ou camada de controles de interseção (seção 12).
+
+### 4.4 Fora de Escopo
+
+Mesmo com a extensão urbana macroscópica, continuam **explicitamente fora de escopo**:
+
+* **HCM urbano operacional / analítico (Capítulos 16 a 22)**: programação semafórica (tempos de ciclo, verde efetivo $g/C$, faseamento, coordenação de onda verde), atraso dependente de fluxo em interseções semaforizadas ou não semaforizadas, capacidade analítica de rotatórias, rampas de acesso e trechos de *weaving*.
+* **Dinâmica de filas e alocação dinâmica (DTA)**: formação temporal de filas, propagação de bloqueio entre cruzamentos a montante (*queue spillback*) e perfis de demanda sub-horários.
+* **Transporte coletivo e divisão modal**: o modelo é exclusivamente viário (sem linhas de ônibus/trilhos, frequência, transbordo ou escolha modal).
+* **Microssimulação veicular**: comportamento individual de motoristas, mudança de faixa e conflitos com pedestres ou ciclistas.
+* **LOS microscópico**: o Nível de Serviço continua sendo a aproximação por faixas de `v/c` da [seção 3](#3-classificacao-de-nivel-de-servico-los-aproximado), não o atraso por controle de interseção ou densidade do HCM.
 
 ---
 
@@ -185,6 +244,24 @@ Para contornar as limitações de desempenho do motor de redes C++ nativo do QGI
 * **Iterações de Equilíbrio**: Excelente desempenho com o padrão de **500 iterações** do BFW (ou com Frank-Wolfe/MSA) em áreas de estudo estaduais e regionais.
 * **Dijkstra por Origem**: A busca de menor caminho é executada **uma vez por origem única** (e não por par OD individual), reduzindo drasticamente o tempo total de processamento.
 * **Ganho do AoN**: Como a alocação All-or-Nothing realiza apenas uma passada de Dijkstra, sua execução é proporcionalmente mais rápida que os métodos de equilíbrio, que repetem essa passada a cada iteração (até **500** no padrão), permitindo processar malhas maiores em poucos segundos.
+
+### Desempenho da expansão de interseções (benchmark)
+
+Medido por `scripts/bench_movimentos.py` sobre uma grade bidirecional sintética de **112×112 nós** (12.544 interseções, 49.728 arcos reais direcionados — tamanho do envelope de ~50.000 arcos), com 16 zonas (32 conectores, 240 pares OD com demanda de 200 veíc/h por par) e controle `semaforo` aplicado a **todos os nós** (pior caso da expansão seletiva).
+
+* **Data da medição**: 2026-12-06.
+* **Máquina**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7,8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3.
+
+| Grandeza | Sem expansão | Com expansão (`semaforo` em 100% dos nós) | Fator |
+|---|---|---|---|
+| Arcos totais (reais + conectores + movimentos) | 49.760 (49.728 + 32 + 0) | 247.464 (49.728 + 32 + 197.704) | 4,97× |
+| Nós no grafo | 12.560 | 99.504 | 7,92× |
+| `movimentos.expandir` | — | 2,81 s | — |
+| `build_graph` | 0,04 s | 0,57 s | 13,96× |
+| 1 iteração BFW (it. 4, direção `bfw`) | 1,15 s | 8,35 s | 7,27× |
+| 1 iteração SUE (it. 2, $\theta = 1{,}0$) | 2,43 s | 20,13 s | 8,28× |
+
+Expandir 100% dos nós de uma grade de 4 ramos multiplica o número de arcos por ~5× e o de nós por ~8×, elevando o custo por iteração em ~7× no BFW e ~8× no SUE (enquanto `expandir` em si leva ~2,8 s). Na prática, a expansão é **seletiva**: apenas os nós com controle ou regra explícita são divididos, mantendo o custo proporcional à fração de interseções modeladas.
 
 ---
 
@@ -504,3 +581,154 @@ A alocação usa a demanda multiplicada pelo fator $f = K \cdot D$ (seção 9.3)
 * **$\beta$ fixo no laço.** A calibração é feita uma vez, no ano-base; a realimentação não recalibra.
 * **Demanda intrazonal** ($o = d$) não entra na distribuição.
 * **Um parâmetro calibrado.** Na função gama o expoente $a$ é dado, não estimado.
+
+---
+
+## 11. Funções de atraso (VDF)
+
+As funções volume-atraso (*Volume-Delay Functions*, VDF) relacionam o volume alocado $v$ à impedância (tempo de viagem) $t(v)$ de cada arco. Estão implementadas em [`traffic/vdf.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/vdf.py) (Python puro) e são usadas de forma uniforme por todos os métodos iterativos (**MSA**, **FW**, **CFW**, **BFW** e **SUE**), pela alocação multiclasse, pelo ODME, pelos skims e no cálculo de tempos e atrasos das camadas de saída.
+
+A escolha da função e de seus parâmetros é feita **por arco** via parâmetro `funcao_atraso` (padrão `'bpr'`; acentos são normalizados e valores desconhecidos caem em `'bpr'`). Em todas as funções, $t_0$ é o tempo em fluxo livre em **minutos**, $v$ é o volume em **veíc/h** (ou **UCP/h** no modo multiclasse), $c$ é a capacidade por sentido na mesma unidade e $x = v / c$. Quando $v \le 0$, $t(v) = t_0$; quando $c \le 0$, aplica-se o piso numérico $c = 10^{-6}$.
+
+### 11.1 Fórmulas e derivadas
+
+As derivadas $t'(v) = dt/dv$ (em $\text{min}/(\text{veíc/h})$) são usadas como curvatura $H_a = t'_a(x_a)$ nos métodos conjugado e biconjugado (CFW e BFW, [seção 1.4](#14-frank-wolfe-conjugado-e-biconjugado-cfwbfw)).
+
+* **BPR (`bpr`, padrão)** — *Bureau of Public Roads*:
+
+    $$t(v) = t_0 \left[ 1 + \alpha \left(\frac{v}{c}\right)^{\beta} \right], \qquad t'(v) = t_0\,\alpha\,\beta\,\frac{v^{\beta - 1}}{c^{\beta}}$$
+
+    ($t'(v) = 0$ se $v \le 0$ ou $\beta = 0$).
+
+* **Cônica (`conica`)** — Spiess (1990), com $\alpha > 1$ e $\beta = \dfrac{2\alpha - 1}{2\alpha - 2}$:
+
+    $$t(v) = t_0 \left[ 2 + \sqrt{\alpha^2 (1 - x)^2 + \beta^2} - \alpha (1 - x) - \beta \right]$$
+
+    $$t'(v) = \frac{t_0\,\alpha}{c}\left(1 - \frac{\alpha(1 - x)}{\sqrt{\alpha^2(1 - x)^2 + \beta^2}}\right)$$
+
+    Para qualquer $\alpha > 1$, satisfaz $t(0) = t_0$ e $t(c) = 2\,t_0$, é estritamente crescente em todo $v \ge 0$ (derivada positiva mesmo em $v = 0$) e cresce de forma assintoticamente linear para $x > 1$ (inclinação $2\alpha t_0 / c$), evitando a explosão polinomial da BPR em links supersaturados.
+
+* **Akçelik (`akcelik`)** — Akçelik (1991), com parâmetro de atraso $J \ge 0$ e período de análise $T > 0$ em **horas**:
+
+    $$t(v) = t_0 + 15\,T\left[(x - 1) + \sqrt{(x - 1)^2 + \frac{8 J x}{c\,T}}\right]$$
+
+    $$t'(v) = \frac{15\,T}{c}\left(1 + \frac{(x - 1) + \frac{4J}{cT}}{\sqrt{(x - 1)^2 + \frac{8Jx}{cT}}}\right)$$
+
+    O fator $15\,T$ corresponde a $0{,}25\,T$ (em horas, quando $c$ está em veíc/h) multiplicado por $60\text{ min/h}$ para somar a $t_0$ em minutos. No caso limite $J = 0$, $t(v) = t_0$ para $x \le 1$ e $t(v) = t_0 + 30\,T(x - 1)$ (com $t'(v) = 30\,T/c$) para $x > 1$. Diferente da BPR e da cônica, o atraso de Akçelik é **aditivo** (não proporcional a $t_0$) e depende diretamente da duração do período de pico $T$.
+
+### 11.2 Parâmetros e valores padrão
+
+| Função (`funcao_atraso`) | Parâmetros (`params.py`) | Padrão | Domínio válido | Campos candidatos |
+|---|---|---|---|---|
+| `bpr` | `bpr_alpha`, `bpr_beta` | `0,15`, `4,0` | finitos | `bpr_alpha`/`alpha_bpr`, `bpr_beta`/`beta_bpr` |
+| `conica` | `conica_alpha` | `4,0` | $\alpha > 1$ | `conica_alpha`/`alpha_conica` |
+| `akcelik` | `akcelik_j`, `akcelik_t` | `0,2`, `1,0` h | $J \ge 0$, $T > 0$ | `akcelik_j`/`j_akcelik`, `akcelik_t`/`t_akcelik` |
+
+O identificador da função é lido de `funcao_atraso`, `vdf` ou `funcao_vdf` (ou fixado na tabela da aba *Alocação*). Parâmetros ausentes ou fora do domínio válido na feição recaem no padrão da respectiva função.
+
+### 11.3 Quando usar cada função
+
+* **BPR (`bpr`)**: primeira escolha para **rodovias interurbanas**, compatibilidade com benchmarks clássicos (Sioux Falls) e cadastros existentes (DNIT/PNCT), ou quando $\alpha$ e $\beta$ já estão calibrados. Cuidado em links muito saturados ($v/c \gg 1$) com $\beta$ alto, onde o tempo cresce rapidamente e pode distorcer o atraso total.
+* **Cônica (`conica`)**: recomendada em **redes saturadas** ou quando se deseja uma curva com **um único parâmetro** ($\alpha > 1$), derivada positiva em baixo volume (melhor condicionamento do equilíbrio) e crescimento linear (controlado) acima da capacidade ($x > 1$).
+* **Akçelik (`akcelik`)**: indicada para **corredores urbanos, arteriais curtas e cenários com fila** durante um período de pico conhecido $T$ (em horas), onde o atraso é governado pela fila acumulada na capacidade $c$ e não pelo comprimento do segmento ($t_0$). Valores menores de $J$ (ex.: `0,05`–`0,1`) representam vias expressas e arteriais mais fluidas; valores maiores (ex.: `0,2`–`0,6`) representam vias urbanas mais interrompidas.
+
+**Referências:** Spiess, H. (1990). *Conical volume-delay functions*. Transportation Science 24(2):153-158. Akçelik, R. (1991). *Travel time functions for transport planning purposes: Davidson's function, its time-dependent form and an alternative travel time function*. Australian Road Research 21(3):49-59.
+
+---
+
+## 12. Conversões e interseções
+
+A modelagem de proibições de conversão e penalidades de movimento em interseções é implementada em [`traffic/movimentos.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/movimentos.py) (`expandir`), em Python puro, e integrada ao painel via duas camadas opcionais na aba *Alocação*: **Controle de interseção** (pontos com campo `controle`) e **Conversões proibidas/penalizadas** (tabela ou camada com `de_link` e `para_link`).
+
+### 12.1 Expansão seletiva de nó
+
+Em vez de expandir toda a malha, o motor divide **somente os nós** que possuem controle efetivo (com ao menos um arco real de chegada e um de saída) ou regra explícita válida:
+
+* Cada arco real que chega a um nó expandido $N$ é copiado (sem mutar os arcos originais e **preservando `arc_id`**) para terminar em um nó virtual de chegada $N_{\text{in}}$; cada arco real que sai de $N$ passa a partir de um nó virtual de saída $N_{\text{out}}$.
+* Cada movimento permitido $(\text{arco de chegada} \to \text{arco de saída})$ vira um **arco virtual** com `scope = 'movimento'`, `length = 0`, `t0 = penalidade_s / 60` (em minutos), capacidade alta (`999 999` veíc/h) e função de atraso fixa (`bpr_alpha = 0`), de modo que a penalidade não varia com o volume.
+* **Movimentos proibidos** simplesmente não recebem arco virtual, tornando a conversão inalcançável no roteamento (Dijkstra e Dial).
+* **Conectores de centróide** (`scope = 'conector'`) permanecem **livres**: ligam-se a todos os arcos reais incidentes ao nó expandido com penalidade zero e sem sujeição a controles nem proibições.
+* **Casamento espacial de pontos de controle**: na interface, pontos da camada de controles são reprojetados para o CRS da rede e associados ao nó de malha correspondente (coordenada exata, chave arredondada ou nó mais próximo em até **15 m**).
+* **Precedência no movimento**: (1) regra explícita com `proibido = True` → movimento omitido; (2) regra explícita com `penalidade_s` → penalidade da regra (proveniência `'usuario'` por padrão); (3) penalidade do controle no nó (coluna customizada `pen_<mov>_s` → `'usuario'`; caso contrário, tabela padrão → `'padrao'`); (4) `0,0` s quando o nó só foi expandido por uma regra em outro par.
+* **Saídas e desempenho**: arcos virtuais `scope = 'movimento'` não entram na camada de links (`flows_to_layer`). Quando há pelo menos um nó expandido, o plugin grava a camada de pontos **`<tabela>_movimentos`** (`no`, `de_link_id`, `para_link_id`, `de_arc_id`, `para_arc_id`, `movimento`, `controle`, `penalidade_s`, `volume`, `atraso_veic_h`, `src_penalidade_s`, além das colunas por classe e `volume_ucp` no modo multiclasse) e inclui `atraso_intersecoes_veic_h` ($\sum v \cdot \text{penalidade\_s} / 3600$) na tabela `_resumo`. O impacto de desempenho no pior caso (100 % dos nós expandidos em ~50 000 arcos) está medido na [seção 5](#desempenho-da-expansao-de-intersecoes-benchmark).
+
+### 12.2 Classificação dos movimentos por ângulo
+
+Quando um nó expandido possui controle, cada par $(\text{arc\_in} \to \text{arc\_out})$ é classificado em uma de quatro categorias a partir do ângulo assinado de deflexão $\Delta\theta \in (-180^\circ, 180^\circ]$ entre o vetor tangente de chegada $\vec{v}_{\text{in}}$ e o vetor tangente de saída $\vec{v}_{\text{out}}$ no plano cartesiano ($+x$ leste, $+y$ norte), calculado por $\operatorname{atan2}(\vec{v}_{\text{in}} \times \vec{v}_{\text{out}},\;\vec{v}_{\text{in}} \cdot \vec{v}_{\text{out}})$:
+
+| Movimento | Critério | Descrição |
+|---|---|---|
+| `frente` | $|\Delta\theta| \le 30^\circ$ | Seguir em frente (também *fallback* se a geometria for degenerada) |
+| `esquerda` | $30^\circ < \Delta\theta < 150^\circ$ | Conversão à esquerda (sentido anti-horário) |
+| `direita` | $-150^\circ < \Delta\theta < -30^\circ$ | Conversão à direita (sentido horário) |
+| `retorno` | $|\Delta\theta| \ge 150^\circ$ ou mesmo link em sentido oposto | Retorno (*U-turn*) |
+
+Arcos que representam sentidos opostos do mesmo `link_id` (`arc_in.link_id == arc_out.link_id` com nós invertidos) são classificados como `retorno` topologicamente, independentemente da geometria.
+
+### 12.3 Tabela de penalidades padrão
+
+Valores macroscópicos de referência por tipo de controle e movimento (`PENALIDADE_PADRAO_S`, em **segundos**; convertidos para minutos por $\div 60$ no `t0` do arco virtual):
+
+| Controle (`controle`) | `frente` (s) | `direita` (s) | `esquerda` (s) | `retorno` (s) | Aliases reconhecidos |
+|---|---:|---:|---:|---:|---|
+| `sem_controle` (sem dispositivo) | 0 | 2 | 5 | 10 | — |
+| `pare` | 10 | 8 | 15 | 20 | `stop`, `parada` |
+| `rotatoria` | 8 | 5 | 12 | 15 | `roundabout` |
+| `semaforo` | 20 | 15 | 30 | 40 | `sinal`, `sinalizado`, `signal`, `traffic_signals` |
+| `preferencial` | 0 | 5 | 12 | 20 | `give_way`, `yield`, `prioridade` |
+
+As quatro primeiras linhas são a tabela da decisão de arquitetura A3; `preferencial` é extensão própria (sinônimo do `give_way` do OSM). Valores `nenhum`, `livre`, `none` ou vazio não expandem o nó. A camada de pontos aceita o campo `controle` (ou `tipo`, `control`) e colunas opcionais por movimento (`pen_frente_s`, `pen_direita_s`, `pen_esquerda_s`, `pen_retorno_s`, ou formas curtas `pen_<mov>` / `<mov>_s`), que sobrescrevem a tabela padrão com proveniência `'usuario'`. As penalidades padrão refletem atrasos médios macroscópicos de referência para interseções urbanas (HCM / Ortúzar & Willumsen) e recebem proveniência `'padrao'`.
+
+### 12.4 Regras de/para e equivalência com `type=restriction` (OSM)
+
+A tabela de regras de conversão usa pares dirigidos **`de` → `para`** sobre os identificadores da rede (`link_id` ou `arc_id`):
+
+* **Campos obrigatórios**: `de` (aliases: `de_link`, `from_link`, `link_de`, `from_arc`) e `para` (aliases: `para_link`, `to_link`, `link_para`, `to_arc`).
+* **Proibição ou penalidade**: `penalidade_s` (`penalidade`, `atraso_s` — segundos $\ge 0$) **vazia/ausente sem `proibido` explícito ⇒ movimento proibido** (mesmo formato do `type=restriction` do OSM); número ⇒ penalidade. O campo `proibido` (`proibida`, `proibir` — booleano) explicita a intenção: `True` proíbe; `False` sem `penalidade_s` é um no-op ignorado com aviso.
+* **Campos opcionais**: `no` (`node`) para restringir a um nó específico, e `origem` (`proveniencia`, `fonte`, `source`; padrão `'usuario'`).
+* **Casamento na rede**: quando informados por `link_id`, o plugin encontra todos os pares `(arc_in, arc_out)` que compartilham um nó comum (`arc_in.to_node == arc_out.from_node`). Em regras de retorno no mesmo link (`de == para`), só são casados sentidos opostos do mesmo link (evitando bloquear a continuação reta de um link dividido por conector). Regras inválidas, sem nó comum ou duplicadas geram avisos no log (na duplicidade prevalece a última definição).
+
+Esse formato tabular **`de`/`para` (+ `no` opcional)** corresponde diretamente às relações **`type=restriction`** do OpenStreetMap (`from`, `via`, `to`):
+
+* Restrições negativas (`no_left_turn`, `no_right_turn`, `no_u_turn`, `no_straight_on`) mapeiam 1-para-1 em uma linha com `de_link = from`, `para_link = to`, `proibido = True` (e `no = via`, quando desejado).
+* Restrições exclusivas (`only_straight_on`, `only_left_turn`, `only_right_turn`) equivalem a proibir (`proibido = True`) todos os `para_link` de saída **exceto** o movimento permitido a partir daquele `from` na interseção.
+* O plugin consome a **tabela pronta** (`de_link`/`para_link`); a extração de relações `.osm`/Overpass para essa tabela é feita previamente fora do plugin.
+
+### 12.5 O que ficou para depois
+
+* **Atraso dependente de fluxo e programação semafórica**: as penalidades de conversão são fixas (`bpr_alpha = 0`), sem dependência do volume conflitante, da razão verde/ciclo ($g/C$), do faseamento nem de filas/*spillback* (HCM Cap. 19–22).
+* **Capacidade própria por movimento e conflito com fluxo oposto**: movimentos não têm VDF própria nem penalização dinâmica por volume oposto em conversões à esquerda.
+* **Importação direta de relações OSM**: ainda não há leitura nativa de relações `type=restriction` (XML/Overpass, expansão automática de `only_*`) nem extração automática de `highway=traffic_signals`.
+* **Restrições multi-arco (`via` como *way*)**: o modelo trata restrições locais em um nó (`de_arc -> para_arc`); proibições com segmento intermediário (`via` como linha) não são representadas por uma única linha.
+* **Mão inglesa**: as penalidades padrão assumem tráfego pela direita (conversão à esquerda mais penalizada que à direita).
+
+---
+
+## 13. Capacidade por classe funcional urbana
+
+Para redes urbanas (como extrações do OpenStreetMap), o plugin reconhece o parâmetro **`classe_funcional`** (campos candidatos: `classe_funcional`, `highway`, `fclass`, `hierarquia`, `classe_via`), resolvido na primeira passada de [`traffic/params.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/params.py). Variantes de alça/acesso com sufixo `_link` (ex.: `motorway_link`, `trunk_link`, `primary_link`, `secondary_link`, `tertiary_link`) são normalizadas automaticamente para a classe base.
+
+Quando a classe é reconhecida e `capacidade` não foi informada (`capacidade <= 0`, sentinela `0,0`), [`traffic/network.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/network.py) calcula a capacidade por sentido diretamente por:
+
+$$C = C_{\text{faixa}}(\text{classe}) \times \text{lanes}$$
+
+(em veíc/h por sentido, ou UCP/h no modo multiclasse) e marca o arco com **`escopo = 'urbano'`**, sem acionar o HCM rodoviário. Qualquer valor de `lanes`, `vel_livre` ou `capacidade > 0` presente na feição, na camada complementar ou informado/fixado pelo usuário **sempre prevalece** sobre a tabela (mantendo `escopo = 'urbano'`). Classes ausentes ou não reconhecidas (ex.: `track`) seguem a regra rodoviária padrão (HCM Cap. 12/15).
+
+### Tabela de padrões e capacidade por classe funcional (A4)
+
+| `classe_funcional` (OSM `highway`) | Faixas padrão / sentido (`lanes`) | Velocidade livre padrão (`vel_livre`, km/h) | Capacidade padrão / faixa (veíc/h/faixa) | Capacidade padrão resultante (veíc/h/sentido) |
+|---|---:|---:|---:|---:|
+| `motorway` | 2 | 90 | 2 000 | 4 000 |
+| `trunk` | 2 | 80 | 1 800 | 3 600 |
+| `primary` | 2 | 60 | 900 | 1 800 |
+| `secondary` | 1 | 50 | 800 | 800 |
+| `tertiary` | 1 | 40 | 700 | 700 |
+| `unclassified` | 1 | 40 | 600 | 600 |
+| `residential` | 1 | 30 | 500 | 500 |
+| `living_street` | 1 | 20 | 300 | 300 |
+| `service` | 1 | 20 | 400 | 400 |
+
+### Fonte e proveniência
+
+* **Fonte**: valores padrão de **macromodelo urbano** mapeados para a hierarquia `highway` do OpenStreetMap (`PADRAO_POR_CLASSE` e `CAPACIDADE_POR_FAIXA_CLASSE` em [`traffic/params.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/params.py)), coerentes com ordens de grandeza típicas de planejamento de transportes (HCM 6ª Edição e Ortúzar & Willumsen: ~1 800–2 000 veíc/h/faixa em vias expressas sem semáforos, ~800–900 veíc/h/faixa em arteriais urbanas semaforizadas e 300–700 veíc/h/faixa em coletoras e vias locais).
+* **Natureza aproximada (Regra D7)**: esses valores **não** constituem norma oficial brasileira (DNIT/CET); entram sempre com proveniência **`padrao`** e devem ser sobrescritos por contagens, larguras/faixas reais ou capacidades locais sempre que disponíveis. Veja a cascata completa de resolução em [Parâmetros HCM e Regra de Proveniência](parametros-hcm.md).

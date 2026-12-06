@@ -18,13 +18,21 @@ file where all generated layers are stored (by default `~/output.gpkg`).
 Below it, the panel is divided into four operational tabs:
 **Network**, **Capacity**, **Assignment**, and **Calibration**.
 
-!!! danger "Scope: rural/interurban highways"
-    Capacity comes from **HCM ch. 15** (two-lane highways) and **ch. 12**
-    (multilane highways / freeways). Urban crossings within the network are
-    **flagged** with `escopo='urbano'` and counted in the final message, but
-    are **not** recomputed with an urban procedure — the HCM urban procedure
-    (chs. 16-19) requires signal data that the official dataset does not
-    provide. Read those arcs with caution.
+!!! warning "Scope: highways (HCM) and urban networks (macroscopic)"
+    On rural and interurban highways (arcs without an urban `classe_funcional`),
+    capacity comes from **HCM 6th edition** (**ch. 15** two-lane highways and
+    **ch. 12** multilane highways / freeways). For **urban networks** (such as
+    OSM or municipal layers) at a strategic-planning macroscopic level, the panel
+    provides default capacity and FFS by **urban functional class**, **per-arc
+    delay functions** (BPR, Spiess conical, and Akçelik), **Dial logit SUE**, and
+    **selective intersection expansion** with fixed turn penalties and
+    prohibitions — see [Operational Scope](../referencia/metodos.en.md#4-operational-scope-highway-and-urban).
+    Explicitly **out of scope**: operational/analytical urban HCM (chs. 16–22:
+    signal timing, effective green $g/C$, flow-dependent intersection delay,
+    roundabouts, and weaving), queue spillback and dynamic traffic assignment
+    (DTA), public transit / mode split, and microsimulation. Urban crossings
+    within highway networks without `classe_funcional` or explicit `capacidade`
+    remain **flagged** with `escopo='urbano'` and counted in the final message.
 
 ## Network tab
 
@@ -140,7 +148,7 @@ plugin shows a warning and proceeds with the full network.
 The **Capacity** tab gathers the operational and geometric settings for the
 HCM capacity computation and network parameters.
 
-The *HCM parameters (default, or override globally / by field)* group presents the parameter table for 13 HCM operational parameters (segment type, lanes, paved, urban segment, terrain, % heavy vehicles, FFS, PHF, lane and shoulder width, no-passing zones, access density, and directional split). BPR alpha and beta, given capacity, free-flow time, and one-way are in the **Assignment** tab, in the [Assignment parameters](#assignment-parameters-bpr-free-flow-and-topology-group) group. FFS appears in both tabs: it is the **same value** as in the Assignment tab (editing one updates the other), because it feeds both the HCM capacity and the free-flow time.
+The *HCM parameters (default, or override globally / by field)* group presents the parameter table for 14 operational parameters (segment type, urban functional class OSM, lanes, paved, urban segment, terrain, % heavy vehicles, FFS, PHF, lane and shoulder width, no-passing zones, access density, and directional split). When `classe_funcional` (e.g. `primary`, `secondary`, `residential`) is recognised and `capacidade` is not supplied (`0`), default capacity is computed as $C_{\text{lane}} \times \text{lanes}$ with `escopo='urbano'` (see [Capacity by urban functional class](../referencia/metodos.en.md#13-capacity-by-urban-functional-class)). The delay function (`funcao_atraso` and BPR, conical, and Akçelik parameters), given capacity, free-flow time, and one-way are in the **Assignment** tab, in the [Assignment parameters](#assignment-parameters-bpr-free-flow-and-topology-group) group. FFS appears in both tabs: it is the **same value** as in the Assignment tab (editing one updates the other), because it feeds both the HCM capacity and the free-flow time.
 
 Each row in the table provides four columns:
 
@@ -209,6 +217,8 @@ The *Assignment* group asks for the matrix and the centroids:
 | *Max connector (m)* | Maximum accepted distance between a centroid and the road network (`max_dist_m`, default 5000 m) |
 | *Connector speed (km/h)* | Connector speed (default **999 km/h**) |
 | *Connector capacity (veh/h)* | Connector capacity (default **999999 veh/h**) |
+| *Intersection control (points, field controle)* | Optional point layer with a `controle` field (`sem_controle`, `pare`, `rotatoria`, `semaforo`, `preferencial`) for selective node expansion ([Methods §12](../referencia/metodos.en.md#12-turns-and-intersections)) |
+| *Prohibited/penalized turns (de_link, para_link, penalidade_s)* | Optional table or layer of `de_link` → `para_link` rules with `penalidade_s` in seconds (empty ⇒ prohibited) or the `proibido` boolean ([Methods §12](../referencia/metodos.en.md#12-turns-and-intersections)) |
 | *Save skim matrix (time and distance)* | Optional checkbox (unchecked by default) to write the `<table>_skim` table with zone × zone travel times and distance |
 
 Each centroid is linked to the network by a two-way **connector** (connectors
@@ -221,7 +231,7 @@ assignment, and the plugin tells you how many.
 
 ### Assignment parameters (BPR, free flow and topology) group
 
-Below the *Assignment* group, the *Assignment parameters (BPR, free flow and topology)* group has 6 rows, in this order: FFS (`vel_livre`), BPR alpha, BPR beta, given capacity (`capacidade`), free-flow time (`tempo_livre`), and one-way (`mao_unica`).
+Below the *Assignment* group, the *Assignment parameters (BPR, free flow and topology)* group has 10 rows, in this order: FFS (`vel_livre`), delay function (`funcao_atraso`: `bpr`, `conica`, or `akcelik`), BPR alpha, BPR beta, conical alpha (`conica_alpha`), Akçelik $J$ (`akcelik_j`), Akçelik period $T$ (`akcelik_t`), given capacity (`capacidade`), free-flow time (`tempo_livre`), and one-way (`mao_unica`). Formulas and usage guidance for each delay function are in [Delay functions (VDF)](../referencia/metodos.en.md#11-delay-functions-vdf).
 
 The table has the same four columns (*Parameter*, *Value where there is no data*, *Fix*, *Layer field*) and the same resolution cascade as the Capacity tab — see the [four-column table](#capacity-tab) and the [cascade](#precedence-and-resolution-cascade-decisions-d4-and-d7) above. FFS is mirrored with the Capacity tab: it is the same value, and changing the value, *Fix*, or layer field in one tab changes it in the other.
 
@@ -238,21 +248,22 @@ Sioux Falls):
 * **Free-flow time (0 = length ÷ FFS)** (`tempo_livre`): Free-flow time in minutes. The **`0`** sentinel computes the time from the geometric length and the free-flow speed (`comprimento ÷ vel_livre`). Any value **`> 0`** overrides the computed time.
 * **One-way (direction of the geometry)** (`mao_unica`): Boolean. If true (`True`, `1`, `'sim'`, `'yes'`), generates only the arc in the direction of the geometry (`fw`), omitting the reverse (`bw`). If false (`False`), generates both directed arcs (`fw` and `bw`).
 
-### Method: AoN, MSA Equilibrium or Frank-Wolfe Equilibrium (FW, CFW, BFW)
+### Method: AoN, MSA Equilibrium, Frank-Wolfe Equilibrium (FW, CFW, BFW), or SUE (Dial)
 
-The *Method* field defines the loading algorithm:
+The *Method* field defines the loading algorithm (all iterative methods evaluate travel time using the per-arc delay function — BPR by default, plus conical and Akçelik):
 
 | Method | How it loads | When to use |
 |---|---|---|
 | *All-or-Nothing (no capacity restraint)* | A single pass along the shortest path at **free-flow** time; all the flow of the pair takes that path | Overload diagnosis: where demand exceeds capacity if nobody diverts |
-| *Equilibrium MSA + BPR* | Iterative: the time of each arc grows with its loading (**BPR** function, `t = t0 · (1 + α·(v/c)^β)`) and demand is redistributed by the **method of successive averages** (fixed step $1/k$) | Equilibrium estimate for teaching purposes or comparison with classical methods |
+| *Equilibrium MSA + BPR* | Iterative: the time of each arc grows with its loading (arc VDF; **BPR** default) and demand is redistributed by the **method of successive averages** (fixed step $1/k$) | Equilibrium estimate for teaching purposes or comparison with classical methods |
 | *Equilibrium Frank-Wolfe + BPR* | Iterative with optimal step: at each iteration it evaluates the Beckmann function and computes the optimal step size $\lambda$ by **bisection line search** | Wardrop user equilibrium with fast convergence; it was the default until BFW was introduced |
 | *Equilibrium conjugate Frank-Wolfe (CFW) + BPR* | Like Frank-Wolfe, but the descent direction combines the current direction with the previous one (conjugate direction), keeping the bisection line search | Tight gaps in fewer iterations than Frank-Wolfe (see [Convergence of FW, CFW and BFW](../referencia/metodos.en.md#convergence-of-fw-cfw-and-bfw-benchmark)) |
 | *Equilibrium biconjugate Frank-Wolfe (BFW) + BPR* | Combines the current direction with the **two** previous ones (biconjugate), with the same line search | Tight gaps in the fewest iterations measured on Sioux Falls (99 at gap 1e-4, against 1093 for Frank-Wolfe) |
+| *SUE (logit, Dial)* | Probabilistic Dial logit loading closed by MSA ($1/k$), governed by dispersion parameter **$\theta$ (`1/min`)** (default `1.0`) and stopped by relative flow gap ([Methods §1.5](../referencia/metodos.en.md#15-stochastic-user-equilibrium-sue-dial-logit)) | Dense networks (e.g. urban) where flow should spread across close-cost efficient routes; single-class only (no multiclass, ODME, or select-link) |
 
 *Iterations* (default **500**, configurable up to 5000) and *Gap tolerance*
-(default **0.0001**, minimum 0.000001) apply to the equilibrium methods (**Frank-Wolfe**, **CFW**, **BFW** and
-**MSA**) — with All-or-Nothing selected, both fields are disabled. The
+(default **0.0001**, minimum 0.000001) apply to the iterative methods (**Frank-Wolfe**, **CFW**, **BFW**,
+**MSA**, and **SUE**) — with All-or-Nothing selected, both fields are disabled; **$\theta$ (1/min)** is enabled only when *SUE (logit, Dial)* is selected. The
 algorithm stops when the gap reaches the configured tolerance or when the
 number of iterations is exhausted; the final message in the message bar
 reports the gap reached and the number of iterations run.
@@ -277,8 +288,10 @@ in 99 iterations, against 1093 for Frank-Wolfe and more than 5000 for MSA.
 
 The **Assign** button, located at the bottom of the tab, runs the full process of
 graph construction, centroid connection, OD matrix reading, and traffic assignment.
-The result is written to the shared output GeoPackage as **`alocacao_fw`**,
-**`alocacao_msa`**, or **`alocacao_aon`** (depending on the chosen method).
+The result is written to the shared output GeoPackage as **`alocacao_bfw`**,
+**`alocacao_cfw`**, **`alocacao_fw`**, **`alocacao_msa`**, **`alocacao_sue`**,
+or **`alocacao_aon`** (depending on the chosen method) — plus the point layer
+**`<table>_movimentos`** when intersections are expanded.
 
 Upon successful completion, the plugin automatically populates and selects the
 newly published layer in the *Assignment layer* field of the **Calibration tab**.
@@ -533,7 +546,7 @@ The two layers must be different and carry the assignment-layer fields; otherwis
 ## The result
 
 All layers are saved in the file configured in **Output GeoPackage**:
-the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`** (and, when the skim option is checked, the non-spatial **`<table>_skim`** table), the select-link outputs (**`<base>_sl`**, **`<base>_sl_matriz`**, and **`<base>_sl_desejo`**), the gravity model table **`matriz_od_gravidade`**, the **`alocacao_odme`** layer, the **`matriz_od_odme`** table (or, in multiclass, the **`matriz_od_odme_classes`** table and the **`calibracao_geh_odme_<field>`** layers, one per count), generated via the *Estimate OD matrix (ODME)* button, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
+the assignment layers **`alocacao_bfw`**, **`alocacao_cfw`**, **`alocacao_fw`**, **`alocacao_msa`**, **`alocacao_sue`**, or **`alocacao_aon`** (plus **`<table>_movimentos`** when intersections are expanded and, when the skim option is checked, the non-spatial **`<table>_skim`** table), the select-link outputs (**`<base>_sl`**, **`<base>_sl_matriz`**, and **`<base>_sl_desejo`**), the gravity model table **`matriz_od_gravidade`**, the **`alocacao_odme`** layer, the **`matriz_od_odme`** table (or, in multiclass, the **`matriz_od_odme_classes`** table and the **`calibracao_geh_odme_<field>`** layers, one per count), generated via the *Estimate OD matrix (ODME)* button, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
 
 The arc layers are styled by **`vc`** in fixed classes from A to F (green up to
 0.35; thick purple above 1.00). Main assignment fields:
@@ -548,7 +561,7 @@ The arc layers are styled by **`vc`** in fixed classes from A to F (green up to
 | `vc` | `volume / capacidade` |
 | `los` | **Approximate** level of service, derived from `vc` (the official HCM LOS uses density/average travel speed) |
 | `tempo_h`, `atraso_h` | Travel time on the arc and delay over free flow |
-| `metodo`, `escopo` | Method used (`fw`/`msa`/`aon`/`capacidade`) and `rodoviario` or `urbano` |
+| `metodo`, `escopo` | Method used (`bfw`/`cfw`/`fw`/`msa`/`sue`/`aon`/`capacidade`) and `rodoviario` or `urbano` |
 | `src_*` | Provenance of each parameter (including `src_capacidade`, `src_tempo_livre`, `src_mao_unica`): `oficial`, `complementar`, `usuario` or `padrao` |
 
 The success message at the end of assignment summarizes pairs assigned,

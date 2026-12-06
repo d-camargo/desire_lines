@@ -1,21 +1,47 @@
 # coding=utf-8
 """Catálogo declarativo de parâmetros e resolução de valores/origens (D7)."""
 
-# Padrão por classe de via (D4, etapa 7): usado quando nenhuma etapa anterior
-# da cascata dá valor a `lanes`/`vel_livre`. A classe sai de
+# Padrão por classe de via (D4, etapa 7; A4 para classes urbanas OSM): usado
+# quando nenhuma etapa anterior da cascata dá valor a `lanes`/`vel_livre`. A
+# classe sai de `classe_funcional` (quando reconhecida) ou de
 # `tipo_segmento`/`pavimentado`, resolvidos na primeira passada.
 PADRAO_POR_CLASSE = {
     'pista_dupla': {'lanes': 2, 'vel_livre': 100.0},
     'pista_simples_pavimentada': {'lanes': 1, 'vel_livre': 80.0},
     'nao_pavimentada': {'lanes': 1, 'vel_livre': 60.0},
+    # Classes funcionais urbanas (OSM, A4 — padrão de macromodelo, proveniência 'padrao')
+    'motorway': {'lanes': 2, 'vel_livre': 90.0},
+    'trunk': {'lanes': 2, 'vel_livre': 80.0},
+    'primary': {'lanes': 2, 'vel_livre': 60.0},
+    'secondary': {'lanes': 1, 'vel_livre': 50.0},
+    'tertiary': {'lanes': 1, 'vel_livre': 40.0},
+    'unclassified': {'lanes': 1, 'vel_livre': 40.0},
+    'residential': {'lanes': 1, 'vel_livre': 30.0},
+    'living_street': {'lanes': 1, 'vel_livre': 20.0},
+    'service': {'lanes': 1, 'vel_livre': 20.0},
+}
+
+# Capacidade padrão por faixa (veíc/h/faixa) por classe funcional urbana (A4).
+# Multiplicada pelo número de faixas por sentido em `network.build_directed_arcs`
+# quando a classe é reconhecida e `capacidade` não foi informada.
+CAPACIDADE_POR_FAIXA_CLASSE = {
+    'motorway': 2000.0,
+    'trunk': 1800.0,
+    'primary': 900.0,
+    'secondary': 800.0,
+    'tertiary': 700.0,
+    'unclassified': 600.0,
+    'residential': 500.0,
+    'living_street': 300.0,
+    'service': 400.0,
 }
 
 # Grafias de pista dupla aceitas por `hcm.segment_capacity` (ramo multilane).
 _TIPOS_PISTA_DUPLA = ('multilane', 'freeway', 'pista_dupla', 'duplicada',
                       'pista dupla', 'dupla', 'multifaixa')
 
-# Primeira passada da cascata: definem a classe da via (D4).
-_PRIMEIRA_PASSADA = ('tipo_segmento', 'pavimentado')
+# Primeira passada da cascata: definem a classe da via (D4, A4).
+_PRIMEIRA_PASSADA = ('tipo_segmento', 'pavimentado', 'classe_funcional')
 
 PARAMS = {
     'tipo_segmento': {
@@ -25,6 +51,14 @@ PARAMS = {
         'tipo': str,
         'default': '2_faixas',
         'campos_candidatos': ['tipo_pista', 'pista', 'tipo_seg', 'tp_pista', 'ds_pista', 'tipo_segmento'],
+    },
+    'classe_funcional': {
+        'id': 'classe_funcional',
+        'rotulo': 'Classe funcional (OSM)',
+        'unidade': '',
+        'tipo': str,
+        'default': '',
+        'campos_candidatos': ['classe_funcional', 'highway', 'fclass', 'hierarquia', 'classe_via'],
     },
     'lanes': {
         'id': 'lanes',
@@ -122,6 +156,14 @@ PARAMS = {
         'default': 50.0,
         'campos_candidatos': ['directional_split', 'divisao_direcional', 'split_dir'],
     },
+    'funcao_atraso': {
+        'id': 'funcao_atraso',
+        'rotulo': 'Função de atraso (bpr, conica, akcelik)',
+        'unidade': '',
+        'tipo': str,
+        'default': 'bpr',
+        'campos_candidatos': ['funcao_atraso', 'vdf', 'funcao_vdf'],
+    },
     'bpr_alpha': {
         'id': 'bpr_alpha',
         'rotulo': 'Alfa da função BPR',
@@ -137,6 +179,30 @@ PARAMS = {
         'tipo': float,
         'default': 4.0,
         'campos_candidatos': ['bpr_beta', 'beta_bpr'],
+    },
+    'conica_alpha': {
+        'id': 'conica_alpha',
+        'rotulo': 'Alfa da função cônica',
+        'unidade': '',
+        'tipo': float,
+        'default': 4.0,
+        'campos_candidatos': ['conica_alpha', 'alpha_conica'],
+    },
+    'akcelik_j': {
+        'id': 'akcelik_j',
+        'rotulo': 'Parâmetro J de Akçelik',
+        'unidade': '',
+        'tipo': float,
+        'default': 0.2,
+        'campos_candidatos': ['akcelik_j', 'j_akcelik'],
+    },
+    'akcelik_t': {
+        'id': 'akcelik_t',
+        'rotulo': 'Período T de Akçelik',
+        'unidade': 'h',
+        'tipo': float,
+        'default': 1.0,
+        'campos_candidatos': ['akcelik_t', 't_akcelik'],
     },
     'capacidade': {
         'id': 'capacidade',
@@ -257,8 +323,23 @@ def _feature_attrs(feature):
     return {}
 
 
+def _normaliza_classe_funcional(val):
+    """Normaliza classe funcional OSM (`*_link` → classe base) se reconhecida (A4)."""
+    if val is None:
+        return None
+    classe = str(val).strip().lower()
+    if not classe:
+        return None
+    if classe.endswith('_link'):
+        classe = classe[:-5]
+    return classe if classe in CAPACIDADE_POR_FAIXA_CLASSE else None
+
+
 def _classe(valores):
     """Classe da via (chave de PADRAO_POR_CLASSE) a partir da primeira passada."""
+    cf = _normaliza_classe_funcional(valores.get('classe_funcional'))
+    if cf is not None:
+        return cf
     if not valores.get('pavimentado', True):
         return 'nao_pavimentada'
     tipo = str(valores.get('tipo_segmento', '')).strip().lower()
@@ -288,8 +369,8 @@ def resolve(feature=None, overrides=None, field_map=None, complemento=None, defa
     por padrão na padronização da malha, não é dado oficial: as etapas 2, 3
     e 4 são puladas para ``p`` e a cascata segue da etapa 5.
 
-    Duas passadas: primeiro ``tipo_segmento``/``pavimentado`` (que definem a
-    classe da etapa 7), depois o resto.
+    Duas passadas: primeiro ``tipo_segmento``/``pavimentado``/``classe_funcional``
+    (que definem a classe da etapa 7), depois o resto.
 
     Args:
         feature: dict ou QgsFeature da rodovia (ou None).

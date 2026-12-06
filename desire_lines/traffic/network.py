@@ -2,7 +2,7 @@
 """Construção da rede rodoviária e conversão em arcos direcionados (D5, D7, D8)."""
 
 import math
-from .params import resolve
+from .params import CAPACIDADE_POR_FAIXA_CLASSE, _classe, resolve
 from .hcm import segment_capacity
 
 # Conector centróide->nó (D4/D8): capacidade alta e custo desprezível para não
@@ -11,6 +11,11 @@ from .hcm import segment_capacity
 CONNECTOR_LINK_ID = 'conector'
 CONNECTOR_CAPACITY_VPH = 999999.0
 CONNECTOR_FFS_KMH = 999.0
+
+# Arco virtual de movimento em interseção expandida (A3, `traffic/movimentos.py`):
+# modela proibição e penalidade de conversão sem virar feição na camada de saída.
+MOVIMENTO_SCOPE = 'movimento'
+VIRTUAL_SCOPES = (CONNECTOR_LINK_ID, MOVIMENTO_SCOPE)
 
 # Ancoragem de centróides por projeção no link mais próximo (D1/D2, 0.6.2):
 # a menos de ANCHOR_END_TOL_M de uma ponta, dividir o link só criaria um
@@ -36,7 +41,7 @@ class Arc(object):
         length (float): Comprimento do trecho em metros.
         t0 (float): Tempo de viagem a fluxo livre em minutos.
         capacity (float): Capacidade por sentido em veíc/h.
-        scope (str): Escopo do trecho ('rodoviario' ou 'urbano').
+        scope (str): Escopo do trecho ('rodoviario', 'urbano', 'conector' ou 'movimento').
         params (dict): Parâmetros HCM resolvidos.
         sources (dict): Proveniência das origens dos parâmetros ('padrao', 'oficial', 'usuario').
         geometry (list): Lista de coordenadas (x, y) na direção do arco.
@@ -215,23 +220,35 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
 
     valores, origens = resolve(feature=feature, overrides=overrides, field_map=field_map,
                                complemento=complemento, defaults=defaults)
-    if capacidade_em_ucp:
+    classe = _classe(valores)
+    if classe in CAPACIDADE_POR_FAIXA_CLASSE:
+        # Classe funcional urbana (A4): cap/faixa × faixas por sentido, escopo 'urbano'.
+        lanes_val = valores.get('lanes', 1)
+        lanes = int(lanes_val) if lanes_val else 1
+        if lanes < 1:
+            lanes = 1
+        cap_calc = CAPACIDADE_POR_FAIXA_CLASSE[classe] * lanes
+        scope = 'urbano'
+        if capacidade_em_ucp:
+            origens = dict(origens)
+            origens['pct_veic_pesados'] = 'multiclasse'
+    elif capacidade_em_ucp:
         # Pesados entram pela UCP: capacidade sem f_HV (não descontar duas vezes).
         valores_cap = dict(valores)
         valores_cap['pct_veic_pesados'] = 0.0
         valores_cap.pop('pct_hv', None)
-        cap_hcm, scope = segment_capacity(valores_cap)
+        cap_calc, scope = segment_capacity(valores_cap)
         origens = dict(origens)
         origens['pct_veic_pesados'] = 'multiclasse'
     else:
-        cap_hcm, scope = segment_capacity(valores)
+        cap_calc, scope = segment_capacity(valores)
 
     cap_inf = valores.get('capacidade', 0.0)
     try:
         cap_val = float(cap_inf) if cap_inf is not None else 0.0
     except (TypeError, ValueError):
         cap_val = 0.0
-    cap = cap_val if cap_val > 0.0 else cap_hcm
+    cap = cap_val if cap_val > 0.0 else cap_calc
 
     t0_inf = valores.get('tempo_livre', 0.0)
     try:
@@ -679,8 +696,8 @@ def anchor_centroids(
 
     Args:
         arcs (list): Arcos já construídos (ex.: `build_network`), dois por link
-            (direto/reverso). Arcos de conector (``scope ==
-            CONNECTOR_LINK_ID``) são ignorados.
+            (direto/reverso). Arcos virtuais (``scope`` em ``VIRTUAL_SCOPES``:
+            conectores e movimentos) são ignorados.
         centroids (list): Lista de centróides — tuplas/listas (x, y) ou
             objetos com métodos/atributos ``x``/``y``. O índice na lista é o id
             da zona (mesma convenção de ``od_pairs`` em `assignment.assign`).
@@ -721,10 +738,10 @@ def anchor_centroids(
         raise ValueError(
             f"connector_capacity_vph deve ser > 0 (recebido: {connector_capacity_vph})."
         )
-    # 1. Agrupa os arcos de malha por link (par fw/bw); conectores não entram.
+    # 1. Agrupa os arcos de malha por link (par fw/bw); arcos virtuais não entram.
     links = {}
     for arc in arcs:
-        if getattr(arc, 'scope', None) == CONNECTOR_LINK_ID:
+        if getattr(arc, 'scope', None) in VIRTUAL_SCOPES:
             continue
         entry = links.setdefault(arc.link_id, {'fw': None, 'bw': None})
         if arc.forward:
@@ -749,7 +766,7 @@ def anchor_centroids(
     nodes = []
     seen = set()
     for arc in arcs:
-        if getattr(arc, 'scope', None) == CONNECTOR_LINK_ID:
+        if getattr(arc, 'scope', None) in VIRTUAL_SCOPES:
             continue
         for node in (arc.from_node, arc.to_node):
             if node not in seen:
@@ -938,6 +955,9 @@ def anchor_centroids(
 
 __all__ = [
     'Arc',
+    'CONNECTOR_LINK_ID',
+    'MOVIMENTO_SCOPE',
+    'VIRTUAL_SCOPES',
     'node_key',
     'extract_points',
     'calculate_length_m',

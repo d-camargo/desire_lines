@@ -1,6 +1,6 @@
 # Arquitetura do Desire Lines
 
-Este documento descreve a estrutura interna do plugin **Desire Lines**, a fronteira de dependências do QGIS, a execução da suíte de testes, o processo de empacotamento e o registro condensado das decisões de arquitetura (**D1–D12**) do módulo de alocação rodoviária.
+Este documento descreve a estrutura interna do plugin **Desire Lines**, a fronteira de dependências do QGIS, a execução da suíte de testes, o processo de empacotamento e o registro condensado das decisões de arquitetura (**D1–D16**) do módulo de alocação viária.
 
 ---
 
@@ -21,17 +21,20 @@ desire_lines/
 ├── metadata.txt               # Metadados oficiais lidos pelo QGIS e plugins.qgis.org
 ├── icon.png                   # Ícone do plugin no QGIS
 ├── i18n/                      # Traduções (DesireLines_pt.qm)
-└── traffic/                   # Subpacote de alocação de tráfego sobre malha rodoviária real
+└── traffic/                   # Subpacote de alocação de tráfego sobre malha rodoviária/urbana real
     ├── __init__.py
     ├── hcm.py                 # Procedimentos de capacidade HCM (caps. 12 e 15)
     ├── graph.py               # Grafo dirigido em Python puro (heapq + Dijkstra)
     ├── network.py             # Construção de rede viária e conectores de centroides
-    ├── params.py              # Tratamento de parâmetros HCM e proveniência (src_*)
-    ├── assignment.py          # Motores de alocação (AoN e MSA + BPR)
+    ├── params.py              # Tratamento de parâmetros HCM/urbanos e proveniência (src_*)
+    ├── vdf.py                 # Funções de atraso por arco (BPR, cônica, Akçelik) e derivadas
+    ├── assignment.py          # Motores de alocação (AoN, MSA, FW, CFW e BFW)
+    ├── sue.py                 # Alocação estocástica por carregamento logit de Dial (SUE + MSA)
+    ├── movimentos.py          # Expansão seletiva de interseções (proibições e penalidades)
     ├── gisbr_bridge.py        # Integração e checagem em runtime do plugin GISBR
     ├── malha_gisbr.py         # Download, recorte e junção geométrica de malhas do GISBR
     ├── merge.py               # Costura de pontas soltas, limpeza e união de esquemas (Python puro)
-    └── outputs.py             # Camadas de saída (capacidade_hcm/alocacao_*) e estilos v/c
+    └── outputs.py             # Camadas de saída (capacidade_hcm/alocacao_*/_movimentos) e estilos v/c
 ```
 
 ### Detalhamento dos Componentes
@@ -42,7 +45,10 @@ desire_lines/
 - **`traffic_panel_base.ui`**: Layout Qt Designer do painel acoplável (dock widget) com as duas abas internas: *Alocação* e *Parâmetros HCM*.
 - **`ui_common.py`**: Provê a classe mixin `PluginUiMixin` com métodos auxiliares de interface compartilhados (mensagens, barra de progresso e gravação em GeoPackage).
 - **`aon.py`**: Módulo independente de GUI para a Aba 3 (AoN Delaunay).
-- **`traffic/`**: Subpacote dedicado ao cálculo de capacidade HCM e alocação rodoviária real (`traffic/` continua sem widget, desacoplando o motor de cálculo da UI).
+- **`traffic/`**: Subpacote dedicado ao cálculo de capacidade (HCM rodoviário e classe funcional urbana) e alocação viária real (`traffic/` continua sem widget, desacoplando o motor de cálculo da UI).
+- **`traffic/vdf.py`**: Funções de atraso volume-tempo por arco (BPR, cônica de Spiess e Akçelik) e suas derivadas analíticas `dt/dv` em Python puro, consumidas uniformemente pelos métodos iterativos, multiclasse, ODME, skims e camadas de saída.
+- **`traffic/sue.py`**: Carregamento estocástico logit de Dial (1971) por ordem de fechamento do Dijkstra com acumulação log-sum-exp e equilíbrio estocástico do usuário (SUE) fechado por MSA.
+- **`traffic/movimentos.py`**: Expansão seletiva de nós com controle de interseção ou regras explícitas (`de_link` → `para_link`), classificação angular de movimentos e penalidades fixas em arcos virtuais (`scope='movimento'`).
 - **`traffic/merge.py`**: Funções em Python puro para limpeza de linhas (descarte de trechos planejados e duplicatas), união ordenada de esquemas de atributos e costura topológica de pontas soltas (`costura_extremidades`).
 - **`traffic/malha_gisbr.py`**: Orquestra o download via GISBR, reprojeção para CRS métrico, recorte territorial, subtração geométrica de sobreposição (`subtrai_sobreposicao`) e gravação da malha unificada.
 
@@ -58,8 +64,11 @@ Estes módulos não importam nenhum componente do QGIS e podem ser executados/te
 - **`traffic/hcm.py`**: Cálculos das equações de capacidade do HCM (capacidades de pista simples, pista dupla, multilane e freeway).
 - **`traffic/graph.py`**: Implementação do grafo direcionado próprio usando estruturas nativas do Python (`heapq`, `dict`).
 - **`traffic/network.py`**: Construtor do grafo viário e cálculo dos conectores entre centroides e nós da rede.
-- **`traffic/params.py`**: Regras de parsing de parâmetros HCM e atribuição de proveniência (`src_*`).
-- **`traffic/assignment.py`**: Algoritmos de alocação de tráfego AoN e MSA (Method of Successive Averages).
+- **`traffic/params.py`**: Regras de parsing de parâmetros HCM/urbanos (incluindo `classe_funcional` e parâmetros de VDF) e atribuição de proveniência (`src_*`).
+- **`traffic/vdf.py`**: Funções de atraso volume-tempo por arco (BPR, cônica e Akçelik) e suas derivadas `dt/dv`.
+- **`traffic/assignment.py`**: Algoritmos de alocação determinística AoN, MSA, Frank-Wolfe (FW), CFW e BFW.
+- **`traffic/sue.py`**: Alocação estocástica de Dial (logit por ordem de fechamento do Dijkstra) e equilíbrio SUE por MSA.
+- **`traffic/movimentos.py`**: Expansão seletiva de interseções com proibições e penalidades de conversão em arcos virtuais (`scope='movimento'`).
 - **`traffic/merge.py`**: Limpeza de geometrias e trechos planejados, eliminação de duplicatas exatas, unificação de esquemas e costura topológica de pontas soltas (snap nó-nó e divisões em T por projeção ortogonal).
 
 ### 2.2 Módulos com Dependência PyQGIS
@@ -118,9 +127,9 @@ O empacotamento do plugin para publicação é automatizado pelo `qgis-plugin-ci
 
 ---
 
-## 5. Registro Condensado das Decisões de Arquitetura (D1–D12)
+## 5. Registro Condensado das Decisões de Arquitetura (D1–D16)
 
-As decisões de arquitetura a seguir orientaram o desenvolvimento do módulo de alocação de tráfego em rodovias (`desire_lines/traffic/`):
+As decisões de arquitetura a seguir orientaram o desenvolvimento do módulo de alocação de tráfego viário (`desire_lines/traffic/`):
 
 - **D1 — HCM-CALC é referência, não dependência**: O HCM-CALC é um aplicativo Windows sem licença livre declarada; os algoritmos do HCM foram reimplementados em Python puro e os exemplos do HCM-CALC são usados apenas como referência nos testes unitários. O subpacote `traffic/` continua sem widget.
 - **D2 — Escopo HCM rodoviário restrito ao SNV/DER**: Cobre trechos de pista simples (HCM cap. 15) e pista dupla/multilane/freeway (cap. 12); exclui interseções semaforizadas e cruzamentos urbanos devido à ausência desses dados na base rodoviária oficial.
@@ -132,5 +141,9 @@ As decisões de arquitetura a seguir orientaram o desenvolvimento do módulo de 
 - **D8 — Código em subpacote isolado `traffic/`**: Lógica de alocação e cálculo de capacidade concentrada em `desire_lines/traffic/` sem dependência de widgets de interface gráfica (`traffic/` continua sem widget), facilitando testes e manutenção.
 - **D9 — Botões de ação separados (Calcular capacidade vs. Alocar)**: Permite que a capacidade operacional HCM seja calculada e inspecionada na tabela de atributos antes de rodar os algoritmos de alocação.
 - **D10 — AoN exposto como método de primeira classe**: O método All-or-Nothing (AoN) é exposto ao usuário como opção de primeira classe para análises preliminares em redes grandes, além de ser a etapa base de cada iteração do MSA.
-- **D11 — Travessias urbanas sinalizadas (`escopo='urbano'`)**: Trechos urbanos na malha rodoviária não são removidos, mas recebem a capacidade rodoviária como aproximação declarada e são marcados como `escopo='urbano'` para alerta no log e no mapa.
+- **D11 — Escopo dual (rodoviário HCM + urbano macroscópico) e marcação `escopo='urbano'` (A5)**: O motor combina o cálculo rodoviário do HCM 6ª Edição (caps. 12 e 15, para arcos sem classe funcional urbana) com macrossimulação urbana em nível de planejamento estratégico por quatro mecanismos composáveis: capacidade/FFS por classe funcional urbana (D16), VDFs por arco incluindo cônica e Akçelik (D13), SUE logit de Dial (D14) e expansão seletiva de interseções com proibições e penalidades fixas (D15). Arcos urbanos recebem `escopo='urbano'`; travessias urbanas em malhas rodoviárias (SNV/DER) sem `classe_funcional` nem `capacidade` informada continuam no grafo com a aproximação rodoviária declarada e aviso no log. Permanecem explicitamente fora de escopo: HCM urbano operacional/analítico (caps. 16–22: programação semafórica, verde efetivo $g/C$, atraso dependente de fluxo em cruzamentos, rotatórias e *weaving*), formação/propagação de filas (*spillback*) e DTA, transporte coletivo/divisão modal e microssimulação.
 - **D12 — Junção geométrica com precedência e costura topológica (D3/D4)**: A união entre malha federal (DNIT/SNV) e bases estaduais (DER) adota precedência federal, aparando trechos estaduais sobrepostos (interseção ≥ 100 m dentro de buffer de 20 m) e costurando pontas soltas a nós ou dividindo links em T a até 30 m de distância, sem ligar cruzamentos em desnível (viadutos). As feições recebem atributos de rastreabilidade (`fonte` e `ajuste`).
+- **D13 — Funções de atraso (VDF) por arco (`traffic/vdf.py`, A1)**: Cada arco escolhe sua função volume-atraso via parâmetro `funcao_atraso` (`bpr` no padrão, `conica` de Spiess 1990 com $\alpha > 1$, ou `akcelik` de Akçelik 1991 com $J \ge 0$ e período $T > 0$ h), com derivadas analíticas $dt/dv$ usadas como curvatura $H_a$ no CFW e no BFW. O módulo em Python puro é consumido uniformemente por MSA, FW, CFW, BFW, SUE, multiclasse, ODME, skims e camadas de saída, mantendo BPR (`0,15`, `4,0`) como padrão para retrocompatibilidade total.
+- **D14 — Equilíbrio Estocástico do Usuário (SUE) por carregamento logit de Dial (`traffic/sue.py`, A2)**: Carregamento probabilístico de Dial (1971, sem enumeração de rotas) fechado iterativamente por MSA (Sheffi & Powell, 1982) com parâmetro de dispersão $\theta > 0$ em $1/\text{min}$ (padrão `1,0`). A eficiência dos arcos usa a ordem de fechamento do Dijkstra (`rank[i] < rank[j]`), coincidindo com $d(i) < d(j)$ sob custos positivos e garantindo um DAG topológico mesmo com arcos de custo zero (conectores e movimentos sem penalidade), com acumulação *log-sum-exp* para estabilidade numérica e parada por gap relativo de fluxo ($\sum |y_a - x_a| / \sum x_a$). Restrito a classe única; ODME e *select-link* recusam SUE explicitamente por não haver registro de pesos AoN.
+- **D15 — Expansão seletiva de interseções (`traffic/movimentos.py`, A3)**: Proibições de conversão (`de_link` → `para_link`, com `penalidade_s` vazia ⇒ proibido) e penalidades fixas por controle (`sem_controle`, `pare`, `rotatoria`, `semaforo`, `preferencial` — classificados por ângulo de deflexão em `frente`/`direita`/`esquerda`/`retorno`) ou regra explícita dividem **apenas os nós** com controle efetivo ou regra válida em nós virtuais de chegada/saída ligados por arcos virtuais (`scope='movimento'`, `length=0`, `t0=penalidade_s/60`, `bpr_alpha=0`). Movimentos proibidos são omitidos, `arc_id` dos arcos reais é preservado e conectores de centróide ficam livres. Movimentos não entram na camada de links e são publicados em `<tabela>_movimentos` (com `atraso_intersecoes_veic_h` no `_resumo`). A seletividade evita a multiplicação de ~5× nos arcos e ~8× nos nós medida no pior caso (100 % dos nós expandidos em ~50 000 arcos).
+- **D16 — Capacidade e padrões por classe funcional urbana (`traffic/params.py` / `traffic/network.py`, A4)**: Reconhece as 9 classes funcionais urbanas da hierarquia OSM `highway` (`motorway`, `trunk`, `primary`, `secondary`, `tertiary`, `unclassified`, `residential`, `living_street`, `service`, normalizando `*_link` para a classe base) via `classe_funcional` (`classe_funcional`, `highway`, `fclass`, `hierarquia`, `classe_via`). Quando reconhecida e `capacidade` não é informada (`0`), calcula $C = C_{\text{faixa}}(\text{classe}) \times \text{lanes}$ e marca `escopo='urbano'` em vez do HCM rodoviário; `lanes`, `vel_livre` e `capacidade > 0` da camada, do complemento ou do usuário sempre prevalecem. Os valores da tabela são padrões de macromodelo urbano (não norma oficial DNIT/CET) e entram sempre com proveniência `padrao` (D7).

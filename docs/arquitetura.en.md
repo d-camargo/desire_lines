@@ -1,6 +1,6 @@
 # Desire Lines Architecture
 
-This document describes the internal structure of the **Desire Lines** plugin, the QGIS dependency boundary, how to run the test suite, the packaging process and the condensed record of the architecture decisions (**D1–D12**) of the highway assignment module.
+This document describes the internal structure of the **Desire Lines** plugin, the QGIS dependency boundary, how to run the test suite, the packaging process and the condensed record of the architecture decisions (**D1–D16**) of the road traffic assignment module.
 
 ---
 
@@ -21,17 +21,20 @@ desire_lines/
 ├── metadata.txt               # Official metadata read by QGIS and plugins.qgis.org
 ├── icon.png                   # Plugin icon in QGIS
 ├── i18n/                      # Translations (DesireLines_pt.qm)
-└── traffic/                   # Traffic assignment subpackage on the real highway network
+└── traffic/                   # Traffic assignment subpackage on the real highway/urban road network
     ├── __init__.py
     ├── hcm.py                 # HCM capacity procedures (ch. 12 and 15)
     ├── graph.py               # Directed graph in pure Python (heapq + Dijkstra)
     ├── network.py             # Road network construction and centroid connectors
-    ├── params.py              # HCM parameter handling and provenance (src_*)
-    ├── assignment.py          # Assignment engines (AoN and MSA + BPR)
+    ├── params.py              # HCM/urban parameter handling and provenance (src_*)
+    ├── vdf.py                 # Per-arc delay functions (BPR, conical, Akçelik) and derivatives
+    ├── assignment.py          # Assignment engines (AoN, MSA, FW, CFW and BFW)
+    ├── sue.py                 # Stochastic user equilibrium via Dial logit loading (SUE + MSA)
+    ├── movimentos.py          # Selective intersection expansion (turn prohibitions and penalties)
     ├── gisbr_bridge.py        # GISBR plugin integration and runtime check
     ├── malha_gisbr.py         # GISBR network download, clipping and geometric merge
     ├── merge.py               # Dangling end stitching, cleaning and schema unification (pure Python)
-    └── outputs.py             # Output layers (capacidade_hcm/alocacao_*) and v/c styles
+    └── outputs.py             # Output layers (capacidade_hcm/alocacao_*/_movimentos) and v/c styles
 ```
 
 ### Component Details
@@ -42,7 +45,10 @@ desire_lines/
 - **`traffic_panel_base.ui`**: Qt Designer layout of the dockable panel (dock widget) with its two inner tabs: *Assignment* and *HCM Parameters*.
 - **`ui_common.py`**: Provides the `PluginUiMixin` mixin class with shared interface helper methods (messages, progress bar and GeoPackage writing).
 - **`aon.py`**: GUI-independent module for Tab 3 (AoN Delaunay).
-- **`traffic/`**: Subpackage dedicated to HCM capacity calculation and real highway assignment (`traffic/` remains widget-free, decoupling the calculation engine from the UI).
+- **`traffic/`**: Subpackage dedicated to capacity calculation (highway HCM and urban functional class) and real road network assignment (`traffic/` remains widget-free, decoupling the calculation engine from the UI).
+- **`traffic/vdf.py`**: Pure-Python per-arc volume-delay functions (BPR, Spiess conical and Akçelik) and their analytical derivatives `dt/dv`, shared uniformly across iterative methods, multiclass, ODME, skims and output layers.
+- **`traffic/sue.py`**: Dial's (1971) logit stochastic loading using Dijkstra closing order with log-sum-exp accumulation, and Stochastic User Equilibrium (SUE) closed by MSA.
+- **`traffic/movimentos.py`**: Selective node expansion for intersections with explicit controls or turn rules (`de_link` → `para_link`), angular movement classification and fixed turn penalties on virtual arcs (`scope='movimento'`).
 - **`traffic/merge.py`**: Pure Python module for line cleaning (discarding planned segments and duplicates), ordered attribute schema unification and topological stitching of dangling ends (`costura_extremidades`).
 - **`traffic/malha_gisbr.py`**: Orchestrates downloading via GISBR, metric CRS reprojection, territorial clipping, geometric overlap subtraction (`subtrai_sobreposicao`) and writing the unified network.
 
@@ -58,8 +64,11 @@ These modules import no QGIS component and can be run/tested in any Python 3 env
 - **`traffic/hcm.py`**: Calculations of the HCM capacity equations (two-lane, multilane and freeway capacities).
 - **`traffic/graph.py`**: Implementation of the custom directed graph using native Python structures (`heapq`, `dict`).
 - **`traffic/network.py`**: Builder of the road graph and calculation of the connectors between centroids and network nodes.
-- **`traffic/params.py`**: Parsing rules for HCM parameters and provenance assignment (`src_*`).
-- **`traffic/assignment.py`**: AoN and MSA (Method of Successive Averages) traffic assignment algorithms.
+- **`traffic/params.py`**: Parsing rules for HCM/urban parameters (including `classe_funcional` and VDF parameters) and provenance assignment (`src_*`).
+- **`traffic/vdf.py`**: Per-arc volume-delay functions (BPR, conical and Akçelik) and their derivatives `dt/dv`.
+- **`traffic/assignment.py`**: Deterministic traffic assignment algorithms: AoN, MSA, Frank-Wolfe (FW), CFW and BFW.
+- **`traffic/sue.py`**: Dial stochastic logit loading (by Dijkstra closing order) and SUE equilibrium via MSA.
+- **`traffic/movimentos.py`**: Selective intersection expansion with turn prohibitions and penalties on virtual arcs (`scope='movimento'`).
 - **`traffic/merge.py`**: Cleaning invalid geometries and planned segments, exact duplicate elimination, schema unification and topological stitching of dangling ends (node-to-node snapping and orthogonal projection T-splits).
 
 ### 2.2 Modules with a PyQGIS Dependency
@@ -118,9 +127,9 @@ Packaging the plugin for publication is automated by `qgis-plugin-ci`.
 
 ---
 
-## 5. Condensed Record of Architecture Decisions (D1–D12)
+## 5. Condensed Record of Architecture Decisions (D1–D16)
 
-The following architecture decisions guided the development of the highway traffic assignment module (`desire_lines/traffic/`):
+The following architecture decisions guided the development of the road traffic assignment module (`desire_lines/traffic/`):
 
 - **D1 — HCM-CALC is a reference, not a dependency**: HCM-CALC is a Windows application with no declared free licence; the HCM algorithms were reimplemented in pure Python and the HCM-CALC examples are used only as a reference in the unit tests. The `traffic/` subpackage remains widget-free.
 - **D2 — Highway HCM scope restricted to SNV/DER**: Covers two-lane segments (HCM ch. 15) and divided/multilane/freeway segments (ch. 12); excludes signalised intersections and urban crossings because that data is absent from the official highway database.
@@ -132,5 +141,9 @@ The following architecture decisions guided the development of the highway traff
 - **D8 — Code in an isolated `traffic/` subpackage**: Assignment and capacity calculation logic concentrated in `desire_lines/traffic/` with no dependency on GUI widgets (`traffic/` remains widget-free), easing testing and maintenance.
 - **D9 — Separate action buttons (Compute capacity vs. Assign)**: Lets the HCM operational capacity be computed and inspected in the attribute table before running the assignment algorithms.
 - **D10 — AoN exposed as a first-class method**: The All-or-Nothing (AoN) method is exposed to the user as a first-class option for preliminary analyses on large networks, besides being the base step of each MSA iteration.
-- **D11 — Flagged urban crossings (`escopo='urbano'`)**: Urban segments in the highway network are not removed, but receive the highway capacity as a declared approximation and are marked `escopo='urbano'` for an alert in the log and on the map.
+- **D11 — Dual scope (highway HCM + macroscopic urban) and `escopo='urbano'` flagging (A5)**: The engine combines HCM 6th Edition highway capacity (ch. 12 and 15, for arcs without an urban functional class) with strategic-planning macroscopic urban modelling via four composable mechanisms: urban functional-class capacity/FFS defaults (D16), per-arc VDFs including conical and Akçelik (D13), Dial logit SUE (D14) and selective intersection expansion with fixed turn penalties/prohibitions (D15). Urban arcs receive `escopo='urbano'`; urban crossings on highway networks (SNV/DER) without `classe_funcional` or explicit `capacidade` stay in the graph with the declared highway approximation and a log warning. Explicitly out of scope: operational/analytical urban HCM (ch. 16–22: signal timing, effective green $g/C$, flow-dependent intersection delay, roundabouts and weaving), queue spillback and DTA, public transit/mode split, and microsimulation.
 - **D12 — Geometric merge with precedence and topological stitching (D3/D4)**: Merging the federal network (DNIT/SNV) and state databases (DER) follows federal precedence, trimming overlapping state segments (intersection ≥ 100 m within a 20 m buffer) and stitching dangling ends to existing nodes or splitting links at T-junctions within 30 m, without connecting grade-separated crossings (overpasses). Features receive traceability attributes (`fonte` and `ajuste`).
+- **D13 — Per-arc volume-delay functions (`traffic/vdf.py`, A1)**: Each arc selects its delay function via `funcao_atraso` (`bpr` default, Spiess 1990 `conica` with $\alpha > 1$, or Akçelik 1991 `akcelik` with $J \ge 0$ and analysis period $T > 0$ h), with analytical derivatives $dt/dv$ supplying the curvature $H_a$ in CFW and BFW. The pure-Python module is used uniformly across MSA, FW, CFW, BFW, SUE, multiclass, ODME, skims and output layers, keeping BPR (`0.15`, `4.0`) as the default for full backwards compatibility.
+- **D14 — Stochastic User Equilibrium (SUE) via Dial logit loading (`traffic/sue.py`, A2)**: Probabilistic multipath loading by Dial (1971, without path enumeration) closed iteratively by MSA (Sheffi & Powell, 1982) with dispersion parameter $\theta > 0$ in $1/\text{min}$ (default `1.0`). Link efficiency is defined by Dijkstra closing order (`rank[i] < rank[j]`), matching $d(i) < d(j)$ under positive costs while guaranteeing a topological DAG even with zero-cost arcs (centroid connectors and zero-penalty movements), using log-sum-exp forward accumulation for numerical stability and relative flow gap ($\sum |y_a - x_a| / \sum x_a$) for stopping. Restricted to single-class assignment; ODME and select-link explicitly refuse SUE because no AoN weight log is generated.
+- **D15 — Selective intersection expansion (`traffic/movimentos.py`, A3)**: Turn prohibitions (`de_link` → `para_link`, with an empty `penalidade_s` meaning prohibited) and fixed movement penalties by control type (`sem_controle`, `pare`, `rotatoria`, `semaforo`, `preferencial` — classified by deflection angle into `frente`/`direita`/`esquerda`/`retorno`) or explicit rules split **only nodes** with an active control or valid rule into virtual arrival/departure nodes linked by virtual arcs (`scope='movimento'`, `length=0`, `t0=penalidade_s/60`, `bpr_alpha=0`). Prohibited movements are omitted, real `arc_id`s are preserved and centroid connectors remain unrestricted. Virtual movement arcs are excluded from link layers and published in `<tabela>_movimentos` (with `atraso_intersecoes_veic_h` in `_resumo`). Keeping expansion selective avoids the ~5× arc and ~8× node expansion measured in the 100%-expanded 50,000-arc worst case.
+- **D16 — Capacity and defaults by urban functional class (`traffic/params.py` / `traffic/network.py`, A4)**: Recognises the 9 urban OSM `highway` functional classes (`motorway`, `trunk`, `primary`, `secondary`, `tertiary`, `unclassified`, `residential`, `living_street`, `service`, normalising `*_link` to the base class) via `classe_funcional` (`classe_funcional`, `highway`, `fclass`, `hierarquia`, `classe_via`). When recognised and `capacidade` is not supplied (`0`), computes $C = C_{\text{faixa}}(\text{classe}) \times \text{lanes}$ and sets `escopo='urbano'` instead of running rural HCM; explicit layer, complementary or user values for `lanes`, `vel_livre` or `capacidade > 0` always take precedence. The table values are macroscopic urban planning defaults (not an official DNIT/CET standard) and are always recorded with `padrao` provenance (D7).

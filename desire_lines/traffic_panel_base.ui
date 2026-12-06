@@ -476,6 +476,11 @@
                 <string>Equilibrium biconjugate Frank-Wolfe (BFW) + BPR</string>
                </property>
               </item>
+              <item>
+               <property name="text">
+                <string>SUE (logit, Dial)</string>
+               </property>
+              </item>
              </widget>
             </item>
             <item row="7" column="0">
@@ -525,19 +530,76 @@
              </widget>
             </item>
             <item row="8" column="0">
+             <widget class="QLabel" name="taLabelTheta">
+              <property name="text">
+               <string>θ (1/min)</string>
+              </property>
+             </widget>
+            </item>
+            <item row="8" column="1">
+             <widget class="QDoubleSpinBox" name="taTheta">
+              <property name="decimals">
+               <number>4</number>
+              </property>
+              <property name="minimum">
+               <double>0.000100000000000</double>
+              </property>
+              <property name="maximum">
+               <double>1000.000000000000000</double>
+              </property>
+              <property name="singleStep">
+               <double>0.100000000000000</double>
+              </property>
+              <property name="value">
+               <double>1.000000000000000</double>
+              </property>
+              <property name="toolTip">
+               <string>Logit dispersion parameter θ (1/min) for Dial SUE (&gt; 0). Larger values concentrate flow on the shortest route; smaller values spread flow across efficient routes.</string>
+              </property>
+             </widget>
+            </item>
+            <item row="9" column="0">
              <widget class="QLabel" name="taLabelScenarioName">
               <property name="text">
                <string>Scenario name (optional)</string>
               </property>
              </widget>
             </item>
-            <item row="8" column="1" colspan="3">
+            <item row="9" column="1" colspan="3">
              <widget class="QLineEdit" name="taScenarioName">
               <property name="placeholderText">
                <string>e.g. base, proposed</string>
               </property>
               <property name="toolTip">
                <string>Appended to the output table name (alocacao_&lt;method&gt;_&lt;name&gt;), so several scenarios can live in the same GeoPackage.</string>
+              </property>
+             </widget>
+            </item>
+            <item row="10" column="0">
+             <widget class="QLabel" name="taLabelIntersections">
+              <property name="text">
+               <string>Intersection control (points, field controle)</string>
+              </property>
+             </widget>
+            </item>
+            <item row="10" column="1" colspan="3">
+             <widget class="QgsMapLayerComboBox" name="taIntersectionsCombo">
+              <property name="toolTip">
+               <string>Optional point layer with a 'controle' field (sem_controle, pare, rotatoria, semaforo, preferencial). Only intersections with a control or turn rule are expanded; leave empty for no expansion.</string>
+              </property>
+             </widget>
+            </item>
+            <item row="11" column="0">
+             <widget class="QLabel" name="taLabelTurns">
+              <property name="text">
+               <string>Prohibited/penalized turns (de_link, para_link, penalidade_s)</string>
+              </property>
+             </widget>
+            </item>
+            <item row="11" column="1" colspan="3">
+             <widget class="QgsMapLayerComboBox" name="taTurnsCombo">
+              <property name="toolTip">
+               <string>Optional table or layer of turn rules with 'de_link' and 'para_link', plus 'penalidade_s' (seconds; empty or absent prohibits the turn) or 'proibido' (boolean). Leave empty for no turn rules.</string>
               </property>
              </widget>
             </item>

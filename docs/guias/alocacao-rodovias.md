@@ -16,13 +16,22 @@ arquivo `.gpkg` compartilhado onde todas as camadas geradas são gravadas (por p
 **Rede** ("Network"), **Capacidade** ("Capacity"), **Alocação** ("Assignment") e
 **Calibração** ("Calibration").
 
-!!! danger "Escopo: rodovias rurais/interurbanas"
-    A capacidade vem do **HCM cap. 15** (pista simples, duas faixas) e do
-    **cap. 12** (pista dupla / multifaixa / freeway). Travessias urbanas
-    dentro da malha são **marcadas** com `escopo='urbano'` e contadas no aviso
-    final, mas **não** são recalculadas por procedimento urbano — o
-    procedimento urbano do HCM (caps. 16-19) exige dados de semáforo que a
-    base oficial não traz. Leia esses arcos com reserva.
+!!! warning "Escopo: rodovias (HCM) e redes urbanas (macroscópico)"
+    Em rodovias rurais e interurbanas (arcos sem `classe_funcional` urbana), a
+    capacidade vem do **HCM 6ª edição** (**cap. 15** pista simples e **cap. 12**
+    pista dupla / multifaixa / freeway). Para **redes urbanas** (como malhas OSM
+    ou municipais) em nível macroscópico de planejamento estratégico, o painel
+    oferece capacidade e FFS padrão por **classe funcional urbana**, **funções
+    de atraso por arco** (BPR, cônica de Spiess e Akçelik), **SUE logit de Dial**
+    e **expansão seletiva de interseções** com proibições e penalidades fixas de
+    conversão — veja [Escopo Operacional](../referencia/metodos.md#4-escopo-operacional-rodoviario-e-urbano).
+    Continuam **fora de escopo**: HCM urbano operacional/analítico (caps. 16–22:
+    programação semafórica, verde efetivo $g/C$, atraso dependente de fluxo em
+    cruzamentos, rotatórias e *weaving*), propagação de filas (*spillback*) e
+    alocação dinâmica (DTA), transporte coletivo / divisão modal e
+    microssimulação. Travessias urbanas em malhas rodoviárias sem
+    `classe_funcional` nem `capacidade` informada continuam marcadas com
+    `escopo='urbano'` e contadas no aviso final.
 
 ## Aba Rede
 
@@ -84,7 +93,7 @@ Quando utilizada a opção *Usar uma camada existente*, a área de estudo també
 
 A aba **Capacidade** ("Capacity") reúne as configurações operacionais e geométricas para o cálculo de capacidade HCM e parâmetros da rede viária.
 
-O grupo *Parâmetros HCM (padrão, ou sobrescrever globalmente / por campo)* ("HCM parameters (default, or override globally / by field)") traz a tabela com 13 parâmetros operacionais do HCM (tipo de segmento, faixas, pavimentado, trecho urbano, terreno, % de veículos pesados, FFS, PHF, largura de faixa e acostamento, ultrapassagem proibida, densidade de acessos e divisão direcional). Alfa e beta do BPR, capacidade informada, tempo livre e mão única ficam na aba **Alocação**, no grupo [Parâmetros de alocação](#grupo-parametros-de-alocacao-bpr-fluxo-livre-e-topologia). O FFS aparece nas duas abas: é o **mesmo valor** da aba Alocação (editar um atualiza o outro), pois alimenta tanto a capacidade-base do HCM quanto o tempo de fluxo livre.
+O grupo *Parâmetros HCM (padrão, ou sobrescrever globalmente / por campo)* ("HCM parameters (default, or override globally / by field)") traz a tabela com 14 parâmetros operacionais (tipo de segmento, classe funcional urbana OSM, faixas, pavimentado, trecho urbano, terreno, % de veículos pesados, FFS, PHF, largura de faixa e acostamento, ultrapassagem proibida, densidade de acessos e divisão direcional). Quando `classe_funcional` (ex.: `primary`, `secondary`, `residential`) é reconhecida e `capacidade` não é informada (`0`), a capacidade padrão sai por $C_{\text{faixa}} \times \text{faixas}$ com `escopo='urbano'` (ver [Capacidade por classe funcional urbana](../referencia/metodos.md#13-capacidade-por-classe-funcional-urbana)). A função de atraso (`funcao_atraso` e parâmetros da BPR, cônica e Akçelik), capacidade informada, tempo livre e mão única ficam na aba **Alocação**, no grupo [Parâmetros de alocação](#grupo-parametros-de-alocacao-bpr-fluxo-livre-e-topologia). O FFS aparece nas duas abas: é o **mesmo valor** da aba Alocação (editar um atualiza o outro), pois alimenta tanto a capacidade-base do HCM quanto o tempo de fluxo livre.
 
 Cada linha da tabela é composta por quatro colunas:
 
@@ -152,6 +161,8 @@ O grupo *Alocação* ("Assignment") pede a matriz e os centroides:
 | *Conector máximo (m)* ("Max connector (m)") | Distância máxima aceita entre um centroide e a malha rodoviária (`max_dist_m`, padrão 5000 m) |
 | *Velocidade do conector (km/h)* ("Connector speed (km/h)") | Velocidade do conector (padrão **999 km/h**) |
 | *Capacidade do conector (veic/h)* ("Connector capacity (veh/h)") | Capacidade do conector (padrão **999999 veic/h**) |
+| *Controle de interseção (pontos, campo controle)* ("Intersection control (points, field controle)") | Camada de pontos opcional com campo `controle` (`sem_controle`, `pare`, `rotatoria`, `semaforo`, `preferencial`) para expansão seletiva de nós ([seção 12 de Métodos](../referencia/metodos.md#12-conversoes-e-intersecoes)) |
+| *Conversões proibidas/penalizadas* ("Prohibited/penalized turns (de_link, para_link, penalidade_s)") | Tabela ou camada opcional de regras `de_link` → `para_link` com `penalidade_s` em segundos (vazia ⇒ proibido) ou `proibido` booleano ([seção 12 de Métodos](../referencia/metodos.md#12-conversoes-e-intersecoes)) |
 | *Exportar skims (tempo e distância entre zonas)* ("Save skim matrix (time and distance)") | Caixa opcional (desmarcada por padrão) para gravar a tabela `<tabela>_skim` com tempos e distância zona × zona |
 
 Cada centroide é ligado à malha por um **conector** de ida e volta (os conectores ligam o centroide à malha para o cálculo, mas **não aparecem** na camada de saída), com
@@ -162,7 +173,7 @@ dividido ali). Centroide cuja distância à malha está além do
 
 ### Grupo Parâmetros de alocação (BPR, fluxo livre e topologia)
 
-Abaixo do grupo *Alocação*, o grupo *Parâmetros de alocação (BPR, fluxo livre e topologia)* ("Assignment parameters (BPR, free flow and topology)") traz 6 linhas, nesta ordem: FFS (`vel_livre`), alfa do BPR, beta do BPR, capacidade informada (`capacidade`), tempo de fluxo livre (`tempo_livre`) e mão única (`mao_unica`).
+Abaixo do grupo *Alocação*, o grupo *Parâmetros de alocação (BPR, fluxo livre e topologia)* ("Assignment parameters (BPR, free flow and topology)") traz 10 linhas, nesta ordem: FFS (`vel_livre`), função de atraso (`funcao_atraso`: `bpr`, `conica` ou `akcelik`), alfa do BPR, beta do BPR, alfa da cônica (`conica_alpha`), $J$ de Akçelik (`akcelik_j`), período $T$ de Akçelik (`akcelik_t`), capacidade informada (`capacidade`), tempo de fluxo livre (`tempo_livre`) e mão única (`mao_unica`). As fórmulas e recomendações de cada função de atraso estão em [Funções de atraso (VDF)](../referencia/metodos.md#11-funcoes-de-atraso-vdf).
 
 A tabela tem as mesmas quatro colunas (*Parâmetro*, *Valor onde não há dado*, *Fixar*, *Campo da camada*) e a mesma cascata de resolução da aba Capacidade — ver a [tabela de quatro colunas](#aba-capacidade) e a [cascata](#precedencia-e-cascata-de-resolucao-decisoes-d4-e-d7) acima. O FFS é espelhado com a aba Capacidade: é o mesmo valor, e alterar valor, *Fixar* ou campo da camada em uma aba altera na outra.
 
@@ -177,19 +188,20 @@ Três parâmetros deste grupo (`capacidade`, `tempo_livre` e `mao_unica`) permit
 * **Tempo de fluxo livre (0 = comprimento ÷ FFS)** (`tempo_livre`): Tempo em fluxo livre em minutos. A sentinela **`0`** calcula o tempo com base no comprimento geométrico e na velocidade livre (`comprimento ÷ vel_livre`). Qualquer valor **`> 0`** substitui o tempo calculado.
 * **Mão única (sentido da geometria)** (`mao_unica`): Booleano. Se verdadeiro (`True`, `1`, `'sim'`, `'yes'`), gera apenas o arco no sentido da geometria (`fw`), omitindo o reverso (`bw`). Se falso (`False`), gera os dois arcos direcionados (`fw` e `bw`).
 
-### Método: AoN, Equilíbrio MSA ou Equilíbrio Frank-Wolfe (FW, CFW, BFW)
+### Método: AoN, Equilíbrio MSA, Frank-Wolfe (FW, CFW, BFW) ou SUE (Dial)
 
-O campo *Método* ("Method") define o algoritmo de carregamento:
+O campo *Método* ("Method") define o algoritmo de carregamento (todos os métodos iterativos avaliam o tempo pela função de atraso configurada por arco — BPR no padrão, além de cônica e Akçelik):
 
 | Método | Como carrega | Quando usar |
 |---|---|---|
 | *Tudo-ou-Nada (sem restrição de capacidade)* ("All-or-Nothing (no capacity restraint)") | Uma passada pelo caminho de menor tempo a **fluxo livre**; todo o fluxo do par vai por esse caminho | Diagnóstico de sobrecarga: onde a demanda excede a capacidade se ninguém desviar |
-| *Equilíbrio MSA + BPR* ("Equilibrium MSA + BPR") | Iterativo: o tempo de cada arco cresce com o carregamento (função **BPR**, `t = t0 · (1 + α·(v/c)^β)`) e a demanda se redistribui pela **média de sucessivas** (passo rígido $1/k$) | Estimativa de equilíbrio para estudos didáticos ou comparativo com métodos clássicos |
+| *Equilíbrio MSA + BPR* ("Equilibrium MSA + BPR") | Iterativo: o tempo de cada arco cresce com o carregamento (VDF do arco; **BPR** padrão) e a demanda se redistribui pela **média de sucessivas** (passo rígido $1/k$) | Estimativa de equilíbrio para estudos didáticos ou comparativo com métodos clássicos |
 | *Equilíbrio Frank-Wolfe + BPR* ("Equilibrium Frank-Wolfe + BPR") | Iterativo com passo ótimo: a cada iteração avalia a função de Beckmann e calcula o tamanho de passo ótimo $\lambda$ por **busca linear por bisseção** | Equilíbrio do Usuário de Wardrop com rápida convergência; era o padrão até a introdução do BFW |
 | *Equilíbrio Frank-Wolfe conjugado (CFW) + BPR* ("Equilibrium conjugate Frank-Wolfe (CFW) + BPR") | Como o Frank-Wolfe, mas a direção de descida combina a direção atual com a anterior (direção conjugada), mantendo a busca linear por bisseção | Gaps rigorosos com menos iterações que o Frank-Wolfe (ver [Convergência de FW, CFW e BFW](../referencia/metodos.md#convergencia-de-fw-cfw-e-bfw-benchmark)) |
 | *Equilíbrio Frank-Wolfe biconjugado (BFW) + BPR* ("Equilibrium biconjugate Frank-Wolfe (BFW) + BPR") | Combina a direção atual com as **duas** anteriores (biconjugada), com a mesma busca linear | Gaps rigorosos com o menor número de iterações medido em Sioux Falls (99 a gap 1e-4, contra 1093 do Frank-Wolfe) |
+| *SUE (logit, Dial)* | Carregamento probabilístico logit de Dial fechado por MSA ($1/k$), controlado pelo parâmetro de dispersão **$\theta$ (`1/min`)** (padrão `1,0`) e parada por gap relativo de fluxo ([seção 1.5 de Métodos](../referencia/metodos.md#15-equilibrio-estocastico-do-usuario-sue-logit-de-dial)) | Malhas densas (ex.: urbanas) quando se deseja repartir fluxo entre rotas eficientes de custo próximo; somente classe única (sem multiclasse, ODME nem *select-link*) |
 
-*Iterações* ("Iterations", padrão **500**, configurável até 5000) e *Tolerância do gap* ("Gap tolerance", padrão **0,0001**, mínimo 0,000001) valem para os métodos de equilíbrio (**Frank-Wolfe**, **CFW**, **BFW** e **MSA**) — com Tudo-ou-Nada selecionado, ambos os campos ficam desabilitados. O algoritmo encerra quando o gap atinge a tolerância configurada ou quando se esgota o número de iterações; a mensagem final na barra de mensagens informa o gap alcançado e o número de iterações executadas.
+*Iterações* ("Iterations", padrão **500**, configurável até 5000) e *Tolerância do gap* ("Gap tolerance", padrão **0,0001**, mínimo 0,000001) valem para os métodos iterativos (**Frank-Wolfe**, **CFW**, **BFW**, **MSA** e **SUE**) — com Tudo-ou-Nada selecionado, ambos os campos ficam desabilitados; o campo **$\theta$ (1/min)** só habilita quando *SUE (logit, Dial)* está selecionado. O algoritmo encerra quando o gap atinge a tolerância configurada ou quando se esgota o número de iterações; a mensagem final na barra de mensagens informa o gap alcançado e o número de iterações executadas.
 
 !!! warning "Aviso de gap-alvo não atingido"
     Se o algoritmo termina por esgotar as iterações com o gap final acima da tolerância, a mensagem final sai como **aviso** (e não como sucesso) com o texto *"gap target not reached: final gap … > … after … iteration(s) — increase the iterations"* (em português, *"gap-alvo não atingido: …"*). O resultado foi publicado, mas não convergiu até a tolerância pedida: aumente as *Iterações* ou relaxe a *Tolerância do gap*.
@@ -207,7 +219,7 @@ O método selecionado por padrão é o **Equilíbrio Frank-Wolfe biconjugado (BF
 
 ### Botão Alocar
 
-O botão **Alocar** ("Assign"), no rodapé da aba, executa o processo completo de construção do grafo, leitura da matriz OD e alocação de tráfego, publicando a camada **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`** (conforme o método escolhido) no GeoPackage compartilhado.
+O botão **Alocar** ("Assign"), no rodapé da aba, executa o processo completo de construção do grafo, leitura da matriz OD e alocação de tráfego, publicando a camada **`alocacao_bfw`**, **`alocacao_cfw`**, **`alocacao_fw`**, **`alocacao_msa`**, **`alocacao_sue`** ou **`alocacao_aon`** (conforme o método escolhido) no GeoPackage compartilhado — além da camada de pontos **`<tabela>_movimentos`** quando há interseções expandidas.
 
 Ao concluir com sucesso, o plugin preenche e seleciona automaticamente a camada recém-publicada no campo *Camada de alocação* da **Aba Calibração**.
 
@@ -459,7 +471,7 @@ As duas camadas precisam ser diferentes e conter os campos da camada de alocaç�
 ## O resultado
 
 Todas as camadas são gravadas no arquivo configurado em **GeoPackage de saída**:
-as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`** (e, quando marcada a opção de skims, a tabela sem geometria **`<tabela>_skim`**), as saídas da análise select-link (**`<base>_sl`**, **`<base>_sl_matriz`** e **`<base>_sl_desejo`**), a tabela **`matriz_od_gravidade`** do modelo gravitacional, a camada **`alocacao_odme`**, a tabela **`matriz_od_odme`** (ou, em multiclasse, a tabela **`matriz_od_odme_classes`** e as camadas **`calibracao_geh_odme_<campo>`**, uma por contagem), geradas pelo botão *Estimar matriz OD (ODME)*, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
+as camadas de alocação **`alocacao_bfw`**, **`alocacao_cfw`**, **`alocacao_fw`**, **`alocacao_msa`**, **`alocacao_sue`** ou **`alocacao_aon`** (além de **`<tabela>_movimentos`** quando há interseções expandidas e, quando marcada a opção de skims, a tabela sem geometria **`<tabela>_skim`**), as saídas da análise select-link (**`<base>_sl`**, **`<base>_sl_matriz`** e **`<base>_sl_desejo`**), a tabela **`matriz_od_gravidade`** do modelo gravitacional, a camada **`alocacao_odme`**, a tabela **`matriz_od_odme`** (ou, em multiclasse, a tabela **`matriz_od_odme_classes`** e as camadas **`calibracao_geh_odme_<campo>`**, uma por contagem), geradas pelo botão *Estimar matriz OD (ODME)*, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
 
 As camadas de arcos são estilizadas por **`vc`** em classes fixas de A a F (verde até
 0,35; roxo grosso acima de 1,00). Campos principais da alocação:
@@ -474,7 +486,7 @@ As camadas de arcos são estilizadas por **`vc`** em classes fixas de A a F (ver
 | `vc` | `volume / capacidade` |
 | `los` | Nível de serviço **aproximado**, derivado do `vc` (o LOS oficial do HCM usa densidade/velocidade média de viagem) |
 | `tempo_h`, `atraso_h` | Tempo de viagem no arco e atraso sobre o fluxo livre |
-| `metodo`, `escopo` | Método usado (`fw`/`msa`/`aon`/`capacidade`) e `rodoviario` ou `urbano` |
+| `metodo`, `escopo` | Método usado (`bfw`/`cfw`/`fw`/`msa`/`sue`/`aon`/`capacidade`) e `rodoviario` ou `urbano` |
 | `src_*` | Proveniência de cada parâmetro (incluindo `src_capacidade`, `src_tempo_livre`, `src_mao_unica`): `oficial`, `complementar`, `usuario` ou `padrao` |
 
 A mensagem de sucesso ao final da alocação resume os pares alocados,
