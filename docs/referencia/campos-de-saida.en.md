@@ -319,3 +319,31 @@ One point layer per row of the *Counts by class* table, with the **same fields a
 * `contagem`: that field's count.
 * `modelado`: observation volume after ODME (sum of the row's classes on the post arcs, both directions) × factor.
 * Posts without a link appear with `faixa = 'sem_link'`, null `geh` and `modelado` 0.
+
+---
+
+## 9. Skim table (Tab 4)
+
+Generated alongside the assignment when **Save skim matrix (time and distance)** is checked in the **Assignment** tab (works in both single-class and multiclass modes). See the [guide](../guias/alocacao-rodovias.en.md#skim-matrix-time-and-distance-between-zones).
+
+* **Default table name:** `<table>_skim`, where `<table>` is the generated assignment layer name (e.g. `alocacao_bfw_skim`, `alocacao_aon_skim`, or `alocacao_bfw_<scenario>_skim` when a scenario name is set), written to the shared output GeoPackage and loaded into the QGIS project.
+* **Geometry type:** none (table, long format).
+* **Responsible modules:** `traffic/skims.py` (`custos_equilibrio`, `calcular_skims`) and `traffic/outputs.py` (`skims_to_layer`).
+* **Rows:** all ordered origin–destination pairs among the $n$ zones, **without the diagonal** (`origem == destino` is omitted), totalling $n \cdot (n - 1)$ rows.
+
+| Field | Type | Unit | Description |
+|---|---|---|---|
+| `origem` | Integer (`Int` / `Integer64`) or Text (`String`) | - | Origin zone identifier. `Int` when all ids fit in 32-bit integers, `Integer64` when any integer exceeds 32 bits, and `String` for text or mixed ids. |
+| `destino` | Integer (`Int` / `Integer64`) or Text (`String`) | - | Destination zone identifier (same type as `origem`). |
+| `tempo_h` | Decimal (`Double`) | h | Total travel time along the shortest path between `origem` and `destino`, evaluated on the final arc costs. `NULL` when the pair is unreachable. |
+| `tempo_livre_h` | Decimal (`Double`) | h | Free-flow travel time accumulated along the same shortest path ($\sum t_0 / 60$). `NULL` when the pair is unreachable. |
+| `dist_km` | Decimal (`Double`) | km | Distance travelled along the same shortest path ($\sum \text{length} / 1000$), **including the origin and destination centroid connectors**. `NULL` when the pair is unreachable. |
+| `alcancavel` | Integer (`Int`) | 0/1 | Reachability flag: `1` if a path exists in the graph between `origem` and `destino`; `0` if the pair is unreachable (disconnected network or zone without a connector). |
+
+### Calculation rules
+
+* **Unreachable pairs:** written with `NULL` in `tempo_h`, `tempo_livre_h`, and `dist_km`, and `alcancavel = 0`.
+* **Diagonal omitted:** self-pairs (`origem == destino`) are not written to the table.
+* **Connectors included in distance and times:** the shortest path is computed between the virtual centroid nodes, so `dist_km` (as well as `tempo_h` and `tempo_livre_h`) includes the length of the origin and destination connectors.
+* **Arc costs:** for equilibrium methods (**MSA**, **FW**, **CFW**, and **BFW**), `tempo_h` uses the **BPR function evaluated on the final assigned flows** (total PCE flows in multiclass mode) with the per-arc resolved $\alpha$ and $\beta$ parameters; for **AoN** (*All-or-Nothing*), capacity does not feed back into cost and the arc cost is **free-flow time ($t_0$)**, so `tempo_h = tempo_livre_h`.
+* **Design hour with a `veh/day` matrix (factor $K$):** when the OD matrix is given in `veh/day (AADT)`, demand is multiplied by factor $K$ before assignment; the final flows and congested skim times (`tempo_h`) therefore represent the **design hour (peak hour)**.

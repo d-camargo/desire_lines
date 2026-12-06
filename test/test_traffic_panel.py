@@ -4122,6 +4122,225 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertIn('cen_prop', self.dialog.last_message[1])
         self.assertIsNone(self.dialog.last_scenario_layout)
 
+    # --- Skim matrices (D3, D4) ----------------------------------------
+
+    def _run_assignment_for_skim(self, skim_checked=False, extra_zone=None,
+                                 scenario_name='', method_index=4):
+        """Roda run_assignment para testar gravação de <table>_skim (D3, D4).
+
+        ``extra_zone`` pode ser ``None`` (2 zonas conectadas), ``'connected'``
+        (3ª zona na mesma componente) ou ``'disconnected'`` (3ª zona ancorada
+        numa componente desconexa da rede).
+        """
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+
+        lines = [
+            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
+            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
+        ]
+        cent_specs = [
+            (1, (700000.0, 4830005.0)),
+            (2, (700100.0, 4830050.0)),
+        ]
+        if extra_zone == 'connected':
+            cent_specs.append((3, (700100.0, 4830095.0)))
+        elif extra_zone == 'disconnected':
+            lines.append([(701000.0, 4830000.0), (701100.0, 4830000.0)])
+            cent_specs.append((3, (701000.0, 4830005.0)))
+
+        road_layer = self._line_layer('EPSG:32614', lines)
+        cent_layer = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
+        c_feats = []
+        for zid, (x, y) in cent_specs:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+
+        matrix_layer = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double',
+            'od', 'memory')
+        m_feat = QgsFeature(matrix_layer.fields())
+        m_feat.setAttribute('origem', 1)
+        m_feat.setAttribute('destino', 2)
+        m_feat.setAttribute('fluxo', 100.0)
+        matrix_layer.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        self.dialog.taNetFromLayer.setChecked(True)
+        self.dialog.taNetworkCombo.setLayer(road_layer)
+        self.dialog.taCentroidsCombo.setLayer(cent_layer)
+        self.dialog.taZoneIdField.setField('zone_id')
+        self.dialog.taMatrixCombo.setLayer(matrix_layer)
+        self.dialog.taOriginField.setField('origem')
+        self.dialog.taDestField.setField('destino')
+        self.dialog.taValueField.setField('fluxo')
+        self.dialog.taMethod.setCurrentIndex(method_index)
+        self.dialog.taScenarioName.setText(scenario_name)
+        self.dialog.taSkimCheck.setChecked(skim_checked)
+
+        published = []
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published.append((table, layer))
+            return layer
+
+        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for _t, lyr in published]))
+
+        captured = {}
+        real_prepare = self.dialog._prepare_assignment
+
+        def _spy_prepare(*args, **kwargs):
+            res = real_prepare(*args, **kwargs)
+            if res is not None:
+                captured['zone_node'] = res[2]
+            return res
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch.object(self.dialog, '_prepare_assignment', side_effect=_spy_prepare):
+            self.dialog.run_assignment()
+
+        return published, captured.get('zone_node', {})
+
+    def test_skim_check_off_publishes_no_skim_layer(self):
+        """(a) taSkimCheck começa desligado e, desligado, não cria camada _skim (D3, D4)."""
+        self.assertTrue(self.dialog.taAssignGroup.isAncestorOf(self.dialog.taSkimCheck))
+        self.assertFalse(self.dialog.taSkimCheck.isChecked())
+
+        published, _zn = self._run_assignment_for_skim(skim_checked=False)
+        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
+        self.assertEqual(len(published), 1)
+        self.assertFalse(any(t.endswith('_skim') for t, _l in published))
+        self.assertNotIn('_skim', self.dialog.last_message[1])
+
+    def test_skim_check_on_publishes_skim_layer_and_message_note(self):
+        """(b) taSkimCheck ligado publica <table>_skim com n*(n-1) linhas e nota na mensagem (D4)."""
+        published, zone_node = self._run_assignment_for_skim(
+            skim_checked=True, extra_zone='connected', scenario_name='Base')
+        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
+        self.assertEqual(len(published), 2)
+        assign_table, assign_layer = published[0]
+        skim_table, skim_layer = published[1]
+        self.assertEqual(assign_table, 'alocacao_bfw_base')
+        self.assertEqual(skim_table, 'alocacao_bfw_base_skim')
+        self.assertEqual(skim_layer.name(), 'alocacao_bfw_base_skim')
+        self.assertFalse(skim_layer.isSpatial())
+        n = len(zone_node)
+        self.assertEqual(n, 3)
+        self.assertEqual(skim_layer.featureCount(), n * (n - 1))
+        self.assertEqual(
+            [f.name() for f in skim_layer.fields()],
+            ['origem', 'destino', 'tempo_h', 'tempo_livre_h', 'dist_km', 'alcancavel'],
+        )
+        self.assertEqual(self.dialog.taCalibAssignCombo.currentLayer(), assign_layer)
+        msg = self.dialog.last_message[1]
+        self.assertIn('alocacao_bfw_base_skim', msg)
+        self.assertIn('6 pairs', msg)
+
+    def test_skim_check_on_multiclass_publishes_skim_layer(self):
+        """(b) Multiclasse com taSkimCheck ligado também publica <table>_skim e nota (D4)."""
+        from qgis.core import QgsProject
+
+        self._multiclass_setup()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taMethod.setCurrentIndex(4)
+        d.taClassPnt.click()
+        d.taSkimCheck.setChecked(True)
+
+        published = []
+
+        def _mock_write(layer, table):
+            QgsProject.instance().addMapLayer(layer)
+            published.append((table, layer))
+            return layer
+
+        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: QgsProject.instance().removeMapLayers(
+            [lyr.id() for _t, lyr in published]))
+
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri'):
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual(len(published), 2)
+        skim_table, skim_layer = published[1]
+        self.assertEqual(skim_table, 'alocacao_bfw_skim')
+        self.assertEqual(skim_layer.featureCount(), 2)  # 2 * (2 - 1)
+        self.assertIn('alocacao_bfw_skim', d.last_message[1])
+        self.assertIn('2 pairs', d.last_message[1])
+        for feat in skim_layer.getFeatures():
+            self.assertEqual(feat['alcancavel'], 1)
+            self.assertGreaterEqual(feat['tempo_h'], feat['tempo_livre_h'])
+            self.assertGreater(feat['tempo_h'], 0.0)
+
+    def test_skim_layer_reread_by_read_od_pairs_preserves_values_and_counts_unreachable(self):
+        """(c) Releitura da camada _skim por read_od_pairs devolve alcançáveis e conta inalcançáveis em unmatched (D4)."""
+        from qgis.core import NULL
+
+        published, zone_node = self._run_assignment_for_skim(
+            skim_checked=True, extra_zone='disconnected')
+        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
+        self.assertEqual(len(published), 2)
+        skim_table, skim_layer = published[1]
+        self.assertTrue(skim_table.endswith('_skim'))
+        self.assertEqual(len(zone_node), 3)
+        self.assertEqual(skim_layer.featureCount(), 6)  # 3 * (3 - 1)
+        self.assertIn('6 pairs, 4 unreachable', self.dialog.last_message[1])
+
+        feats = list(skim_layer.getFeatures())
+        reachable_expected = {}
+        unreachable_count = 0
+        for feat in feats:
+            if feat['alcancavel'] == 1:
+                o, d = feat['origem'], feat['destino']
+                reachable_expected[(zone_node[o], zone_node[d])] = float(feat['tempo_h'])
+            else:
+                self.assertEqual(feat['alcancavel'], 0)
+                self.assertEqual(feat['tempo_h'], NULL)
+                unreachable_count += 1
+        self.assertEqual(len(reachable_expected), 2)
+        self.assertEqual(unreachable_count, 4)
+
+        od_pairs, unmatched = self.dialog.read_od_pairs(
+            feats, zone_node,
+            origin_field='origem', dest_field='destino', value_field='tempo_h')
+
+        self.assertEqual(unmatched, unreachable_count)
+        self.assertEqual(len(od_pairs), len(reachable_expected))
+        for u, v, val in od_pairs:
+            self.assertGreater(val, 0.0)
+            self.assertIn((u, v), reachable_expected)
+            self.assertAlmostEqual(val, reachable_expected[(u, v)], places=12)
+
+    def test_skim_error_falls_into_run_assignment_except_as_critical(self):
+        """Erro no cálculo do skim cai no except de run_assignment e gera mensagem critical (D4)."""
+        with patch('desire_lines.traffic_panel.skims.calcular_skims',
+                   side_effect=RuntimeError('boom skim')):
+            self._run_assignment_for_skim(skim_checked=True)
+        self.assertEqual(self.dialog.last_message[0], 'critical')
+        self.assertIn('boom skim', self.dialog.last_message[1])
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(TrafficAssignmentPanelTest)

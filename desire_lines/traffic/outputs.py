@@ -785,6 +785,70 @@ def apply_los_change_style(layer, rotulos=None):
     layer.triggerRepaint()
 
 
+def skims_to_layer(linhas, layer_name='skims'):
+    """Materializa a matriz longa de skims numa tabela sem geometria em memória (D2).
+
+    Campos: ``origem`` e ``destino`` (``int`` quando todos os ids são inteiros
+    em 32 bits, ``int64`` quando algum id inteiro excede 32 bits e ``string``
+    quando há texto ou mistura), ``tempo_h`` (``double``), ``tempo_livre_h``
+    (``double``), ``dist_km`` (``double``) e ``alcancavel`` (``int``). Linhas
+    inalcançáveis gravam ``NULL`` nos três campos ``double`` e ``0`` em
+    ``alcancavel``.
+
+    Args:
+        linhas (iterable[tuple]): Linhas de ``skims.calcular_skims`` no formato
+            ``(origem, destino, tempo_h, tempo_livre_h, dist_km, alcancavel)``.
+        layer_name (str): Nome da camada (padrão ``'skims'``).
+
+    Returns:
+        QgsVectorLayer: Tabela em memória sem geometria com todas as linhas.
+    """
+    if not layer_name:
+        layer_name = 'skims'
+
+    linhas_list = list(linhas or [])
+    ids = [v for o, d, _th, _tlh, _dk, _alc in linhas_list for v in (o, d)]
+    if ids and all(_is_integer_id(v) for v in ids):
+        grande = any(int(v) < -2147483648 or int(v) > 2147483647 for v in ids)
+        tipo_id = 'int64' if grande else 'int'
+    else:
+        tipo_id = 'string'
+
+    layer = QgsVectorLayer('None', layer_name, 'memory')
+    provider = layer.dataProvider()
+    provider.addAttributes([
+        _create_field('origem', tipo_id),
+        _create_field('destino', tipo_id),
+        _create_field('tempo_h', 'double'),
+        _create_field('tempo_livre_h', 'double'),
+        _create_field('dist_km', 'double'),
+        _create_field('alcancavel', 'int'),
+    ])
+    layer.updateFields()
+
+    eh_int = tipo_id in ('int', 'int64')
+    layer_fields = layer.fields()
+    lote = []
+    for o, d, tempo_h, tempo_livre_h, dist_km, alcancavel in linhas_list:
+        feat = QgsFeature(layer_fields)
+        feat.setAttributes([
+            int(o) if eh_int else (None if (o is None or o == NULL) else str(o)),
+            int(d) if eh_int else (None if (d is None or d == NULL) else str(d)),
+            None if (tempo_h is None or tempo_h == NULL) else float(tempo_h),
+            None if (tempo_livre_h is None or tempo_livre_h == NULL) else float(tempo_livre_h),
+            None if (dist_km is None or dist_km == NULL) else float(dist_km),
+            0 if (alcancavel is None or alcancavel == NULL) else int(alcancavel),
+        ])
+        lote.append(feat)
+        if len(lote) >= 20000:
+            provider.addFeatures(lote)
+            lote = []
+    if lote:
+        provider.addFeatures(lote)
+    layer.updateExtents()
+    return layer
+
+
 __all__ = [
     'flows_to_layer',
     'apply_vc_style',
@@ -801,4 +865,5 @@ __all__ = [
     'comparacao_to_layer',
     'apply_delta_style',
     'apply_los_change_style',
+    'skims_to_layer',
 ]

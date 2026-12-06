@@ -319,3 +319,31 @@ Uma camada de pontos por linha da tabela *Contagens por classe*, com os **mesmos
 * `contagem`: a contagem daquele campo.
 * `modelado`: volume da observação após o ODME (soma das classes da linha nos arcos do posto, nos dois sentidos) × fator.
 * Postos sem trecho aparecem com `faixa = 'sem_link'`, `geh` nulo e `modelado` 0.
+
+---
+
+## 9. Tabela de skims (Aba 4)
+
+Gerada junto com a alocação quando a opção **Exportar skims (tempo e distância entre zonas)** (*Save skim matrix (time and distance)*) está marcada na aba **Alocação** (funciona tanto em classe única quanto em alocação multiclasse). Ver o [guia](../guias/alocacao-rodovias.md#matriz-de-skims-tempo-e-distancia-entre-zonas).
+
+* **Nome padrão da tabela:** `<tabela>_skim`, onde `<tabela>` é o nome da camada de alocação gerada (ex.: `alocacao_bfw_skim`, `alocacao_aon_skim`, ou `alocacao_bfw_<cenario>_skim` quando há nome de cenário), gravada no GeoPackage compartilhado de saída e carregada no projeto QGIS.
+* **Tipo de Geometria:** nenhuma (tabela, formato longo).
+* **Módulos responsáveis:** `traffic/skims.py` (`custos_equilibrio`, `calcular_skims`) e `traffic/outputs.py` (`skims_to_layer`).
+* **Linhas:** todos os pares ordenados origem–destino entre as $n$ zonas, **sem a diagonal** (`origem == destino` fica de fora), totalizando $n \cdot (n - 1)$ linhas.
+
+| Campo | Tipo | Unidade | Descrição |
+|---|---|---|---|
+| `origem` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de origem. É `Int` quando todos os ids são inteiros em 32 bits, `Integer64` quando algum inteiro excede 32 bits e `String` quando há ids em texto ou mistos. |
+| `destino` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de destino (mesma tipagem de `origem`). |
+| `tempo_h` | Decimal (`Double`) | h | Tempo total de viagem no caminho mínimo entre `origem` e `destino`, avaliado sobre os custos finais por arco. `NULL` quando o par é inalcançável. |
+| `tempo_livre_h` | Decimal (`Double`) | h | Tempo em fluxo livre acumulado ao longo do mesmo caminho mínimo ($\sum t_0 / 60$). `NULL` quando o par é inalcançável. |
+| `dist_km` | Decimal (`Double`) | km | Distância percorrida ao longo do mesmo caminho mínimo ($\sum \text{comprimento} / 1000$), **incluindo os conectores de centroide** na origem e no destino. `NULL` quando o par é inalcançável. |
+| `alcancavel` | Inteiro (`Int`) | 0/1 | Indicador de alcançabilidade: `1` se existe caminho no grafo entre `origem` e `destino`; `0` se o par é inalcançável (rede desconexa ou zona sem conector). |
+
+### Regras de cálculo
+
+* **Pares inalcançáveis:** recebem `NULL` em `tempo_h`, `tempo_livre_h` e `dist_km`, e `alcancavel = 0`.
+* **Diagonal ausente:** autopares (`origem == destino`) não são gravados na tabela.
+* **Conectores incluídos na distância e nos tempos:** o caminho mínimo é calculado entre os nós virtuais dos centroides, de modo que `dist_km` (assim como `tempo_h` e `tempo_livre_h`) inclui a extensão dos conectores de saída e chegada.
+* **Custos por arco:** nos métodos de equilíbrio (**MSA**, **FW**, **CFW** e **BFW**), `tempo_h` usa os custos da **função BPR avaliada nos fluxos finais** da alocação (fluxos totais em UCP no modo multiclasse), com os parâmetros $\alpha$ e $\beta$ resolvidos por arco; no **AoN** (*All-or-Nothing*), não há realimentação de capacidade e o custo é o **tempo em fluxo livre ($t_0$)**, portanto `tempo_h = tempo_livre_h`.
+* **Hora de projeto com matriz em `veíc/dia` (fator $K$):** quando a matriz OD é informada em `veíc/dia (VMDa)`, a demanda é multiplicada pelo fator $K$ antes da alocação; os fluxos finais e os tempos congestionados (`tempo_h`) dos skims correspondem, portanto, à **hora de projeto (hora de pico)**.
