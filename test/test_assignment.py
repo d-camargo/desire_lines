@@ -533,5 +533,103 @@ class TestConjugadoBiconjugado(unittest.TestCase):
         self.assertGreater(hist[2]['passo'], 0.0)
 
 
+def _rede_rotas_concorrentes():
+    """Duas rotas concorrentes O→A→D e O→B→D, mais um par O→A que só usa a primeira."""
+    nO, nA, nB, nD = (0.0, 0.0), (5.0, 5.0), (5.0, -5.0), (10.0, 0.0)
+
+    def arco(i, u, v, t0, cap):
+        return Arc("a%d" % i, "L%d" % i, u, v, 10.0, t0, cap, "rodoviario", {}, {}, [])
+
+    arcs = [
+        arco(1, nO, nA, 10.0, 1000.0),
+        arco(2, nA, nD, 12.0, 1200.0),
+        arco(3, nO, nB, 15.0, 1500.0),
+        arco(4, nB, nD, 14.0, 1100.0),
+    ]
+    return build_graph(arcs), [(nO, nD, 3000.0), (nO, nA, 600.0)]
+
+
+class TestRegistroPesos(unittest.TestCase):
+    """`registro` (D2 da issue #6): fluxos = Σ pesos·AoN(custos), com Σ pesos == 1."""
+
+    def _confere(self, metodo, **kw):
+        graph, od = _rede_rotas_concorrentes()
+        registro = {}
+        flows, hist, _ = assign(graph, od_pairs=od, method=metodo, registro=registro, **kw)
+        pesos = registro['pesos']
+        custos = registro['custos']
+        self.assertEqual(len(pesos), len(custos))
+        self.assertAlmostEqual(sum(pesos), 1.0, delta=1e-9)
+        for c in custos:
+            self.assertEqual(len(c), len(graph.arcs))
+        recomposto = [0.0] * len(graph.arcs)
+        for w, c in zip(pesos, custos):
+            carga, _ = aon_load(graph, custos=c, od_pairs=od)
+            for i, val in enumerate(carga):
+                recomposto[i] += w * val
+        for f, r in zip(flows, recomposto):
+            self.assertAlmostEqual(f, r, delta=1e-9 * max(abs(f), 1.0))
+
+        # Sem registro, fluxos idênticos aos da chamada com registro
+        graph2, od2 = _rede_rotas_concorrentes()
+        flows_sem, hist_sem, _ = assign(graph2, od_pairs=od2, method=metodo, **kw)
+        self.assertEqual(flows_sem, flows)
+        self.assertEqual(hist_sem, hist)
+        return flows, registro
+
+    def test_registro_aon(self):
+        flows, registro = self._confere('aon')
+        self.assertEqual(registro['pesos'], [1.0])
+
+    def test_registro_msa(self):
+        flows, registro = self._confere('msa', max_iter=12, gap_tol=1e-12)
+        self.assertEqual(len(registro['pesos']), 12)
+        # As duas rotas concorrentes recebem fluxo
+        self.assertGreater(flows[0], 600.0)
+        self.assertGreater(flows[2], 0.0)
+
+    def test_registro_fw(self):
+        self._confere('fw', max_iter=12, gap_tol=1e-12)
+
+    def test_registro_cfw(self):
+        self._confere('cfw', max_iter=12, gap_tol=1e-12)
+
+    def test_registro_bfw(self):
+        self._confere('bfw', max_iter=12, gap_tol=1e-12)
+
+    def test_registro_saida_pelo_gap_tem_peso_zero(self):
+        """A carga AoN da iteração que sai pelo gap entra com peso 0."""
+        for metodo in ('fw', 'cfw', 'bfw'):
+            flows, registro = self._confere(metodo, max_iter=50, gap_tol=0.05)
+            self.assertLess(len(registro['pesos']), 50)
+            self.assertEqual(registro['pesos'][-1], 0.0)
+
+    def test_registro_com_reinicio_bfw(self):
+        """O reinício (λ == 0 na direção conjugada) mantém a recomposição exata."""
+        real = assignment_mod._line_search_fw
+        chamadas = []
+
+        def falsa(*args, **kwargs):
+            chamadas.append(1)
+            if len(chamadas) == 2:
+                return 0.0
+            return real(*args, **kwargs)
+
+        with mock.patch.object(assignment_mod, '_line_search_fw', falsa):
+            graph, od = _rede_rotas_concorrentes()
+            registro = {}
+            flows, hist, _ = assign_bfw(graph, od_pairs=od, max_iter=8, gap_tol=1e-12,
+                                        registro=registro)
+        self.assertEqual(hist[2]['direcao'], 'fw')
+        self.assertAlmostEqual(sum(registro['pesos']), 1.0, delta=1e-9)
+        recomposto = [0.0] * len(flows)
+        for w, c in zip(registro['pesos'], registro['custos']):
+            carga, _ = aon_load(graph, custos=c, od_pairs=od)
+            for i, val in enumerate(carga):
+                recomposto[i] += w * val
+        for f, r in zip(flows, recomposto):
+            self.assertAlmostEqual(f, r, delta=1e-9 * max(abs(f), 1.0))
+
+
 if __name__ == '__main__':
     unittest.main()

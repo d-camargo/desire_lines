@@ -347,3 +347,53 @@ Gerada junto com a alocação quando a opção **Exportar skims (tempo e distân
 * **Conectores incluídos na distância e nos tempos:** o caminho mínimo é calculado entre os nós virtuais dos centroides, de modo que `dist_km` (assim como `tempo_h` e `tempo_livre_h`) inclui a extensão dos conectores de saída e chegada.
 * **Custos por arco:** nos métodos de equilíbrio (**MSA**, **FW**, **CFW** e **BFW**), `tempo_h` usa os custos da **função BPR avaliada nos fluxos finais** da alocação (fluxos totais em UCP no modo multiclasse), com os parâmetros $\alpha$ e $\beta$ resolvidos por arco; no **AoN** (*All-or-Nothing*), não há realimentação de capacidade e o custo é o **tempo em fluxo livre ($t_0$)**, portanto `tempo_h = tempo_livre_h`.
 * **Hora de projeto com matriz em `veíc/dia` (fator $K$):** quando a matriz OD é informada em `veíc/dia (VMDa)`, a demanda é multiplicada pelo fator $K$ antes da alocação; os fluxos finais e os tempos congestionados (`tempo_h`) dos skims correspondem, portanto, à **hora de projeto (hora de pico)**.
+
+---
+
+## 10. Análise select link (Aba 4)
+
+Gerada pelo botão **Análise select-link** (*Select link analysis*) na aba **Alocação** (funciona tanto em classe única quanto em alocação multiclasse). Ver o [guia](../guias/alocacao-rodovias.md#analise-select-link).
+
+A execução grava três camadas no GeoPackage compartilhado de saída e as carrega no projeto QGIS, usando o prefixo `<base>` derivado do nome da *Camada de alocação* (padronizado em minúsculas, sem acentos, com `_` e até 50 caracteres; se ausente, `alocacao_<método>` ou `alocacao_<método>_<cenário>`), por exemplo `alocacao_bfw_sl`, `alocacao_bfw_sl_matriz` e `alocacao_bfw_sl_desejo`.
+
+* **Módulos responsáveis:** `traffic/selectlink.py` (`analisar`), `traffic/outputs.py` (`select_link_to_layer`, `select_link_matrix_to_layer`, `desire_lines_to_layer`) e `ui_common.py` (`apply_desire_lines_style`).
+
+### Camada `<base>_sl`
+
+* **Tipo de Geometria:** Linha (`LineString`), no CRS métrico da alocação. Conectores de centroide são omitidos.
+* **Feições:** todos os arcos rodoviários direcionados da malha alocada.
+
+| Campo | Tipo | Unidade | Descrição |
+|---|---|---|---|
+| `arc_id` | Texto (`String`) | - | Identificador único do arco direcionado no grafo (ex.: `('link101', 'fw')`). |
+| `link_id` | Inteiro (`Integer64`) ou Texto (`String`) | - | Identificador do link original da malha rodoviária (`Integer64` quando todos os ids publicados são numéricos; `String` caso contrário). |
+| `sentido` | Texto (`String`) | - | Sentido do arco: `fw` (mesma orientação da geometria) ou `bw` (inverso). |
+| `comp_m` | Decimal (`Double`) | m | Comprimento real do trecho viário em metros. |
+| `escopo` | Texto (`String`) | - | Classificação do escopo territorial: `rodoviario` ou `urbano`. |
+| `volume_sl` | Decimal (`Double`) | veíc/h ou UCP/h | Volume no arco pertencente às viagens que atravessam ao menos um arco selecionado (`veíc/h` em classe única; `UCP/h` total em multiclasse; hora de projeto quando a matriz é `veíc/dia` com fator $K$). |
+| `volume_total` | Decimal (`Double`) | veíc/h ou UCP/h | Volume total alocado no arco (`veíc/h` em classe única; `UCP/h` total em multiclasse). |
+| `pct_sl` | Decimal (`Double`) | % | Participação percentual do fluxo select-link sobre o volume total do arco (`100 × volume_sl / volume_total`). `NULL` quando `volume_total <= 0`. |
+| `selecionado` | Inteiro (`Int`) | 0/1 | Indicador de seleção: `1` se o arco faz parte do conjunto selecionado; `0` caso contrário. |
+| `vol_sl_<classe>` *(multiclasse)* | Decimal (`Double`) | veíc/h | Presente apenas em alocação multiclasse: uma coluna por classe (na ordem da tabela *Classes de demanda*, com o mesmo *slug* de `vol_<classe>`, ex.: `vol_sl_matriz_l`, `vol_sl_matriz_p_i`) contendo o volume select-link da classe em veículos. |
+
+### Tabela `<base>_sl_matriz`
+
+* **Tipo de Geometria:** nenhuma (tabela, formato longo).
+* **Linhas:** apenas os pares ordenados `(origem, destino)` com `demanda > 0` cujas viagens atravessam ao menos um arco selecionado, ordenados por `(origem, destino)`. Com múltiplos arcos selecionados (inclusive em série na mesma rota), cada viagem é contada no máximo uma vez por iteração (sem contagem dupla).
+
+| Campo | Tipo | Unidade | Descrição |
+|---|---|---|---|
+| `origem` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de origem (`Int` para inteiros em 32 bits, `Integer64` se algum inteiro excede 32 bits e `String` para ids em texto ou mistos). |
+| `destino` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de destino (mesma tipagem de `origem`). |
+| `demanda` | Decimal (`Double`) | veíc/h ou UCP/h | Parcela da demanda do par OD que atravessa ao menos um arco selecionado (`veíc/h` em classe única; `UCP/h` total em multiclasse; hora de projeto quando a matriz é `veíc/dia` com fator $K$). |
+
+### Camada `<base>_sl_desejo`
+
+* **Tipo de Geometria:** Linha (`LineString`), no CRS métrico da alocação — reta conectando o centroide da zona de origem ao centroide da zona de destino para cada par de `<base>_sl_matriz` (pares cuja origem ou destino não possuam centroide válido são omitidos).
+* **Simbologia:** estilizada automaticamente com renderizador graduado por largura de traço (`QgsGraduatedSymbolRenderer`, `GraduatedSize`, de `0,2` a `3,0 mm`) em **5 classes** por Quebras Naturais (*Jenks*) sobre o campo `demanda` (quando a camada possui feições).
+
+| Campo | Tipo | Unidade | Descrição |
+|---|---|---|---|
+| `origem` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de origem (mesma tipagem de `<base>_sl_matriz`). |
+| `destino` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de destino (mesma tipagem de `origem`). |
+| `demanda` | Decimal (`Double`) | veíc/h ou UCP/h | Demanda select-link do par OD (mesmo valor e unidade de `<base>_sl_matriz`). |

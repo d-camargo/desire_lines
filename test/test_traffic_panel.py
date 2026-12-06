@@ -4341,6 +4341,305 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(self.dialog.last_message[0], 'critical')
         self.assertIn('boom skim', self.dialog.last_message[1])
 
+    # --- Select link analysis (D4, D5) ---------------------------------
+
+    def _setup_select_link(self, scenario_name='Base', method_index=4):
+        """Prepara rede, centróides, matriz e camada de alocação para testes de select-link."""
+        published, zone_node = self._run_assignment_for_skim(
+            skim_checked=False, scenario_name=scenario_name,
+            method_index=method_index,
+        )
+        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
+        assign_table, assign_layer = published[0]
+        self.assertEqual(self.dialog.taCalibAssignCombo.currentLayer(), assign_layer)
+        return assign_table, assign_layer, zone_node
+
+    def test_select_link_button_placement_and_enablement(self):
+        """taSelectLinkButton fica na aba Alocação e habilita com rede + matriz + camada de alocação (D4)."""
+        from qgis.core import QgsProject, QgsVectorLayer
+
+        d = self.dialog
+        assign_page = d.taTabs.widget(2)
+        self.assertTrue(assign_page.isAncestorOf(d.taSelectLinkButton))
+        self.assertGreaterEqual(d.taAssignButtonsLayout.indexOf(d.taSelectLinkButton), 0)
+        self.assertFalse(d.taSelectLinkButton.isEnabled())
+
+        road = self._line_layer(
+            'EPSG:32614',
+            [[(700000.0, 4830000.0), (700100.0, 4830000.0)]],
+        )
+        cents = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int', 'cents_sl', 'memory')
+        matrix = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double',
+            'od_sl', 'memory')
+        aloc = self._line_layer(
+            'EPSG:32614',
+            [[(700000.0, 4830000.0), (700100.0, 4830000.0)]],
+        )
+        project = QgsProject.instance()
+        project.addMapLayers([road, cents, matrix, aloc])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road.id(), cents.id(), matrix.id(), aloc.id()]))
+
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road)
+        d.taCentroidsCombo.setLayer(cents)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('fluxo')
+        d.taCalibAssignCombo.setLayer(None)
+        d._update_traffic_tab_state()
+
+        self.assertTrue(d.taRunAssign.isEnabled())
+        self.assertFalse(d.taSelectLinkButton.isEnabled())
+
+        d.taCalibAssignCombo.setLayer(aloc)
+        self.assertTrue(d.taSelectLinkButton.isEnabled())
+
+        d.taCalibAssignCombo.setLayer(None)
+        self.assertFalse(d.taSelectLinkButton.isEnabled())
+
+        d.taCalibAssignCombo.setLayer(aloc)
+        d.taNetworkCombo.setLayer(None)
+        self.assertFalse(d.taSelectLinkButton.isEnabled())
+
+        d.taNetworkCombo.setLayer(road)
+        d.taMatrixCombo.setLayer(None)
+        self.assertFalse(d.taSelectLinkButton.isEnabled())
+
+    def test_select_link_without_selection_warns_and_writes_nothing(self):
+        """Sem arco nem posto selecionado, avisa na barra e não grava nada (D4/D5)."""
+        _table, assign_layer, _zn = self._setup_select_link()
+        assign_layer.removeSelection()
+
+        write_mock = MagicMock()
+        self.dialog._write_layer_to_gpkg = write_mock
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_select_link()
+
+        self.assertEqual(self.dialog.last_message[0], 'warning')
+        write_mock.assert_not_called()
+
+    def test_select_link_with_selected_arc_writes_three_sl_tables_and_reports(self):
+        """Com arco selecionado, grava <base>_sl, <base>_sl_matriz e <base>_sl_desejo e reporta (D4/D5)."""
+        from qgis.core import QgsGraduatedSymbolRenderer, QgsProject
+
+        assign_table, assign_layer, _zn = self._setup_select_link(
+            scenario_name='Base', method_index=4)
+        self.assertEqual(assign_table, 'alocacao_bfw_base')
+
+        # Seleciona um arco com fluxo positivo na camada de alocação
+        chosen = next(f for f in assign_layer.getFeatures() if (f['volume'] or 0.0) > 0.0)
+        assign_layer.selectByIds([chosen.id()])
+
+        project = QgsProject.instance()
+        published = []
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published.append((table, layer))
+            return layer
+
+        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for _t, lyr in published]))
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_select_link()
+
+        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
+        self.assertEqual(len(published), 3)
+        names = [t for t, _l in published]
+        self.assertEqual(
+            names,
+            [
+                'alocacao_bfw_base_sl',
+                'alocacao_bfw_base_sl_matriz',
+                'alocacao_bfw_base_sl_desejo',
+            ],
+        )
+        for name in names:
+            self.assertTrue(name.startswith('alocacao_bfw_base_sl'))
+
+        sl_arcs, sl_matrix, sl_desire = [l for _t, l in published]
+
+        # Camada de arcos: exatamente 1 arco selecionado com volume_sl == 100 e pct_sl == 100
+        # (estilizada com espessura graduada em volume_sl, D5)
+        self.assertTrue(sl_arcs.isSpatial())
+        sel_feats = [f for f in sl_arcs.getFeatures() if f['selecionado'] == 1]
+        self.assertEqual(len(sel_feats), 1)
+        self.assertEqual(sel_feats[0]['arc_id'], chosen['arc_id'])
+        self.assertAlmostEqual(sel_feats[0]['volume_sl'], 100.0, places=5)
+        self.assertAlmostEqual(sel_feats[0]['pct_sl'], 100.0, places=5)
+        self.assertIsInstance(sl_arcs.renderer(), QgsGraduatedSymbolRenderer)
+        self.assertEqual(sl_arcs.renderer().classAttribute(), 'volume_sl')
+
+        # Submatriz OD: nós convertidos para IDs de zona (1 -> 2, demanda 100)
+        self.assertFalse(sl_matrix.isSpatial())
+        self.assertEqual([f.name() for f in sl_matrix.fields()], ['origem', 'destino', 'demanda'])
+        mat_feats = list(sl_matrix.getFeatures())
+        self.assertEqual(len(mat_feats), 1)
+        self.assertEqual(mat_feats[0]['origem'], 1)
+        self.assertEqual(mat_feats[0]['destino'], 2)
+        self.assertAlmostEqual(mat_feats[0]['demanda'], 100.0, places=5)
+
+        # Linhas de desejo: 1 linha com estilo graduado aplicado
+        self.assertTrue(sl_desire.isSpatial())
+        desire_feats = list(sl_desire.getFeatures())
+        self.assertEqual(len(desire_feats), 1)
+        self.assertEqual(desire_feats[0]['origem'], 1)
+        self.assertEqual(desire_feats[0]['destino'], 2)
+        self.assertAlmostEqual(desire_feats[0]['demanda'], 100.0, places=5)
+        self.assertIsInstance(sl_desire.renderer(), QgsGraduatedSymbolRenderer)
+
+        # Mensagem na barra reporta pares, demanda e nomes das três camadas
+        msg = self.dialog.last_message[1]
+        self.assertIn('1 OD pair', msg)
+        self.assertIn('100.0', msg)
+        for name in names:
+            self.assertIn(name, msg)
+
+    def test_select_link_with_selected_post_uses_casar_postos_arc_ids(self):
+        """Com posto selecionado (e sem arco selecionado), usa os arc_ids de counts.casar_postos (D4/D5)."""
+        from qgis.core import QgsProject
+        from desire_lines.traffic import counts
+
+        assign_table, assign_layer, _zn = self._setup_select_link(
+            scenario_name='', method_index=4)
+        self.assertEqual(assign_table, 'alocacao_bfw')
+        assign_layer.removeSelection()
+
+        # Cria camada de postos com um posto sobre o primeiro trecho e outro distante (não selecionado)
+        posts_layer = self._create_posts_layer(
+            [
+                ('P1', (700050.0, 4830000.0), 100.0),
+                ('P2', (705000.0, 4835000.0), 50.0),
+            ],
+            crs_auth='EPSG:32614',
+        )
+        project = QgsProject.instance()
+        project.addMapLayers([posts_layer])
+        self.addCleanup(lambda: project.removeMapLayers([posts_layer.id()]))
+        self.dialog.taCountsCombo.setLayer(posts_layer)
+
+        # Seleciona apenas o posto P1
+        p1 = next(f for f in posts_layer.getFeatures() if f['posto_id'] == 'P1')
+        posts_layer.selectByIds([p1.id()])
+
+        published = []
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published.append((table, layer))
+            return layer
+
+        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for _t, lyr in published]))
+
+        captured_arc_ids = []
+        real_casar = counts.casar_postos
+
+        def _spy_casar(*args, **kwargs):
+            res, n_inv = real_casar(*args, **kwargs)
+            for r in res:
+                captured_arc_ids.extend(r.get('arc_ids') or [])
+            return res, n_inv
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic_panel.counts.casar_postos',
+                   side_effect=_spy_casar) as spy_casar:
+            self.dialog.run_select_link()
+
+        spy_casar.assert_called_once()
+        # Só o posto selecionado foi enviado ao casar_postos
+        self.assertEqual(spy_casar.call_args.kwargs['posts_layer'].featureCount(), 1)
+        self.assertTrue(captured_arc_ids)
+
+        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
+        self.assertEqual(
+            [t for t, _l in published],
+            ['alocacao_bfw_sl', 'alocacao_bfw_sl_matriz', 'alocacao_bfw_sl_desejo'],
+        )
+        sl_arcs, sl_matrix, sl_desire = [l for _t, l in published]
+        sel_ids = {f['arc_id'] for f in sl_arcs.getFeatures() if f['selecionado'] == 1}
+        self.assertEqual(sel_ids, set(captured_arc_ids))
+
+        mat_feats = list(sl_matrix.getFeatures())
+        self.assertEqual(len(mat_feats), 1)
+        self.assertEqual(mat_feats[0]['origem'], 1)
+        self.assertEqual(mat_feats[0]['destino'], 2)
+        self.assertAlmostEqual(mat_feats[0]['demanda'], 100.0, places=5)
+        self.assertEqual(sl_desire.featureCount(), 1)
+
+    def test_select_link_multiclass_writes_per_class_volumes(self):
+        """Select-link em modo multiclasse grava vol_sl_<classe> e reporta demanda em UCP (D4/D5)."""
+        from qgis.core import QgsProject
+
+        self._multiclass_setup()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taMethod.setCurrentIndex(4)
+        d.taClassPnt.click()
+
+        project = QgsProject.instance()
+        published_assign = []
+
+        def _mock_write_assign(layer, table):
+            project.addMapLayer(layer)
+            published_assign.append((table, layer))
+            return layer
+
+        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write_assign)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for _t, lyr in published_assign]))
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri'):
+            d.run_assignment()
+
+        assign_layer = published_assign[0][1]
+        chosen = next(f for f in assign_layer.getFeatures() if (f['volume_ucp'] or 0.0) > 0.0)
+        assign_layer.selectByIds([chosen.id()])
+
+        published_sl = []
+
+        def _mock_write_sl(layer, table):
+            project.addMapLayer(layer)
+            published_sl.append((table, layer))
+            return layer
+
+        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write_sl)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for _t, lyr in published_sl]))
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.run_select_link()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual(
+            [t for t, _l in published_sl],
+            ['alocacao_bfw_sl', 'alocacao_bfw_sl_matriz', 'alocacao_bfw_sl_desejo'],
+        )
+        sl_arcs = published_sl[0][1]
+        field_names = [f.name() for f in sl_arcs.fields()]
+        self.assertIn('vol_sl_matriz_l', field_names)
+        self.assertIn('vol_sl_matriz_p_i', field_names)
+        self.assertIn('vol_sl_matriz_p_ii', field_names)
+        self.assertIn('PCE', d.last_message[1])
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(TrafficAssignmentPanelTest)

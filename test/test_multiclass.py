@@ -4,7 +4,7 @@
 import gc
 import unittest
 
-from desire_lines.traffic.assignment import assign
+from desire_lines.traffic.assignment import aon_load, assign
 from desire_lines.traffic.graph import build_graph
 from desire_lines.traffic.multiclass import (
     PRESET_PNT,
@@ -179,6 +179,50 @@ class TestAonMulti(unittest.TestCase):
         g = build_graph([a, b])
         _f, st = aon_load_multi(g, None, [Classe('A', [((0, 0), (6, 5), 1.0)], 1.0, False)])
         self.assertEqual(st['unreachable'], 1)
+
+
+class TestRegistroMulticlasse(unittest.TestCase):
+    """`registro` (D2 da issue #6): por classe, fluxos = Σ pesos·AoN(custos, classe)."""
+
+    def _classes(self, pares):
+        o, d, f = pares[0]
+        return [Classe('L', [(o, d, f)], 1.0, False),
+                Classe('P', [(o, d, 0.4 * f)], 2.0, True)]
+
+    def _confere(self, metodo):
+        g, pares = _rede_tres_rotas()
+        classes = self._classes(pares)
+        registro = {}
+        tot, hist, st = assign_multiclasse(g, arcs=g.arcs, classes=classes, method=metodo,
+                                           max_iter=12, gap_tol=1e-12, registro=registro)
+        pesos, custos = registro['pesos'], registro['custos']
+        self.assertEqual(len(pesos), len(custos))
+        self.assertAlmostEqual(sum(pesos), 1.0, delta=1e-9)
+        for classe in classes:
+            recomposto = [0.0] * len(g.arcs)
+            for w, c in zip(pesos, custos):
+                carga, _ = aon_load(g, custos=c, od_pairs=classe.od_pairs)
+                for i, val in enumerate(carga):
+                    recomposto[i] += w * val
+            for f, r in zip(st['fluxos_classe'][classe.nome], recomposto):
+                self.assertAlmostEqual(f, r, delta=1e-9 * max(abs(f), 1.0))
+
+        # Sem registro, resultado idêntico
+        g2, pares2 = _rede_tres_rotas()
+        tot2, hist2, _ = assign_multiclasse(g2, arcs=g2.arcs, classes=self._classes(pares2),
+                                            method=metodo, max_iter=12, gap_tol=1e-12)
+        self.assertEqual(tot2, tot)
+        self.assertEqual(hist2, hist)
+        return registro
+
+    def test_registro(self):
+        for metodo in ('aon', 'msa', 'fw', 'cfw', 'bfw'):
+            with self.subTest(metodo=metodo):
+                registro = self._confere(metodo)
+                if metodo == 'aon':
+                    self.assertEqual(registro['pesos'], [1.0])
+                else:
+                    self.assertEqual(len(registro['pesos']), 12)
 
 
 class TestValidacoes(unittest.TestCase):

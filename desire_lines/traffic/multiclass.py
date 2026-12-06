@@ -29,7 +29,10 @@ from .assignment import (
     _bpr_coeffs,
     _bpr_derivative,
     _cfw_alpha,
+    _comb,
+    _grava_registro,
     _line_search_fw,
+    _unit,
     bpr_time,
 )
 
@@ -265,6 +268,7 @@ def assign_multiclasse(
     alpha=0.15,
     beta=4.0,
     progress=None,
+    registro=None,
 ):
     """Alocação multiclasse (AoN, MSA, FW, CFW ou BFW) com custo BPR em UCP.
 
@@ -286,6 +290,8 @@ def assign_multiclasse(
         alpha (float): alpha global do BPR.
         beta (float): beta global do BPR.
         progress (callable | None): `progress(iter, max_iter)`.
+        registro (dict | None): Ver `assignment.assign_aon` (D2). Os pesos valem
+            para todas as classes: fluxos_classe[nome] = Σ pesos·AoN(custos, classe).
 
     Returns:
         tuple: (fluxos_ucp_total, historico, stats)
@@ -309,10 +315,17 @@ def assign_multiclasse(
 
     x, last_stats = aon_load_multi(graph, t0_costs, classes, zone_node=zone_node)
     historico = [{'iter': 1, 'max_diff': 0.0, 'gap': None}]
+    if registro is not None:
+        reg_custos = [list(t0_costs)]
+        w_x = [1.0]
+        w_s = None
+        w_sp = None
     if callable(progress):
         progress(1, 1 if metodo == 'aon' else max_iter)
 
     if metodo == 'aon':
+        if registro is not None:
+            _grava_registro(registro, reg_custos, w_x)
         stats = _stats_finais(last_stats, classes, x, 'aon', historico)
         stats['iterations'] = 1
         stats['iteracoes'] = 1
@@ -333,6 +346,9 @@ def assign_multiclasse(
         ]
         y, last_stats = aon_load_multi(graph, times, classes, zone_node=zone_node)
         y_tot = _total_ucp(classes, y)
+        if registro is not None:
+            reg_custos.append(list(times))
+            w_y = _unit(len(reg_custos) - 1, len(reg_custos))
 
         sum_x_t = sum(x_tot[i] * times[i] for i in range(n))
         sum_y_t = sum(y_tot[i] * times[i] for i in range(n))
@@ -341,6 +357,8 @@ def assign_multiclasse(
         if metodo == 'msa':
             lam = 1.0 / float(k)
             x_next = _passo(classes, x, y, lam)
+            if registro is not None:
+                w_x = _comb((1.0 - lam, w_x), (lam, w_y))
             x_next_tot = _total_ucp(classes, x_next)
             max_diff = max((abs(x_next_tot[i] - x_tot[i]) for i in range(n)), default=0.0)
             historico.append({'iter': k, 'max_diff': max_diff, 'gap': gap})
@@ -362,12 +380,16 @@ def assign_multiclasse(
             direcao = 'fw'
             novo = y
             novo_tot = y_tot
+            if registro is not None:
+                w_novo = w_y
             lam = _line_search_fw(
                 x_tot, novo_tot, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30)
         else:
             if s is None:
                 direcao = 'fw'
                 novo = {c.nome: list(y[c.nome]) for c in classes}
+                if registro is not None:
+                    w_novo = w_y
             else:
                 s_tot = _total_ucp(classes, s)
                 h = [
@@ -380,10 +402,14 @@ def assign_multiclasse(
                     sp_tot = _total_ucp(classes, s_prev)
                     b0, b1, b2 = _bfw_coefs(x_tot, y_tot, s_tot, sp_tot, lam_prev, h)
                     novo = _combinar(classes, [(b0, y), (b1, s), (b2, s_prev)])
+                    if registro is not None:
+                        w_novo = _comb((b0, w_y), (b1, w_s), (b2, w_sp))
                 else:
                     direcao = 'cfw'
                     a = _cfw_alpha(x_tot, y_tot, s_tot, h)
                     novo = _combinar(classes, [(a, s), (1.0 - a, y)])
+                    if registro is not None:
+                        w_novo = _comb((a, w_s), (1.0 - a, w_y))
             novo_tot = _total_ucp(classes, novo)
             lam = _line_search_fw(
                 x_tot, novo_tot, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30)
@@ -396,6 +422,8 @@ def assign_multiclasse(
                     x_tot, novo_tot, t0_costs, capacities,
                     alphas=alphas, betas=betas, max_evals=30)
                 reinicio = True
+                if registro is not None:
+                    w_novo = w_y
 
         x_next = _passo(classes, x, novo, lam)
         x_next_tot = _total_ucp(classes, x_next)
@@ -409,10 +437,17 @@ def assign_multiclasse(
             so_cfw = reinicio
             lam_prev = lam
         x = x_next
+        if registro is not None:
+            w_x = _comb((1.0 - lam, w_x), (lam, w_novo))
+            if conjugado:
+                w_sp = w_s
+                w_s = w_novo
 
         if callable(progress):
             progress(k, max_iter)
 
+    if registro is not None:
+        _grava_registro(registro, reg_custos, w_x)
     stats = _stats_finais(last_stats, classes, x, metodo, historico)
     return _total_ucp(classes, x), historico, stats
 

@@ -17,6 +17,7 @@ from qgis.core import (
     QgsProject,
     QgsRectangle,
     QgsVectorLayer,
+    QgsWkbTypes,
 )
 from qgis.gui import (
     QgsCheckableComboBox,
@@ -43,6 +44,7 @@ try:
         odme,
         multiclass,
         skims,
+        selectlink,
     )
 except ImportError:
     import aon, scenario_layout, ui_common, od_matrix
@@ -61,6 +63,7 @@ except ImportError:
         odme,
         multiclass,
         skims,
+        selectlink,
     )
 
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
@@ -83,6 +86,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self._build_traffic_params_ui()
         self._build_class_ui()
         self._build_skim_ui()
+        self._build_select_link_ui()
         self._build_odme_counts_ui()
         # QGIS 4/Qt6 can emit layerChanged before currentLayer() reflects the
         # new layer (or not at all when the model auto-selects it): the same
@@ -99,6 +103,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taCountsCombo.currentIndexChanged.connect(self._traffic_counts_changed)
         self.taRunCapacity.clicked.connect(self.run_capacity)
         self.taRunAssign.clicked.connect(self.run_assignment)
+        self.taSelectLinkButton.clicked.connect(self.run_select_link)
         self.taRunCalibration.clicked.connect(self.run_calibration)
         self.taExportCalibratedOd.clicked.connect(self.export_calibrated_od)
         self.taRunOdme.clicked.connect(self.run_odme)
@@ -525,6 +530,17 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             'Writes the zone × zone skim table (<table>_skim) with congested '
             'time, free-flow time and distance to the output GeoPackage.'))
         self.taAssignGrid.addWidget(self.taSkimCheck, 10, 0, 1, 4)
+
+    def _build_select_link_ui(self):
+        """Create the Select link analysis button in the Assignment tab (D4)."""
+        self.taSelectLinkButton = QtWidgets.QPushButton(
+            self.tr('Select link analysis'))
+        self.taSelectLinkButton.setObjectName('taSelectLinkButton')
+        self.taSelectLinkButton.setToolTip(self.tr(
+            'Select one or more arcs on the assignment layer (or posts on the '
+            'count-posts layer) to decompose the traffic crossing them into '
+            'arc flows, OD submatrix and desire lines.'))
+        self.taAssignButtonsLayout.addWidget(self.taSelectLinkButton)
 
     def _class_field_combo(self, field=''):
         """New numeric field combo of a class row, pointed at the matrix layer."""
@@ -1189,6 +1205,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             and self.taZoneIdField.currentField()
         )
         self.taRunAssign.setEnabled(assign_ready)
+        self.taSelectLinkButton.setEnabled(bool(
+            assign_ready and self.taCalibAssignCombo.currentLayer()
+        ))
         counts_ready = bool(
             self.taCountsCombo.currentLayer()
             and self.taCountField.currentField()
@@ -2163,6 +2182,312 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             self.tr('{} done: {} pairs allocated over {} arcs — {}').format(
                 method.upper(), stats['allocated'], road_arcs, '; '.join(notes)),
             level='warning' if gap_not_reached else 'success')
+
+    @staticmethod
+    def _selected_posts_layer(posts_layer, selected_feats):
+        """Build a temporary Point memory layer holding only the selected posts."""
+        crs_auth = outputs._crs_authid(posts_layer.crs())
+        wkb_str = QgsWkbTypes.displayString(posts_layer.wkbType()) or 'Point'
+        if wkb_str == 'NoGeometry':
+            wkb_str = 'Point'
+        mem = QgsVectorLayer(f'{wkb_str}?crs={crs_auth}', 'selected_posts', 'memory')
+        provider = mem.dataProvider()
+        provider.addAttributes([outputs._create_field('_sl_cnt', 'double')])
+        mem.updateFields()
+        feats = []
+        mem_fields = mem.fields()
+        for src in selected_feats:
+            geom = src.geometry()
+            if geom is None or geom.isNull() or geom.isEmpty():
+                continue
+            feat = QgsFeature(mem_fields)
+            feat.setGeometry(geom)
+            feat.setAttributes([1.0])
+            feats.append(feat)
+        if feats:
+            provider.addFeatures(feats)
+            mem.updateExtents()
+        return mem
+
+    def run_select_link(self):
+        """"Select link analysis": decompose traffic crossing selected arcs or posts (D4/D5)."""
+        assign_layer = self.taCalibAssignCombo.currentLayer()
+        posts_layer = self.taCountsCombo.currentLayer()
+
+        selected_arcs_feats = (
+            list(assign_layer.selectedFeatures())
+            if assign_layer is not None else []
+        )
+        selected_posts_feats = (
+            list(posts_layer.selectedFeatures())
+            if posts_layer is not None else []
+        )
+        if not selected_arcs_feats and not selected_posts_feats:
+            self._push_message(
+                self.tr(
+                    'Select at least one arc on the assignment layer or one post '
+                    'on the count-posts layer before running select-link analysis.'
+                ),
+                level='warning',
+            )
+            return
+
+        specs = None
+        if self._is_multiclass():
+            specs = self._validate_class_inputs()
+            if specs is None:
+                return
+        k = None
+        if self._unit_is_daily():
+            k = self._validate_peak_factor()
+            if k is None:
+                return
+
+        method = self._traffic_method()
+        scenario_name = self.taScenarioName.text().strip()
+        progress = (
+            self._push_progress(
+                self.tr('Running select-link analysis ({})…').format(method.upper())
+            )
+            if iface is not None and iface.messageBar() is not None else None
+        )
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            prepared = self._prepare_assignment(class_specs=specs)
+            if prepared is None:
+                return
+            g, arcs, zone_node, od_pairs, _unmatched = prepared
+
+            gap_tol = self.taGapTol.value()
+            registro = {}
+            if specs:
+                classes_work = (
+                    multiclass.aplicar_fator_k(od_pairs, k)
+                    if k is not None else od_pairs
+                )
+                flows, _history, stats = multiclass.assign_multiclasse(
+                    g,
+                    arcs=arcs,
+                    classes=classes_work,
+                    method=method,
+                    max_iter=self.taMaxIter.value(),
+                    gap_tol=gap_tol,
+                    registro=registro,
+                )
+            else:
+                od_pairs_work = (
+                    multiclass.aplicar_fator_k(
+                        [multiclass.Classe('demanda', od_pairs, 1.0, False)], k
+                    )[0].od_pairs
+                    if k is not None else od_pairs
+                )
+                flows, _history, stats = assignment.assign(
+                    g,
+                    arcs,
+                    od_pairs_work,
+                    method=method,
+                    max_iter=self.taMaxIter.value(),
+                    gap_tol=gap_tol,
+                    registro=registro,
+                )
+
+            arc_idx_by_id = {str(arc.arc_id): i for i, arc in enumerate(arcs)}
+            prefer_posts = (
+                posts_layer is not None
+                and bool(selected_posts_feats)
+                and iface is not None
+                and getattr(iface, 'activeLayer', None) is not None
+                and iface.activeLayer() is posts_layer
+            )
+            use_posts = prefer_posts or (
+                not selected_arcs_feats and bool(selected_posts_feats)
+            )
+
+            arcos_sel = []
+            if not use_posts:
+                assign_fields = [f.name() for f in assign_layer.fields()]
+                if 'arc_id' not in assign_fields:
+                    self._push_message(
+                        self.tr(
+                            'Layer "{}" has no arc_id field and cannot be used for '
+                            'select-link analysis.'
+                        ).format(assign_layer.name()),
+                        level='critical',
+                    )
+                    return
+                seen = set()
+                for feat in selected_arcs_feats:
+                    raw_aid = feat['arc_id']
+                    if raw_aid is None or raw_aid == NULL:
+                        continue
+                    idx = arc_idx_by_id.get(str(raw_aid))
+                    if idx is not None and idx not in seen:
+                        seen.add(idx)
+                        arcos_sel.append(idx)
+                if not arcos_sel:
+                    self._push_message(
+                        self.tr(
+                            'None of the selected arcs match the current highway network.'
+                        ),
+                        level='warning',
+                    )
+                    return
+            else:
+                mem_assign_layer = outputs.flows_to_layer(
+                    arcs, flows, stats=stats, crs=self.traffic_crs
+                )
+                sel_posts_layer = self._selected_posts_layer(
+                    posts_layer, selected_posts_feats
+                )
+                if sel_posts_layer.featureCount() == 0:
+                    self._push_message(
+                        self.tr('The selected count posts have no usable geometry.'),
+                        level='warning',
+                    )
+                    return
+                max_dist_m = self.taCalibMaxDist.value()
+                try:
+                    resultados, _n_inv = counts.casar_postos(
+                        assign_layer=mem_assign_layer,
+                        posts_layer=sel_posts_layer,
+                        count_field='_sl_cnt',
+                        id_field=None,
+                        max_dist_m=max_dist_m,
+                        fator=1.0,
+                        transform_context=QgsProject.instance().transformContext(),
+                    )
+                except (ValueError, RuntimeError) as err:
+                    self._push_message(str(err), level='critical')
+                    return
+                seen = set()
+                for r in resultados:
+                    if r.get('faixa') == 'sem_link':
+                        continue
+                    for aid in (r.get('arc_ids') or []):
+                        idx = arc_idx_by_id.get(str(aid))
+                        if idx is not None and idx not in seen:
+                            seen.add(idx)
+                            arcos_sel.append(idx)
+                if not arcos_sel:
+                    self._push_message(
+                        self.tr(
+                            'No selected count post matched the highway network '
+                            'within {:.0f} m.'
+                        ).format(max_dist_m),
+                        level='warning',
+                    )
+                    return
+
+            if specs:
+                fluxos_sl, submatriz_nodes, sl_stats = selectlink.analisar(
+                    g, registro, arcos_sel, classes=classes_work
+                )
+            else:
+                fluxos_sl, submatriz_nodes, sl_stats = selectlink.analisar(
+                    g, registro, arcos_sel, od_pairs=od_pairs_work
+                )
+
+            node_to_zone = {node: z for z, node in zone_node.items()}
+            submatriz = [
+                (node_to_zone.get(o, o), node_to_zone.get(d, d), dem)
+                for o, d, dem in submatriz_nodes
+            ]
+
+            cent_layer = self.taCentroidsCombo.currentLayer()
+            pontos_zona = {}
+            if cent_layer is not None:
+                cent_pts, cent_keys = self._traffic_centroid_points(
+                    cent_layer, self.taZoneIdField.currentField()
+                )
+                cent_crs = cent_layer.crs()
+                work_crs = getattr(self, 'traffic_crs', None)
+                if (cent_pts and work_crs is not None and cent_crs is not None
+                        and cent_crs.isValid() and work_crs.isValid()
+                        and cent_crs != work_crs):
+                    xform = QgsCoordinateTransform(
+                        cent_crs, work_crs, QgsProject.instance()
+                    )
+                    cent_pts = [
+                        (p.x(), p.y())
+                        for p in (
+                            xform.transform(QgsPointXY(x, y)) for x, y in cent_pts
+                        )
+                    ]
+                pontos_zona = dict(zip(cent_keys, cent_pts))
+            if not pontos_zona:
+                pontos_zona = dict(getattr(self, 'traffic_anchors', None) or {})
+
+            suffix = scenarios.slug(scenario_name)
+            default_base = (
+                f"alocacao_{stats.get('metodo', method)}_{suffix}"
+                if suffix else f"alocacao_{stats.get('metodo', method)}"
+            )
+            base = (
+                scenarios.slug(assign_layer.name(), max_len=50)
+                if assign_layer is not None else ''
+            ) or default_base
+            sl_arcs_table = f'{base}_sl'
+            sl_matrix_table = f'{base}_sl_matriz'
+            sl_desire_table = f'{base}_sl_desejo'
+
+            sl_arcs_mem = outputs.select_link_to_layer(
+                arcs,
+                fluxos_sl,
+                flows,
+                arcos_sel,
+                crs=self.traffic_crs,
+                layer_name=sl_arcs_table,
+                fluxos_sl_classe=sl_stats.get('fluxos_classe'),
+                classes=sl_stats.get('classes'),
+            )
+            sl_matrix_mem = outputs.select_link_matrix_to_layer(
+                submatriz,
+                layer_name=sl_matrix_table,
+            )
+            sl_desire_mem = outputs.desire_lines_to_layer(
+                submatriz,
+                pontos_zona,
+                crs=self.traffic_crs,
+                layer_name=sl_desire_table,
+            )
+
+            sl_arcs_out = self._write_layer_to_gpkg(sl_arcs_mem, sl_arcs_table)
+            self._write_layer_to_gpkg(sl_matrix_mem, sl_matrix_table)
+            sl_desire_out = self._write_layer_to_gpkg(sl_desire_mem, sl_desire_table)
+            if sl_arcs_out is not None and sl_arcs_out.featureCount() > 0:
+                ui_common.apply_desire_lines_style(sl_arcs_out, 'volume_sl')
+            if sl_desire_out is not None and sl_desire_out.featureCount() > 0:
+                ui_common.apply_desire_lines_style(sl_desire_out, 'demanda')
+        except Exception as err:
+            self._push_message(
+                self.tr('Select-link analysis failed: {}').format(err),
+                level='critical',
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+            if (iface is not None and progress is not None
+                    and iface.messageBar() is not None):
+                iface.messageBar().popWidget(progress)
+
+        unit_label = self.tr('PCE') if specs else self.tr('veh')
+        dem_total = sl_stats.get('demanda_total_sel', 0.0)
+        n_pairs = sl_stats.get('pares', len(submatriz))
+        msg = self.tr(
+            'Select link ({method}): {n_arcs} arc(s), {n_pairs} OD pair(s), '
+            'selected demand {dem:.1f} {unit} — layers: {arcs_tbl}, '
+            '{matrix_tbl}, {desire_tbl}'
+        ).format(
+            method=method.upper(),
+            n_arcs=len(arcos_sel),
+            n_pairs=n_pairs,
+            dem=dem_total,
+            unit=unit_label,
+            arcs_tbl=sl_arcs_table,
+            matrix_tbl=sl_matrix_table,
+            desire_tbl=sl_desire_table,
+        )
+        self._push_message(msg, level='success' if n_pairs > 0 else 'warning')
 
     @staticmethod
     def _scenario_meta(layer):

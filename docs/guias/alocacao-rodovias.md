@@ -228,6 +228,32 @@ Cada linha corresponde a um par ordenado (`origem`, `destino`), sem a diagonal (
 
 Pares inalcançáveis trazem `NULL` nas três métricas (`alcancavel = 0`): ao reler a tabela na aba **Alocação**, essas linhas são ignoradas automaticamente e contadas na mensagem final; para visualização em *Linhas de Desejo* ou consultas no QGIS, filtre por `alcancavel = 1` (e, com muitas zonas, por uma origem específica).
 
+### Análise select link
+
+O botão **Análise select-link** ("Select link analysis"), ao lado de **Alocar** na aba **Alocação**, decompõe o tráfego que passa por um ou mais arcos (ou postos de contagem) selecionados: mostra de quais pares origem–destino vêm essas viagens e por quais outros trechos da rede elas circulam. O botão fica habilitado quando as entradas da aba Alocação estão prontas **e** há uma camada selecionada em *Camada de alocação* (aba Calibração, preenchida automaticamente após clicar em *Alocar*).
+
+**Como selecionar arcos ou postos**
+
+Antes de clicar em **Análise select-link**, selecione ao menos uma feição usando a ferramenta de seleção do QGIS em uma das duas camadas:
+
+1. **Arcos da camada de alocação** (*Camada de alocação*, ex.: `alocacao_bfw`): selecione um ou mais arcos dirigidos. Como cada sentido (`fw` e `bw`) é uma feição separada, marcar apenas `fw` isola um sentido; marcar ambos inclui os dois sentidos.
+2. **Postos de contagem** (*Postos de contagem*, aba Calibração): selecione um ou mais pontos. O plugin casa cada posto selecionado com a malha pela mesma regra da calibração (usando a *Distância máxima de casamento* da aba Calibração), selecionando todos os arcos do trecho mais próximo (os dois sentidos em pista bidirecional, ou o sentido único em mão única).
+
+Se houver feições selecionadas nas duas camadas ao mesmo tempo, o plugin usa os **postos** quando a camada de postos é a **camada ativa** no QGIS; caso contrário, usa os **arcos** da camada de alocação (e, se nenhum arco estiver selecionado, cai para os postos). Quando vários arcos ou postos são selecionados — mesmo em série ao longo da mesma rota —, a análise calcula a **união** das viagens cujo caminho passa por **ao menos um** arco selecionado, contando cada viagem no máximo uma vez por iteração (**sem contagem dupla**).
+
+**O que sai**
+
+A análise roda com as configurações atuais da aba Alocação (método, iterações, tolerância do gap, classe única ou multiclasse, unidade e fator $K$) e grava três camadas no GeoPackage compartilhado de saída, carregando-as no projeto QGIS — onde `<base>` é o nome padronizado da *Camada de alocação* (ex.: `alocacao_bfw` ou `alocacao_bfw_base`):
+
+* **`<base>_sl`** (linhas, sem conectores de centroide): todos os arcos da malha com o volume select-link (`volume_sl`), o volume total alocado (`volume_total`), a participação percentual (`pct_sl`) e o indicador `selecionado` (`1`/`0`). Em modo multiclasse, inclui também `vol_sl_<classe>` em veículos por classe (enquanto `volume_sl` e `volume_total` saem em UCP/h).
+* **`<base>_sl_matriz`** (tabela sem geometria, formato longo): submatriz OD (`origem`, `destino`, `demanda`) contendo apenas os pares com `demanda > 0` que atravessam ao menos um arco selecionado. Por seguir o formato longo, pode ser selecionada diretamente nos combos de Matriz OD das demais abas do plugin.
+* **`<base>_sl_desejo`** (linhas retas entre centroides): linhas de desejo dos pares de `<base>_sl_matriz`, já estilizadas automaticamente por largura de traço graduada em 5 classes (Quebras Naturais / Jenks) sobre `demanda`.
+
+A mensagem final informa o método, o número de arcos selecionados, o número de pares OD, a demanda total selecionada (`veíc` em classe única; `UCP` em multiclasse; hora de projeto com matriz `veíc/dia` e fator $K$) e os nomes das três camadas gravadas. Especificação completa dos campos em [Análise select link](../referencia/campos-de-saida.md#10-analise-select-link-aba-4).
+
+!!! warning "Aproximação nos métodos de equilíbrio (proporções das iterações, não rota única)"
+    No equilíbrio de Wardrop (**MSA**, **FW**, **CFW** e **BFW**), os **volumes totais por arco** são únicos, mas a decomposição em **rotas individuais** em geral **não é única** quando existem caminhos paralelos com o mesmo custo de equilíbrio. A análise select-link recompõe exatamente as cargas Tudo-ou-Nada registradas ao longo das iterações com os pesos do algoritmo (para um arco isolado, a soma da submatriz bate com o volume total do arco e `pct_sl = 100%`), refletindo as **proporções produzidas pela combinação das iterações** — não uma rota única de equilíbrio. Além disso, **com gap alto**, o resultado reflete o **estado não convergido** da alocação: garanta convergência adequada (por exemplo, o padrão BFW / 500 iterações / gap `0,0001`) antes de interpretar as participações. No método **AoN** (*All-or-Nothing*) há um único caminho mínimo em fluxo livre por par OD, então cada par entra inteiro ou não entra.
+
 ## Matrizes por classe (ex.: PNT)
 
 A alocação pode tratar **várias classes de veículos** ao mesmo tempo (leves e pesados, por exemplo), cada uma com sua demanda e sua **UCP** (unidade de carro de passeio). O caso de uso é a **PNT** — Pesquisa Nacional de Tráfego —, cujas matrizes vêm em três classes: `Matriz_L` (leves), `Matriz_P_I` e `Matriz_P_II` (pesados), em **veículos por dia (VMDa)**.
@@ -408,7 +434,7 @@ As duas camadas precisam ser diferentes e conter os campos da camada de alocaç�
 ## O resultado
 
 Todas as camadas são gravadas no arquivo configurado em **GeoPackage de saída**:
-as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`** (e, quando marcada a opção de skims, a tabela sem geometria **`<tabela>_skim`**), a camada **`alocacao_odme`**, a tabela **`matriz_od_odme`** (ou, em multiclasse, a tabela **`matriz_od_odme_classes`** e as camadas **`calibracao_geh_odme_<campo>`**, uma por contagem), geradas pelo botão *Estimar matriz OD (ODME)*, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
+as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`** (e, quando marcada a opção de skims, a tabela sem geometria **`<tabela>_skim`**), as saídas da análise select-link (**`<base>_sl`**, **`<base>_sl_matriz`** e **`<base>_sl_desejo`**), a camada **`alocacao_odme`**, a tabela **`matriz_od_odme`** (ou, em multiclasse, a tabela **`matriz_od_odme_classes`** e as camadas **`calibracao_geh_odme_<campo>`**, uma por contagem), geradas pelo botão *Estimar matriz OD (ODME)*, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
 
 As camadas de arcos são estilizadas por **`vc`** em classes fixas de A a F (verde até
 0,35; roxo grosso acima de 1,00). Campos principais da alocação:
