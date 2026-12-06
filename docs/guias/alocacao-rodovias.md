@@ -393,7 +393,7 @@ Exemplo da PNT (classes `Matriz_L`, `Matriz_P_I`, `Matriz_P_II`):
 | `cont_pesados` | `Matriz_P_I` + `Matriz_P_II` |
 | `cont_total` (opcional) | as três |
 
-* **Linha do total**: é apenas uma linha com todas as classes marcadas. **Cuidado com a contagem dupla:** um posto com contagem classificada e contagem total gera duas observações e conta duas vezes; use a linha do total só onde não há classificação.
+* **Linha do total**: é apenas uma linha com todas as classes marcadas. Pode marcar a linha do total sempre: num posto em que as linhas mais detalhadas (subconjuntos estritos das suas classes) cobrem juntas todas as classes dela (por exemplo total = leves + pesados, ou pesados = P_I + P_II), a observação mais agregada sai do ajuste, então nada é contado duas vezes; ela só aparece no diagnóstico (camada GEH da linha) e a mensagem final informa quantos postos ficaram fora por linha. Onde a cobertura é incompleta, a observação entra normalmente no ajuste.
 * **Valores nulos**: um posto com valor nulo no campo de uma linha simplesmente não gera observação para essa linha (registrado no Message Log como `posto(s) sem valor válido`; não é erro).
 * **Validação**: o botão recusa tabela vazia, linha sem campo, campo repetido e linha sem nenhuma classe marcada (a mensagem nomeia a linha).
 * **Unidade veíc/dia**: com a matriz em veíc/dia o K é aplicado na entrada e a matriz estimada volta dividida por K. Para contagens diárias (VMDa), use fator = 1/K (K = 0,10 → fator 10). Na PNT, com VMDa: unidade veíc/dia, K = 0,10, fator 10.

@@ -47,112 +47,112 @@
 <context>
     <name>DesireLinesDialog</name>
     <message>
-        <location filename="../desirelines_dialog.py" line="144"/>
+        <location filename="../desirelines_dialog.py" line="140"/>
         <source>Layer {!r} not found. {}</source>
         <translation>Camada {!r} não encontrada. {}</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="188"/>
+        <location filename="../desirelines_dialog.py" line="184"/>
         <source>Select a CSV matrix file first.</source>
         <translation>Selecione primeiro um arquivo CSV de matriz.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="194"/>
+        <location filename="../desirelines_dialog.py" line="190"/>
         <source>pandas is required for wide-to-long conversion. Install it in the QGIS Python environment and reload the plugin.</source>
         <translation>O pandas é necessário para a conversão de formato largo para longo. Instale-o no ambiente Python do QGIS e recarregue o plugin.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="230"/>
+        <location filename="../desirelines_dialog.py" line="226"/>
         <source>Select a vector file first.</source>
         <translation>Selecione primeiro um arquivo vetorial.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="235"/>
+        <location filename="../desirelines_dialog.py" line="231"/>
         <source>Layer failed to load!</source>
         <translation>Falha ao carregar a camada!</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="319"/>
+        <location filename="../desirelines_dialog.py" line="315"/>
         <source>Invalid layer or field name: {!r}. Use letters (including accents), digits, spaces, underscores, dots or hyphens — no quotes or semicolons.</source>
         <translation>Nome de camada ou campo inválido: {!r}. Use letras (inclusive acentuadas), dígitos, espaços, sublinhados, pontos ou hífens — sem aspas ou ponto e vírgula.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="359"/>
+        <location filename="../desirelines_dialog.py" line="355"/>
         <source>Generating desire lines…</source>
         <translation>Gerando linhas de desejo…</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="461"/>
+        <location filename="../desirelines_dialog.py" line="434"/>
         <source>Need at least 3 valid centroids to build a Delaunay network.</source>
         <translation>São necessários pelo menos 3 centroides válidos para construir uma rede de Delaunay.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="473"/>
+        <location filename="../desirelines_dialog.py" line="446"/>
         <source>source CRS is already metric</source>
         <translation>o SRC de origem já é métrico</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="475"/>
+        <location filename="../desirelines_dialog.py" line="448"/>
         <source>auto UTM zone {} (EPSG:{})</source>
         <translation>zona UTM automática {} (EPSG:{})</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="478"/>
+        <location filename="../desirelines_dialog.py" line="451"/>
         <source>Brazil Albers (EPSG:{})</source>
         <translation>Albers Brasil (EPSG:{})</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="481"/>
+        <location filename="../desirelines_dialog.py" line="454"/>
         <source>could not determine a metric CRS automatically; reproject the centroids to a metric system (UTM) and try again</source>
         <translation>não foi possível determinar um SRC métrico automaticamente; reprojete os centroides para um sistema métrico (UTM) e tente novamente</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="513"/>
+        <location filename="../desirelines_dialog.py" line="486"/>
         <source>No OD pairs matched the centroid ids. Check that Origin, Destination and Traffic ID refer to the same id scheme.</source>
         <translation>Nenhum par OD correspondeu aos ids dos centroides. Verifique se Origem, Destino e ID de Tráfego usam o mesmo esquema de id.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="520"/>
+        <location filename="../desirelines_dialog.py" line="493"/>
         <source>Allocating (AoN over Delaunay)…</source>
         <translation>Alocando (AoN sobre Delaunay)…</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="540"/>
+        <location filename="../desirelines_dialog.py" line="513"/>
         <source>{} unreachable (disconnected graph)</source>
         <translation>{} inacessível(is) (grafo desconectado)</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="543"/>
+        <location filename="../desirelines_dialog.py" line="516"/>
         <source>{} matrix rows had unknown ids</source>
         <translation>{} linha(s) da matriz com ids desconhecidos</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="545"/>
+        <location filename="../desirelines_dialog.py" line="518"/>
         <source>{} skipped</source>
         <translation>{} ignorado(s)</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="547"/>
+        <location filename="../desirelines_dialog.py" line="520"/>
         <source>AoN done: {} pairs allocated over {} edges using {}{}</source>
         <translation>AoN concluído: {} pares alocados em {} arestas usando {}{}</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="165"/>
+        <location filename="../desirelines_dialog.py" line="161"/>
         <source>The matrix file {} has no data rows.</source>
         <translation>O arquivo da matriz {} não tem linhas de dados.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="170"/>
+        <location filename="../desirelines_dialog.py" line="166"/>
         <source>Could not split the matrix into columns using the delimiter {!r}. Header read: {!r}. Save the CSV with &quot;;&quot; &quot;,&quot; or TAB as the delimiter.</source>
         <translation>Não foi possível separar a matriz em colunas usando o delimitador {!r}. Cabeçalho lido: {!r}. Salve o CSV com &quot;;&quot; &quot;,&quot; ou TAB como delimitador.</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="175"/>
+        <location filename="../desirelines_dialog.py" line="171"/>
         <source>In a wide (square) matrix the first column must hold the origin zones and be named OD (found {!r}).</source>
         <translation>Na matriz larga (quadrada) a primeira coluna deve conter as zonas de origem e se chamar OD (encontrado {!r}).</translation>
     </message>
     <message>
-        <location filename="../desirelines_dialog.py" line="180"/>
+        <location filename="../desirelines_dialog.py" line="176"/>
         <source>Non-numeric value {!r} in the matrix (row {}, column {!r}).</source>
         <translation>Valor não numérico {!r} na matriz (linha {}, coluna {!r}).</translation>
     </message>
@@ -626,397 +626,397 @@
 <context>
     <name>TrafficAssignmentPanel</name>
     <message>
-        <location filename="../traffic_panel.py" line="239"/>
+        <location filename="../traffic_panel.py" line="247"/>
         <source>no</source>
         <translation>não</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="239"/>
+        <location filename="../traffic_panel.py" line="247"/>
         <source>yes</source>
         <translation>sim</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1327"/>
+        <location filename="../traffic_panel.py" line="1526"/>
         <source>Could not fetch the highway network from GisBR: {}</source>
         <translation>Falha ao obter a malha rodoviária do GisBR: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1430"/>
+        <location filename="../traffic_panel.py" line="1629"/>
         <source>Could not clip the network to the study area ({}); using the full mesh.</source>
         <translation>Não foi possível recortar a malha pela área de estudo ({}); usando a malha completa.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1463"/>
+        <location filename="../traffic_panel.py" line="1662"/>
         <source>The highway network is empty after clipping.</source>
         <translation>A malha rodoviária ficou vazia após o recorte.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1474"/>
+        <location filename="../traffic_panel.py" line="1673"/>
         <source>{} of {} arcs dropped for null or invalid capacity.</source>
         <translation>{} de {} arcos descartados por capacidade nula ou inválida.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1479"/>
+        <location filename="../traffic_panel.py" line="1678"/>
         <source>No arc has a valid capacity; check the HCM parameters.</source>
         <translation>Nenhum arco tem capacidade válida; revise os parâmetros HCM.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1508"/>
+        <location filename="../traffic_panel.py" line="1707"/>
         <source>No centroid could be connected to the highway network (nearest node farther than {:.0f} m).</source>
         <translation>Nenhum centróide pôde ser conectado à malha rodoviária (nó mais próximo além de {:.0f} m).</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1691"/>
+        <location filename="../traffic_panel.py" line="1890"/>
         <source>{} urban arc(s): HCM highway capacity does not apply to urban crossings — read those with care</source>
         <translation>{} arco(s) urbano(s): a capacidade HCM rodoviária não se aplica a travessias urbanas — leia esses trechos com ressalva</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1866"/>
+        <location filename="../traffic_panel.py" line="2065"/>
         <source>Computing HCM capacity…</source>
         <translation>Calculando capacidade HCM…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1889"/>
+        <location filename="../traffic_panel.py" line="2088"/>
         <source>Capacity computed for {} directed arcs — {}</source>
         <translation>Capacidade calculada para {} arcos direcionados — {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1927"/>
+        <location filename="../traffic_panel.py" line="2126"/>
         <source>The centroids layer has no usable geometry.</source>
         <translation>A camada de centróides não tem geometria utilizável.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2037"/>
+        <location filename="../traffic_panel.py" line="2238"/>
         <source>Assigning traffic ({})…</source>
         <translation>Alocando tráfego ({})…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2001"/>
+        <location filename="../traffic_panel.py" line="2200"/>
         <source>No OD pair matches the connected centroids. Check that Origin, Destination and Traffic id use the same id scheme.</source>
         <translation>Nenhum par OD corresponde aos centróides conectados. Verifique se Origem, Destino e Id de tráfego usam o mesmo esquema de identificação.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2086"/>
+        <location filename="../traffic_panel.py" line="2299"/>
         <source>Traffic assignment failed: {}</source>
         <translation>Falha ao executar a alocação de tráfego: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2099"/>
+        <location filename="../traffic_panel.py" line="2312"/>
         <source>gap: n/a — AoN does not feed capacity back into cost, so v/c above 1 diagnoses overload, not equilibrium</source>
         <translation>gap: n/a — o AoN não realimenta a capacidade no custo, então v/c acima de 1 é diagnóstico de sobrecarga, não equilíbrio</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2111"/>
+        <location filename="../traffic_panel.py" line="2324"/>
         <source>final gap: {:.4f} in {} iteration(s)</source>
         <translation>gap final: {:.4f} em {} iteração(ões)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2114"/>
+        <location filename="../traffic_panel.py" line="2327"/>
         <source>{} matrix rows had unknown ids</source>
         <translation>{} linha(s) da matriz com ids desconhecidos</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2116"/>
+        <location filename="../traffic_panel.py" line="2329"/>
         <source>{} pairs unreachable (disconnected network)</source>
         <translation>{} pares inalcançáveis (rede desconexa)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2126"/>
+        <location filename="../traffic_panel.py" line="2347"/>
         <source>{} done: {} pairs allocated over {} arcs — {}</source>
         <translation>{} concluído: {} pares alocados sobre {} arcos — {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="123"/>
+        <location filename="../traffic_panel.py" line="131"/>
         <source>Centroid extent (+ radius)</source>
         <translation>Extensão dos centroides (+ raio)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="123"/>
+        <location filename="../traffic_panel.py" line="131"/>
         <source>Whole state</source>
         <translation>UF inteira</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="123"/>
+        <location filename="../traffic_panel.py" line="131"/>
         <source>Metropolitan area</source>
         <translation>Região Metropolitana</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="123"/>
+        <location filename="../traffic_panel.py" line="131"/>
         <source>Micro-region</source>
         <translation>Microrregião</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="123"/>
+        <location filename="../traffic_panel.py" line="131"/>
         <source>Meso-region</source>
         <translation>Mesorregião</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="123"/>
+        <location filename="../traffic_panel.py" line="131"/>
         <source>Health macro-region</source>
         <translation>Macrorregião de saúde</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1739"/>
+        <location filename="../traffic_panel.py" line="1938"/>
         <source>Could not obtain region extent: {}</source>
         <translation>Não foi possível obter a extensão da região: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1391"/>
+        <location filename="../traffic_panel.py" line="1590"/>
         <source>Could not reproject the highway network to a metric CRS: {}</source>
         <translation>Falha ao reprojetar a malha rodoviária para um CRS métrico: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1396"/>
+        <location filename="../traffic_panel.py" line="1595"/>
         <source>Highway network reprojected from {} to {} for metric computations.</source>
         <translation>Malha rodoviária reprojetada de {} para {} para os cálculos métricos.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1342"/>
+        <location filename="../traffic_panel.py" line="1541"/>
         <source>The {} layer is labelled {} (projected, metres) but its coordinates look like degrees. Set the layer CRS to the geographic one (e.g. EPSG:4326 or EPSG:4674) and run again.</source>
         <translation>A camada {} está rotulada {} (projetado, metros), mas as coordenadas parecem graus. Defina o SRC da camada como o geográfico (ex.: EPSG:4326 ou EPSG:4674) e rode de novo.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1350"/>
+        <location filename="../traffic_panel.py" line="1549"/>
         <source>The {} layer is labelled {} (geographic, degrees) but its coordinates are out of the longitude/latitude range. Set the layer CRS to the projected one the coordinates are in and run again.</source>
         <translation>A camada {} está rotulada {} (geográfico, graus), mas as coordenadas estão fora da faixa de longitude/latitude. Defina o SRC da camada como o projetado em que as coordenadas estão e rode de novo.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1365"/>
+        <location filename="../traffic_panel.py" line="1564"/>
         <source>highway network</source>
         <translation>malha rodoviária</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1379"/>
+        <location filename="../traffic_panel.py" line="1578"/>
         <source>centroids</source>
         <translation>centroides</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1513"/>
+        <location filename="../traffic_panel.py" line="1712"/>
         <source>{} centroid(s) not connected to the highway network (nothing within {:.0f} m): zones {}.</source>
         <translation>{} centroide(s) não conectado(s) à malha rodoviária (nada a até {:.0f} m): zonas {}.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1521"/>
+        <location filename="../traffic_panel.py" line="1720"/>
         <source>{} connector(s) longer than {:.0f} m: zones {}. Check the centroids or the network clip.</source>
         <translation>{} conector(es) com mais de {:.0f} m: zonas {}. Confira os centroides ou o recorte da malha.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1529"/>
+        <location filename="../traffic_panel.py" line="1728"/>
         <source>Zones {} are anchored to the same network node; trips between them use only the connectors.</source>
         <translation>As zonas {} estão ancoradas no mesmo nó da malha; as viagens entre elas usam só os conectores.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1536"/>
+        <location filename="../traffic_panel.py" line="1735"/>
         <source>Zones {} are anchored to the same highway link ({}).</source>
         <translation>As zonas {} estão ancoradas no mesmo trecho rodoviário ({}).</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1543"/>
+        <location filename="../traffic_panel.py" line="1742"/>
         <source>{} centroid(s) anchored to the nearest node because the nearest link was ambiguous: zones {}.</source>
         <translation>{} centroide(s) ancorado(s) no nó mais próximo porque o trecho mais próximo era ambíguo: zonas {}.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1771"/>
+        <location filename="../traffic_panel.py" line="1970"/>
         <source>Could not download the highway network: {}</source>
         <translation>Não foi possível baixar a malha rodoviária: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1793"/>
+        <location filename="../traffic_panel.py" line="1992"/>
         <source>Highway network downloaded: {} segment(s) from {} source(s) into {}</source>
         <translation>Malha rodoviária baixada: {} trecho(s) de {} fonte(s) em {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1800"/>
+        <location filename="../traffic_panel.py" line="1999"/>
         <source> — per-source report in the Message Log</source>
         <translation> — relatório por fonte no Registro de Mensagens</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1805"/>
+        <location filename="../traffic_panel.py" line="2004"/>
         <source>{}: {} segment(s) kept ({} downloaded, {} outside the area, {} removed whole, {} trimmed, {:.0f} m removed)</source>
         <translation>{}: {} trecho(s) mantido(s) ({} baixado(s), {} fora da área, {} removido(s) por inteiro, {} aparado(s), {:.0f} m removidos)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1727"/>
+        <location filename="../traffic_panel.py" line="1926"/>
         <source>Could not obtain the boundary of the area: {}</source>
         <translation>Não foi possível obter o limite da área: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1744"/>
+        <location filename="../traffic_panel.py" line="1943"/>
         <source>Desire Lines — downloading the highway network ({})</source>
         <translation>Desire Lines — baixando malha rodoviária ({})</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1754"/>
+        <location filename="../traffic_panel.py" line="1953"/>
         <source>Downloading the highway network in the background…</source>
         <translation>Baixando a malha rodoviária em segundo plano…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1768"/>
+        <location filename="../traffic_panel.py" line="1967"/>
         <source>Download cancelled</source>
         <translation>Download cancelado</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1779"/>
+        <location filename="../traffic_panel.py" line="1978"/>
         <source>Could not load the downloaded network from {}</source>
         <translation>Não foi possível carregar a malha baixada de {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1797"/>
+        <location filename="../traffic_panel.py" line="1996"/>
         <source> — {} removed as duplicates, {} trimmed, {} stitched</source>
         <translation> — {} removido(s) por duplicidade, {} aparado(s), {} costurado(s)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1821"/>
+        <location filename="../traffic_panel.py" line="2020"/>
         <source>Stitching: {} node-to-node, {} T</source>
         <translation>Costura: {} nó-nó, {} T</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1853"/>
+        <location filename="../traffic_panel.py" line="2052"/>
         <source>Phase times: download {}, merge {:.1f}s, stitch {:.1f}s, layer {:.1f}s (total {:.1f}s)</source>
         <translation>Tempos por fase: download {}, junção {:.1f}s, costura {:.1f}s, camada {:.1f}s (total {:.1f}s)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2289"/>
+        <location filename="../traffic_panel.py" line="2815"/>
         <source>Calibrating assignment…</source>
         <translation>Calibrando alocação…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2943"/>
+        <location filename="../traffic_panel.py" line="3530"/>
         <source>No valid count posts found.</source>
         <translation>Nenhum posto de contagem válido encontrado.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2334"/>
+        <location filename="../traffic_panel.py" line="2860"/>
         <source>without a link within {} m</source>
         <translation>sem trecho a até {} m</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="3070"/>
+        <location filename="../traffic_panel.py" line="3658"/>
         <source>met</source>
         <translation>atendido</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="3070"/>
+        <location filename="../traffic_panel.py" line="3658"/>
         <source>not met</source>
         <translation>não atendido</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2344"/>
+        <location filename="../traffic_panel.py" line="2870"/>
         <source>Calibration: {n} posts{sem_link} — A {pct_a:.1f}% · A+B {pct_ab:.1f}% · %RMSE {rmse} — DNIT criterion (≥60% A, ≥95% A+B): {status} (factor {factor})</source>
         <translation>Calibração: {n} postos{sem_link} — A {pct_a:.1f}% · A+B {pct_ab:.1f}% · %RMSE {rmse} — critério DNIT (≥60% A, ≥95% A+B): {status} (fator {factor})</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2320"/>
+        <location filename="../traffic_panel.py" line="2846"/>
         <source>Calibration failed: {}</source>
         <translation>Falha na calibração: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="3102"/>
+        <location filename="../traffic_panel.py" line="3690"/>
         <source>{} count posts ignored (null, non-numeric or negative count)</source>
         <translation>{} postos de contagem ignorados (contagem nula, não numérica ou negativa)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2367"/>
+        <location filename="../traffic_panel.py" line="2893"/>
         <source>Post {}: count {}, modeled {}, GEH {:.2f}</source>
         <translation>Posto {}: contagem {}, modelado {}, GEH {:.2f}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="205"/>
+        <location filename="../traffic_panel.py" line="213"/>
         <source>Parameter</source>
         <translation>Parâmetro</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="206"/>
+        <location filename="../traffic_panel.py" line="214"/>
         <source>Value where there is no data</source>
         <translation>Valor onde não há dado</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="260"/>
+        <location filename="../traffic_panel.py" line="268"/>
         <source>Fix</source>
         <translation>Fixar</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="208"/>
+        <location filename="../traffic_panel.py" line="216"/>
         <source>Layer field</source>
         <translation>Campo da camada</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1676"/>
+        <location filename="../traffic_panel.py" line="1875"/>
         <source>parameters: {} official, {} complementary, {} default, {} set by the user</source>
         <translation>parâmetros: {} oficiais, {} complementares, {} padrão, {} definidos pelo usuário</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1688"/>
+        <location filename="../traffic_panel.py" line="1887"/>
         <source>{} links with complementary data</source>
         <translation>{} trechos com dado complementar</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1828"/>
+        <location filename="../traffic_panel.py" line="2027"/>
         <source>HCM fields filled from the official data: {}</source>
         <translation>Campos do HCM preenchidos pelo dado oficial: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1835"/>
+        <location filename="../traffic_panel.py" line="2034"/>
         <source>HCM fields filled with default values (no data in the source): {}</source>
         <translation>Campos do HCM preenchidos com valor padrão (sem dado na fonte): {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="333"/>
+        <location filename="../traffic_panel.py" line="341"/>
         <source>Shared with the Capacity/Assignment tab: it feeds both the HCM base capacity and the free-flow time.</source>
         <translation>Compartilhado com a aba Capacidade/Alocação: alimenta a capacidade-base do HCM e o tempo de fluxo livre.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2383"/>
+        <location filename="../traffic_panel.py" line="2909"/>
         <source>Export calibrated OD matrix</source>
         <translation>Exportar matriz OD calibrada</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2383"/>
+        <location filename="../traffic_panel.py" line="2909"/>
         <source>CSV files (*.csv)</source>
         <translation>Arquivos CSV (*.csv)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2406"/>
+        <location filename="../traffic_panel.py" line="2932"/>
         <source>Could not export calibrated OD matrix: {}</source>
         <translation>Não foi possível exportar a matriz OD calibrada: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2412"/>
+        <location filename="../traffic_panel.py" line="2938"/>
         <source>Calibrated OD matrix exported to {}: {} pair(s) (factor {})</source>
         <translation>Matriz OD calibrada exportada para {}: {} par(es) (fator {})</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2416"/>
+        <location filename="../traffic_panel.py" line="2942"/>
         <source>{} row(s) ignored (null or non-numeric demand)</source>
         <translation>{} linha(s) ignorada(s) (demanda nula ou não numérica)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2894"/>
+        <location filename="../traffic_panel.py" line="3479"/>
         <source>Model → count factor must be positive.</source>
         <translation>O fator modelo → contagem deve ser positivo.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2900"/>
+        <location filename="../traffic_panel.py" line="3485"/>
         <source>Estimating OD matrix (ODME)…</source>
         <translation>Estimando matriz OD (ODME)…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2969"/>
+        <location filename="../traffic_panel.py" line="3556"/>
         <source>No count post matched the highway network within {:.0f} m.</source>
         <translation>Nenhum posto de contagem casou com a malha rodoviária a até {:.0f} m.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="3019"/>
+        <location filename="../traffic_panel.py" line="3607"/>
         <source>ODME failed: {}</source>
         <translation>Falha no ODME: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="3058"/>
+        <location filename="../traffic_panel.py" line="3646"/>
         <source> ({} excluded)</source>
         <translation> ({} excluído(s))</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="3062"/>
+        <location filename="../traffic_panel.py" line="3650"/>
         <source>{} matrix rows ignored (unknown ids or invalid demand)</source>
         <translation>{} linha(s) da matriz ignorada(s) (ids desconhecidos ou demanda inválida)</translation>
     </message>
@@ -1106,22 +1106,22 @@
         <translation>Unidade</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="409"/>
+        <location filename="../scenario_layout.py" line="417"/>
         <source>Base</source>
         <translation>Base</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="410"/>
+        <location filename="../scenario_layout.py" line="418"/>
         <source>Proposed</source>
         <translation>Proposto</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="538"/>
+        <location filename="../scenario_layout.py" line="546"/>
         <source>Δ</source>
         <translation>Δ</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="538"/>
+        <location filename="../scenario_layout.py" line="546"/>
         <source>Δ%</source>
         <translation>Δ%</translation>
     </message>
@@ -1151,302 +1151,302 @@
         <translation>n/d</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="396"/>
+        <location filename="../scenario_layout.py" line="404"/>
         <source>Layer: {0}</source>
         <translation>Camada: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="396"/>
+        <location filename="../scenario_layout.py" line="404"/>
         <source>Method: {0}</source>
         <translation>Método: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="396"/>
+        <location filename="../scenario_layout.py" line="404"/>
         <source>Iterations: {0}</source>
         <translation>Iterações: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="396"/>
+        <location filename="../scenario_layout.py" line="404"/>
         <source>Final gap: {0}</source>
         <translation>Gap final: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="396"/>
+        <location filename="../scenario_layout.py" line="404"/>
         <source>Links: {0}</source>
         <translation>Arcos: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="411"/>
+        <location filename="../scenario_layout.py" line="419"/>
         <source>New links: {0}</source>
         <translation>Trechos novos: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="411"/>
+        <location filename="../scenario_layout.py" line="419"/>
         <source>Removed links: {0}</source>
         <translation>Trechos removidos: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="419"/>
+        <location filename="../scenario_layout.py" line="427"/>
         <source>Volumes are in the unit of the OD matrix (peak-hour veh/h).</source>
         <translation>Os volumes estão na unidade da matriz OD (veíc/h de pico).</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="421"/>
+        <location filename="../scenario_layout.py" line="429"/>
         <source>Differences smaller than the convergence error (gap) are not conclusive.</source>
         <translation>Diferenças menores que o erro de convergência (gap) não são conclusivas.</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="428"/>
+        <location filename="../scenario_layout.py" line="436"/>
         <source>Warning: the scenarios were assigned with different methods; the comparison may be misleading.</source>
         <translation>Atenção: os cenários foram alocados com métodos diferentes; a comparação pode induzir a erro.</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="433"/>
+        <location filename="../scenario_layout.py" line="441"/>
         <source>Warning: an all-or-nothing (AoN) assignment ignores congestion and has no equilibrium; interpret the differences with care.</source>
         <translation>Atenção: a alocação tudo-ou-nada (AoN) ignora a congestão e não tem equilíbrio; interprete as diferenças com cautela.</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="437"/>
+        <location filename="../scenario_layout.py" line="445"/>
         <source>Notes</source>
         <translation>Observações</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="450"/>
+        <location filename="../scenario_layout.py" line="458"/>
         <source>Base: {0}</source>
         <translation>Base: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="450"/>
+        <location filename="../scenario_layout.py" line="458"/>
         <source>Proposed: {0}</source>
         <translation>Proposto: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="462"/>
+        <location filename="../scenario_layout.py" line="470"/>
         <source>v/c (LOS)</source>
         <translation>v/c (LOS)</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="488"/>
+        <location filename="../scenario_layout.py" line="496"/>
         <source>Volume change</source>
         <translation>Variação de volume</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="498"/>
+        <location filename="../scenario_layout.py" line="506"/>
         <source>LOS change</source>
         <translation>Variação de LOS</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="512"/>
+        <location filename="../scenario_layout.py" line="520"/>
         <source>Change</source>
         <translation>Mudança</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="512"/>
+        <location filename="../scenario_layout.py" line="520"/>
         <source>Links</source>
         <translation>Arcos</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="512"/>
+        <location filename="../scenario_layout.py" line="520"/>
         <source>km</source>
         <translation>km</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="538"/>
+        <location filename="../scenario_layout.py" line="546"/>
         <source>Link</source>
         <translation>Trecho</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="538"/>
+        <location filename="../scenario_layout.py" line="546"/>
         <source>Dir.</source>
         <translation>Sentido</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="538"/>
+        <location filename="../scenario_layout.py" line="546"/>
         <source>Base vol.</source>
         <translation>Vol. base</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="538"/>
+        <location filename="../scenario_layout.py" line="546"/>
         <source>Proposed vol.</source>
         <translation>Vol. proposto</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="538"/>
+        <location filename="../scenario_layout.py" line="546"/>
         <source>Base v/c</source>
         <translation>v/c base</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="538"/>
+        <location filename="../scenario_layout.py" line="546"/>
         <source>Proposed v/c</source>
         <translation>v/c proposto</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="538"/>
+        <location filename="../scenario_layout.py" line="546"/>
         <source>LOS base→proposed</source>
         <translation>LOS base→proposto</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="580"/>
+        <location filename="../scenario_layout.py" line="588"/>
         <source>The scenario layout requires QGIS 3.12 or newer.</source>
         <translation>O layout de cenários exige o QGIS 3.12 ou mais novo.</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="605"/>
+        <location filename="../scenario_layout.py" line="613"/>
         <source>Base: {0} × Proposed: {1}</source>
         <translation>Base: {0} × Proposto: {1}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="609"/>
+        <location filename="../scenario_layout.py" line="617"/>
         <source>Summary</source>
         <translation>Resumo</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="610"/>
+        <location filename="../scenario_layout.py" line="618"/>
         <source>Base × Proposed: v/c</source>
         <translation>Base × Proposto: v/c</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="611"/>
+        <location filename="../scenario_layout.py" line="619"/>
         <source>Volume change (Proposed − Base)</source>
         <translation>Variação de volume (Proposto − Base)</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="612"/>
+        <location filename="../scenario_layout.py" line="620"/>
         <source>Level-of-service change</source>
         <translation>Variação do nível de serviço</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="613"/>
+        <location filename="../scenario_layout.py" line="621"/>
         <source>Largest changes</source>
         <translation>Maiores variações</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2119"/>
+        <location filename="../traffic_panel.py" line="2332"/>
         <source>veh·h: {}; veh·km: {}</source>
         <translation>veíc·h: {}; veíc·km: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2168"/>
+        <location filename="../traffic_panel.py" line="2694"/>
         <source>Choose the base and the proposed assignment layers.</source>
         <translation>Escolha as camadas de alocação base e proposta.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2173"/>
+        <location filename="../traffic_panel.py" line="2699"/>
         <source>The base and the proposed layers must be different.</source>
         <translation>As camadas base e proposta devem ser diferentes.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2185"/>
+        <location filename="../traffic_panel.py" line="2711"/>
         <source>Layer &quot;{}&quot; is not an assignment layer: {}</source>
         <translation>A camada &quot;{}&quot; não é uma camada de alocação: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2192"/>
+        <location filename="../traffic_panel.py" line="2718"/>
         <source>Could not match the arcs: {}</source>
         <translation>Não foi possível casar os arcos: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2203"/>
+        <location filename="../traffic_panel.py" line="2729"/>
         <source>Δ volume — {}</source>
         <translation>Δ volume — {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2204"/>
+        <location filename="../traffic_panel.py" line="2730"/>
         <source>LOS change — {}</source>
         <translation>Variação de LOS — {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2239"/>
+        <location filename="../traffic_panel.py" line="2765"/>
         <source>Scenarios — {}</source>
         <translation>Cenários — {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2255"/>
+        <location filename="../traffic_panel.py" line="2781"/>
         <source>Comparison saved, but the layout was not built: {}</source>
         <translation>Comparação salva, mas o layout não foi montado: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2263"/>
+        <location filename="../traffic_panel.py" line="2789"/>
         <source>Scenario comparison failed: {}</source>
         <translation>A comparação de cenários falhou: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2273"/>
+        <location filename="../traffic_panel.py" line="2799"/>
         <source>Comparison done: Δveh·h {}; Δveh·km {}; {} new and {} removed link(s); layout &quot;{}&quot;</source>
         <translation>Comparação concluída: Δveíc·h {}; Δveíc·km {}; {} trecho(s) novo(s) e {} removido(s); layout &quot;{}&quot;</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2104"/>
+        <location filename="../traffic_panel.py" line="2317"/>
         <source>gap target not reached: final gap {} &gt; {} after {} iteration(s) — increase the iterations</source>
         <translation>gap-alvo não atingido: gap final {} &gt; {} após {} iteração(ões) — aumente as iterações</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="443"/>
+        <location filename="../traffic_panel.py" line="456"/>
         <source>Demand classes</source>
         <translation>Classes de demanda</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="448"/>
+        <location filename="../traffic_panel.py" line="461"/>
         <source>Empty table: single class (the demand field above). One row per class: multiclass equilibrium in PCE (passenger-car equivalents).</source>
         <translation>Tabela vazia: classe única (o campo de demanda acima). Uma linha por classe: equilíbrio multiclasse em UCP (unidades de carro de passeio).</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="456"/>
+        <location filename="../traffic_panel.py" line="469"/>
         <source>Field</source>
         <translation>Campo</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="456"/>
+        <location filename="../traffic_panel.py" line="2638"/>
         <source>PCE</source>
         <translation>UCP</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="456"/>
+        <location filename="../traffic_panel.py" line="469"/>
         <source>Heavy</source>
         <translation>Pesado</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="462"/>
+        <location filename="../traffic_panel.py" line="475"/>
         <source>PCE (UCP) is the passenger-car equivalent of one vehicle of the class. All classes share one cost: BPR on the total flow in PCE.</source>
         <translation>UCP é a unidade de carro de passeio equivalente a um veículo da classe. Todas as classes compartilham um só custo: BPR sobre o fluxo total em UCP.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="468"/>
+        <location filename="../traffic_panel.py" line="481"/>
         <source>Add class</source>
         <translation>Adicionar classe</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="469"/>
+        <location filename="../traffic_panel.py" line="482"/>
         <source>Remove class</source>
         <translation>Remover classe</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="470"/>
+        <location filename="../traffic_panel.py" line="483"/>
         <source>PNT preset</source>
         <translation>Preset PNT</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="471"/>
+        <location filename="../traffic_panel.py" line="484"/>
         <source>PNT = Pesquisa Nacional de Tráfego. Fills the three PNT classes (L, P_I, P_II) with the DNIT PCE values, the unit veh/day (AADT) and K = 0.10 (inferred from the DNIT capacity table). Editable.</source>
         <translation>PNT = Pesquisa Nacional de Tráfego. Preenche as três classes da PNT (L, P_I, P_II) com as UCP do DNIT, a unidade veíc/dia (VMDa) e K = 0,10 (inferido da tabela de capacidades do DNIT). Editável.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="490"/>
+        <location filename="../traffic_panel.py" line="503"/>
         <source>Matrix unit</source>
         <translation>Unidade da matriz</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="492"/>
+        <location filename="../traffic_panel.py" line="505"/>
         <source>veh/h (peak hour)</source>
         <translation>veíc/h (hora de pico)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="493"/>
+        <location filename="../traffic_panel.py" line="506"/>
         <source>veh/day (AADT)</source>
         <translation>veíc/dia (VMDa)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="494"/>
+        <location filename="../traffic_panel.py" line="508"/>
         <source>Peak-hour factor K</source>
         <translation>Fator de hora de pico K</translation>
     </message>
@@ -1456,52 +1456,52 @@
         <translation>Demanda na hora de pico = K × demanda diária/do período (0 &lt; K ≤ 1). Obrigatório com veíc/dia ou veíc/período; 0 significa &quot;não informado&quot; e bloqueia a execução.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="537"/>
+        <location filename="../traffic_panel.py" line="620"/>
         <source>required</source>
         <translation>obrigatório</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="777"/>
+        <location filename="../traffic_panel.py" line="860"/>
         <source>Demand classes: row {0} has no field selected.</source>
         <translation>Classes de demanda: a linha {0} não tem campo selecionado.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="781"/>
+        <location filename="../traffic_panel.py" line="864"/>
         <source>Demand classes: field &apos;{1}&apos; is used more than once (row {0}).</source>
         <translation>Classes de demanda: o campo '{1}' é usado mais de uma vez (linha {0}).</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="787"/>
+        <location filename="../traffic_panel.py" line="870"/>
         <source>Demand classes: row {0} (&apos;{1}&apos;) needs a PCE greater than zero.</source>
         <translation>Classes de demanda: a linha {0} ('{1}') precisa de UCP maior que zero.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="797"/>
+        <location filename="../traffic_panel.py" line="908"/>
         <source>The matrix unit is veh/day: set the peak-hour factor K (0 &lt; K ≤ 1) before running.</source>
         <translation>A unidade da matriz é veíc/dia: informe o fator de hora de pico K (0 &lt; K ≤ 1) antes de executar.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="841"/>
+        <location filename="../traffic_panel.py" line="1020"/>
         <source>classes (PCE): {}</source>
         <translation>classes (UCP): {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="843"/>
+        <location filename="../traffic_panel.py" line="1022"/>
         <source>capacity in PCE/h (heavy vehicles enter through the PCE, without the HCM f_HV)</source>
         <translation>capacidade em UCP/h (os pesados entram pela UCP, sem o f_HV do HCM)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="847"/>
+        <location filename="../traffic_panel.py" line="1004"/>
         <source>matrix unit: veh/day (AADT), K = {:g}</source>
         <translation>unidade da matriz: veíc/dia (VMDa), K = {:g}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="848"/>
+        <location filename="../traffic_panel.py" line="1030"/>
         <source>for daily counts use calibration factor 1/K = {:g}</source>
         <translation>para contagens diárias use o fator de calibração 1/K = {:g}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="851"/>
+        <location filename="../traffic_panel.py" line="1038"/>
         <source>PNT preset (DNIT)</source>
         <translation>preset PNT (DNIT)</translation>
     </message>
@@ -1516,282 +1516,277 @@
         <translation>Fator de hora de pico K: {0}</translation>
     </message>
     <message>
-        <location filename="../scenario_layout.py" line="394"/>
+        <location filename="../scenario_layout.py" line="402"/>
         <source>Classes (PCE): {0}</source>
         <translation>Classes (UCP): {0}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="478"/>
+        <location filename="../traffic_panel.py" line="491"/>
         <source>Import class matrices (XLSX/CSV)…</source>
         <translation>Importar matrizes por classe (XLSX/CSV)…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="480"/>
+        <location filename="../traffic_panel.py" line="493"/>
         <source>Reads wide zone × zone matrices, one per class: an XLSX (each sheet with O/D in A1 is a class) or several CSV files (the file name is the class). Writes the long table matriz_od_classes to the output GeoPackage and fills the class table.</source>
         <translation>Lê matrizes largas zona × zona, uma por classe: um XLSX (cada aba com O/D em A1 é uma classe) ou vários CSV (o nome do arquivo é a classe). Grava a tabela longa matriz_od_classes no GeoPackage de saída e preenche a tabela de classes.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="647"/>
+        <location filename="../traffic_panel.py" line="730"/>
         <source>Import class matrices</source>
         <translation>Importar matrizes por classe</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="647"/>
+        <location filename="../traffic_panel.py" line="730"/>
         <source>Matrices (*.xlsx *.csv)</source>
         <translation>Matrizes (*.xlsx *.csv)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="655"/>
+        <location filename="../traffic_panel.py" line="738"/>
         <source>Choose either a single XLSX (one class per sheet) or one or more CSV files (one class per file).</source>
         <translation>Escolha um único XLSX (uma classe por aba) ou um ou mais CSV (uma classe por arquivo).</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="659"/>
+        <location filename="../traffic_panel.py" line="742"/>
         <source>Reading class matrices…</source>
         <translation>Lendo as matrizes por classe…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="669"/>
+        <location filename="../traffic_panel.py" line="752"/>
         <source>Two CSV files have the same name: the file name is the class.</source>
         <translation>Dois CSV têm o mesmo nome: o nome do arquivo é a classe.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="675"/>
+        <location filename="../traffic_panel.py" line="758"/>
         <source>Could not read the matrices: {}</source>
         <translation>Não foi possível ler as matrizes: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="679"/>
+        <location filename="../traffic_panel.py" line="762"/>
         <source>The matrices have no OD pair with demand.</source>
         <translation>As matrizes não têm nenhum par OD com demanda.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="686"/>
+        <location filename="../traffic_panel.py" line="769"/>
         <source>Could not write the table: {}</source>
         <translation>Não foi possível gravar a tabela: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="707"/>
+        <location filename="../traffic_panel.py" line="790"/>
         <source>{} class(es), {} OD pairs, table matriz_od_classes</source>
         <translation>{} classe(s), {} pares OD, tabela matriz_od_classes</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="709"/>
+        <location filename="../traffic_panel.py" line="792"/>
         <source>totals: {}</source>
         <translation>totais: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="710"/>
+        <location filename="../traffic_panel.py" line="793"/>
         <source>intrazonal totals (ignored by the assignment): {}</source>
         <translation>totais intrazonais (ignorados pela alocação): {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="713"/>
+        <location filename="../traffic_panel.py" line="796"/>
         <source>PNT preset applied (PCE, unit veh/day, K)</source>
         <translation>preset PNT aplicado (UCP, unidade veíc/dia, K)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="715"/>
+        <location filename="../traffic_panel.py" line="798"/>
         <source>fill the PCE of each class before assigning (no PNT preset match)</source>
         <translation>preencha a UCP de cada classe antes de alocar (nomes não casam com o preset PNT)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="721"/>
+        <location filename="../traffic_panel.py" line="804"/>
         <source>zones missing in some classes (treated as 0): {}</source>
         <translation>zonas ausentes em algumas classes (tratadas como 0): {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="727"/>
+        <location filename="../traffic_panel.py" line="810"/>
         <source>non-numeric cells ignored: {}</source>
         <translation>células não numéricas ignoradas: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="729"/>
+        <location filename="../traffic_panel.py" line="812"/>
         <source>Imported — {}</source>
         <translation>Importado — {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="858"/>
+        <location filename="../traffic_panel.py" line="1045"/>
         <source>Counts by class (multiclass ODME)</source>
         <translation>Contagens por classe (ODME multiclasse)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="863"/>
+        <location filename="../traffic_panel.py" line="1050"/>
         <source>One row per count field. Tick the classes the count covers (e.g. heavy counts = P_I + P_II; total = all classes). The aggregation is never inferred.</source>
         <translation>Uma linha por campo de contagem. Marque as classes que a contagem cobre (p. ex. pesados = P_I + P_II; total = todas as classes). A agregação nunca é deduzida.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="874"/>
+        <location filename="../traffic_panel.py" line="1061"/>
         <source>Count field</source>
         <translation>Campo de contagem</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="874"/>
+        <location filename="../traffic_panel.py" line="1061"/>
         <source>Classes</source>
         <translation>Classes</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="882"/>
+        <location filename="../traffic_panel.py" line="1069"/>
         <source>Maps each numeric field of the count-posts layer to the demand classes it covers. A total count is a row with all classes ticked.</source>
         <translation>Associa cada campo numérico da camada de postos de contagem às classes de demanda que ele cobre. Uma contagem total é uma linha com todas as classes marcadas.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="888"/>
+        <location filename="../traffic_panel.py" line="1075"/>
         <source>Add count field</source>
         <translation>Adicionar campo de contagem</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="890"/>
+        <location filename="../traffic_panel.py" line="1077"/>
         <source>Add a count field row and tick the demand classes it covers.</source>
         <translation>Adiciona uma linha de campo de contagem para marcar as classes de demanda que ela cobre.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="892"/>
+        <location filename="../traffic_panel.py" line="1079"/>
         <source>Remove</source>
         <translation>Remover</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="894"/>
+        <location filename="../traffic_panel.py" line="1081"/>
         <source>Remove the selected count field row (or the last one).</source>
         <translation>Remove a linha de campo de contagem selecionada (ou a última).</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="933"/>
+        <location filename="../traffic_panel.py" line="1120"/>
         <source>Select classes…</source>
         <translation>Selecionar classes…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="994"/>
+        <location filename="../traffic_panel.py" line="1181"/>
         <source>Counts by class: add at least one count field row for multiclass ODME.</source>
         <translation>Contagens por classe: adicione pelo menos uma linha de campo de contagem para o ODME multiclasse.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1010"/>
+        <location filename="../traffic_panel.py" line="1197"/>
         <source>Counts by class: row {0} has no count field selected.</source>
         <translation>Contagens por classe: a linha {0} não tem campo de contagem selecionado.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1015"/>
+        <location filename="../traffic_panel.py" line="1202"/>
         <source>Counts by class: field &apos;{1}&apos; is used more than once (row {0}).</source>
-        <translation>Contagens por classe: o campo &apos;{1}&apos; é usado mais de uma vez (linha {0}).</translation>
+        <translation>Contagens por classe: o campo '{1}' é usado mais de uma vez (linha {0}).</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1022"/>
+        <location filename="../traffic_panel.py" line="1209"/>
         <source>Counts by class: row {0} (&apos;{1}&apos;) has no class ticked.</source>
-        <translation>Contagens por classe: a linha {0} (&apos;{1}&apos;) não tem nenhuma classe marcada.</translation>
+        <translation>Contagens por classe: a linha {0} ('{1}') não tem nenhuma classe marcada.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2502"/>
-        <source>matrix unit: veh/day (AADT), K = {:g}, factor = {:g}</source>
-        <translation>unidade da matriz: veíc/dia (VMDa), K = {:g}, fator = {:g}</translation>
-    </message>
-    <message>
-        <location filename="../traffic_panel.py" line="2506"/>
+        <location filename="../traffic_panel.py" line="3034"/>
         <source>counts compared as peak-hour volumes (factor 1); for daily counts use 1/K = {:g}</source>
         <translation>contagens comparadas como volumes de hora de pico (fator 1); para contagens diárias use 1/K = {:g}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2511"/>
+        <location filename="../traffic_panel.py" line="3044"/>
         <source>matrix unit: veh/h (peak hour), factor = {:g}</source>
         <translation>unidade da matriz: veíc/h (hora de pico), fator = {:g}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2783"/>
+        <location filename="../traffic_panel.py" line="3361"/>
         <source>{field} ({classes}): %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}%</source>
         <translation>{field} ({classes}): %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}%</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2822"/>
+        <location filename="../traffic_panel.py" line="3400"/>
         <source>{} post(s) without a link within {:.0f} m</source>
         <translation>{} posto(s) sem trecho a até {:.0f} m</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2835"/>
+        <location filename="../traffic_panel.py" line="3421"/>
         <source>ODME ({method}, multiclass): {n_obs} observation(s) in {n_outer} outer iteration(s) — {per_row} — total: %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · A+B {ab_b:.1f}% → {ab_a:.1f}% — trips: {trips} — DNIT criterion: {status}{extra}</source>
         <translation>ODME ({method}, multiclasse): {n_obs} observação(ões) em {n_outer} iteração(ões) externa(s) — {per_row} — total: %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · A+B {ab_b:.1f}% → {ab_a:.1f}% — viagens: {trips} — critério DNIT: {status}{extra}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2860"/>
+        <location filename="../traffic_panel.py" line="3446"/>
         <source>Count field &apos;{}&apos;: {} post(s) without a valid value (skipped)</source>
-        <translation>Campo de contagem &apos;{}&apos;: {} posto(s) sem valor válido (ignorado(s))</translation>
+        <translation>Campo de contagem '{}': {} posto(s) sem valor válido (ignorado(s))</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="3075"/>
+        <location filename="../traffic_panel.py" line="3663"/>
         <source>ODME ({method}): {n_used} post(s){excluded} in {n_outer} outer iteration(s) — %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · A+B {ab_b:.1f}% → {ab_a:.1f}% · trips {t_b:.1f} → {t_a:.1f}{t_delta} — DNIT criterion: {status}{unmatched}{unit}</source>
         <translation>ODME ({method}): {n_used} posto(s){excluded} em {n_outer} iteração(ões) externa(s) — %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · A+B {ab_b:.1f}% → {ab_a:.1f}% · viagens {t_b:.1f} → {t_a:.1f}{t_delta} — critério DNIT: {status}{unmatched}{unit}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="521"/>
+        <location filename="../traffic_panel.py" line="578"/>
         <source>Save skim matrix (time and distance)</source>
         <translation>Exportar skims (tempo e distância entre zonas)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="524"/>
+        <location filename="../traffic_panel.py" line="582"/>
         <source>Writes the zone × zone skim table (&lt;table&gt;_skim) with congested time, free-flow time and distance to the output GeoPackage.</source>
         <translation>Grava a tabela de skims zona × zona (&lt;tabela&gt;_skim) com tempo congestionado, tempo em fluxo livre e distância no GeoPackage de saída.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2156"/>
+        <location filename="../traffic_panel.py" line="2337"/>
         <source>skim: {} ({} pairs, {} unreachable)</source>
         <translation>skims: {1} pares ({2} inalcançáveis) → {0}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2160"/>
+        <location filename="../traffic_panel.py" line="2341"/>
         <source>skim: {} ({} pairs)</source>
         <translation>skims: {1} pares → {0}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="537"/>
+        <location filename="../traffic_panel.py" line="589"/>
         <source>Select link analysis</source>
         <translation>Análise select-link</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="539"/>
+        <location filename="../traffic_panel.py" line="592"/>
         <source>Select one or more arcs on the assignment layer (or posts on the count-posts layer) to decompose the traffic crossing them into arc flows, OD submatrix and desire lines.</source>
         <translation>Selecione um ou mais arcos na camada de alocação (ou postos na camada de postos de contagem) para decompor o tráfego que passa por eles em fluxos nos arcos, submatriz OD e linhas de desejo.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2227"/>
+        <location filename="../traffic_panel.py" line="2392"/>
         <source>Select at least one arc on the assignment layer or one post on the count-posts layer before running select-link analysis.</source>
         <translation>Selecione ao menos um arco na camada de alocação ou um posto na camada de postos de contagem antes de executar a análise select-link.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2250"/>
+        <location filename="../traffic_panel.py" line="2413"/>
         <source>Running select-link analysis ({})…</source>
         <translation>Executando análise select-link ({})…</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2311"/>
+        <location filename="../traffic_panel.py" line="2475"/>
         <source>Layer &quot;{}&quot; has no arc_id field and cannot be used for select-link analysis.</source>
         <translation>A camada &quot;{}&quot; não tem campo arc_id e não pode ser usada na análise select-link.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2329"/>
+        <location filename="../traffic_panel.py" line="2493"/>
         <source>None of the selected arcs match the current highway network.</source>
         <translation>Nenhum dos arcos selecionados corresponde à malha rodoviária atual.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2344"/>
+        <location filename="../traffic_panel.py" line="2508"/>
         <source>The selected count posts have no usable geometry.</source>
         <translation>Os postos de contagem selecionados não têm geometria utilizável.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2373"/>
+        <location filename="../traffic_panel.py" line="2537"/>
         <source>No selected count post matched the highway network within {:.0f} m.</source>
         <translation>Nenhum posto de contagem selecionado casou com a malha rodoviária a até {:.0f} m.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2461"/>
+        <location filename="../traffic_panel.py" line="2627"/>
         <source>Select-link analysis failed: {}</source>
         <translation>Falha na análise select-link: {}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2471"/>
+        <location filename="../traffic_panel.py" line="2638"/>
         <source>veh</source>
         <translation>veíc</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="2474"/>
+        <location filename="../traffic_panel.py" line="2641"/>
         <source>Select link ({method}): {n_arcs} arc(s), {n_pairs} OD pair(s), selected demand {dem:.1f} {unit} — layers: {arcs_tbl}, {matrix_tbl}, {desire_tbl}</source>
         <translation>Select-link ({method}): {n_arcs} arco(s), {n_pairs} par(es) OD, demanda selecionada {dem:.1f} {unit} — camadas: {arcs_tbl}, {matrix_tbl}, {desire_tbl}</translation>
     </message>
@@ -1811,7 +1806,7 @@
         <translation>Duração N do período da matriz, em horas (N &gt; 0). Obrigatório com veíc/período; 0 significa &quot;não informado&quot; e bloqueia a execução.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="529"/>
+        <location filename="../traffic_panel.py" line="528"/>
         <source>Two-way matrix (apply directional split D)</source>
         <translation>Matriz nos dois sentidos (aplicar divisão direcional D)</translation>
     </message>
@@ -1831,7 +1826,7 @@
         <translation>Divisão direcional D (0,5 ≤ D ≤ 1). Obrigatória quando a matriz é nos dois sentidos; 0 significa &quot;não informado&quot; e bloqueia a execução.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="559"/>
+        <location filename="../traffic_panel.py" line="558"/>
         <source>Use 1/f from matrix unit</source>
         <translation>Usar 1/f da unidade da matriz</translation>
     </message>
@@ -1856,37 +1851,37 @@
         <translation>A matriz está marcada como nos dois sentidos: informe a divisão direcional D (0,5 ≤ D ≤ 1) antes de executar.</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="947"/>
+        <location filename="../traffic_panel.py" line="946"/>
         <source>Model → count factor set to 1/f = {:g} ({}).</source>
         <translation>Fator modelo → contagem definido como 1/f = {:g} ({}).</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1002"/>
+        <location filename="../traffic_panel.py" line="1007"/>
         <source>matrix unit: veh/period (N hours), N = {:g} h, K = {:g}</source>
         <translation>unidade da matriz: veíc/período (N horas), N = {:g} h, K = {:g}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1006"/>
+        <location filename="../traffic_panel.py" line="1011"/>
         <source>matrix unit: veh/h (peak hour)</source>
         <translation>unidade da matriz: veíc/h (hora de pico)</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1008"/>
+        <location filename="../traffic_panel.py" line="1013"/>
         <source>D = {:g}</source>
         <translation>D = {:g}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="1029"/>
+        <location filename="../traffic_panel.py" line="1034"/>
         <source>for counts in the matrix unit use calibration factor 1/f = {:g}</source>
         <translation>para contagens na unidade da matriz use o fator de calibração 1/f = {:g}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="3026"/>
+        <location filename="../traffic_panel.py" line="3029"/>
         <source>factor = {:g}</source>
         <translation>fator = {:g}</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="3034"/>
+        <location filename="../traffic_panel.py" line="3039"/>
         <source>counts compared as peak-hour volumes (factor 1); for counts in the matrix unit use 1/f = {:g}</source>
         <translation>contagens comparadas como volumes de hora de pico (fator 1); para contagens na unidade da matriz use 1/f = {:g}</translation>
     </message>
@@ -1899,6 +1894,11 @@
         <location filename="../scenario_layout.py" line="398"/>
         <source>Total conversion factor: {0}</source>
         <translation>Fator de conversão total: {0}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="3407"/>
+        <source>{field}: {n} post(s) left out of the fit (covered by finer counts)</source>
+        <translation>{field}: {n} posto(s) fora do ajuste (cobertos por contagens mais detalhadas)</translation>
     </message>
 </context>
 </TS>

@@ -17,6 +17,7 @@ from desire_lines.traffic.odme import (
     estimar_matriz_multiclasse,
     incidencia_multiclasse,
     incidencia_postos,
+    observacoes_cobertas,
     spiess,
     volumes_observacoes,
 )
@@ -1294,3 +1295,55 @@ class TestEstimarMatrizMulticlasse(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestObservacoesCobertas(unittest.TestCase):
+    """Regra de exclusão de observações cobertas por linhas mais detalhadas."""
+
+    def test_total_coberta_por_leves_e_pesados(self):
+        linhas = [
+            (['L', 'P'], ['A', 'B']),
+            (['L'], ['A', 'B']),
+            (['P'], ['A']),
+        ]
+        res = observacoes_cobertas(linhas)
+        self.assertEqual(res[0], {'A'})  # B não tem pesados: total fica
+        self.assertEqual(res[1], set())
+        self.assertEqual(res[2], set())
+
+    def test_total_so_com_leves_fica(self):
+        res = observacoes_cobertas([(['L', 'P'], ['A']), (['L'], ['A'])])
+        self.assertEqual(res, [set(), set()])
+
+    def test_pesados_coberta_por_p1_e_p2(self):
+        linhas = [
+            (['P1', 'P2'], ['A', 'B']),
+            (['P1'], ['A', 'B']),
+            (['P2'], ['A']),
+        ]
+        res = observacoes_cobertas(linhas)
+        self.assertEqual(res[0], {'A'})
+
+    def test_posto_so_com_total_fica(self):
+        res = observacoes_cobertas([(['L', 'P'], ['A']), (['L'], ['B']), (['P'], ['B'])])
+        self.assertEqual(res[0], set())
+
+    def test_mesmas_classes_nao_se_cobrem(self):
+        res = observacoes_cobertas([(['L', 'P'], ['A']), (['P', 'L'], ['A'])])
+        self.assertEqual(res, [set(), set()])
+
+    def test_cobertura_transitiva_e_pesados_dentro_do_total(self):
+        linhas = [
+            (['L', 'P1', 'P2'], ['A']),
+            (['L'], ['A']),
+            (['P1', 'P2'], ['A']),
+            (['P1'], ['A']),
+            (['P2'], ['A']),
+        ]
+        res = observacoes_cobertas(linhas)
+        self.assertEqual(res[0], {'A'})
+        self.assertEqual(res[2], {'A'})
+        self.assertEqual(res[1:2] + res[3:], [set(), set(), set()])
+
+    def test_sem_linhas(self):
+        self.assertEqual(observacoes_cobertas([]), [])
