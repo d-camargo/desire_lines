@@ -21,9 +21,9 @@ O plugin tem um diálogo principal com três abas e um painel acoplável:
 1. **Matriz OD**: importa a matriz OD (CSV) e a camada de zonas de tráfego, e gera os centroides.
 2. **Linhas de desejo**: desenha uma reta por par OD entre os centroides, com espessura proporcional ao fluxo e estilo graduado (Natural Breaks) que você pode editar em Simbologia.
 3. **AoN (Delaunay)**: alocação Tudo-ou-Nada (All-or-Nothing) sobre uma rede sintética de Delaunay entre os centroides, com separação opcional por sentido (`flow_ab` / `flow_ba`). O SRC métrico é escolhido automaticamente (UTM, ou SIRGAS 2000 / Brazil Albers, EPSG:10857, para áreas extensas).
-4. **Macrossimulação (Rodoviário)** (painel acoplável): capacidade por sentido pelo HCM 6ª edição (cap. 15 pista simples, cap. 12 pista dupla e autoestrada) e alocação sobre a malha rodoviária real (redes DNIT/SNV e DERs estaduais via GISBR). Os métodos são Tudo-ou-Nada e equilíbrio com BPR por MSA, Frank-Wolfe, Frank-Wolfe conjugado (CFW) ou biconjugado (BFW, o padrão).
-   - Saída: volume, capacidade, v/c, nível de serviço (LOS) aproximado por faixa de v/c, tempo, atraso, método, escopo e a procedência de cada parâmetro do HCM. Nenhum parâmetro é assumido em silêncio: cada um tem um padrão documentado, que pode ser alterado globalmente ou por campo da camada.
-   - Capacidade, tempo em fluxo livre, mão única e alfa/beta da BPR podem ser lidos dos atributos da camada.
+4. **Macrossimulação (Rodoviário)** (painel acoplável): capacidade por sentido pelo HCM 6ª edição (cap. 15 pista simples, cap. 12 pista dupla e autoestrada) ou por classe funcional urbana (hierarquia `highway` do OSM) e alocação sobre malhas viárias reais (redes DNIT/SNV e DERs estaduais via GISBR, OSM ou camada própria). Os métodos são Tudo-ou-Nada, equilíbrio determinístico por MSA, Frank-Wolfe, Frank-Wolfe conjugado (CFW) ou biconjugado (BFW, o padrão), e equilíbrio estocástico do usuário (SUE — logit de Dial), com funções de atraso por arco (BPR, cônica de Spiess ou Akçelik).
+   - Saída: volume, capacidade, v/c, nível de serviço (LOS) aproximado por faixa de v/c, tempo, atraso, método, escopo e a procedência de cada parâmetro. Nenhum parâmetro é assumido em silêncio: cada um tem um padrão documentado, que pode ser alterado globalmente ou por campo da camada.
+   - Capacidade, tempo em fluxo livre, mão única, classe funcional urbana e parâmetros de atraso (BPR, cônica, Akçelik) podem ser lidos dos atributos da camada; camadas opcionais de controle de interseção e regras de conversão (`de_link` → `para_link`) expandem seletivamente os nós controlados e gravam `<camada>_movimentos`.
    - Validado com o benchmark de equilíbrio do usuário de Sioux Falls.
    - Alocação multiclasse em unidades de carro de passeio (UCP), com preset para as matrizes da PNT (leves, pesados I e pesados II) e conversão da demanda diária para a hora de pico pelo fator K.
    - Calibração com contagens (GEH), estimação da matriz OD (ODME), indicadores de sistema e layout de impressão de várias folhas que compara um cenário base e um proposto.
@@ -46,8 +46,10 @@ O [GISBR](https://github.com/d-camargo/gisbr) só é necessário para baixar a m
 
 ## Escopo
 
+A macrossimulação atende **rodovias rurais e interurbanas** (capacidade pelo HCM 6ª edição, caps. 12 e 15) e **redes viárias urbanas em nível macroscópico** (como malhas OSM ou municipais) para planejamento estratégico, combinando capacidade e velocidade livre padrão por classe funcional urbana (`classe_funcional`), funções de atraso por arco (BPR, cônica de Spiess e Akçelik), equilíbrio estocástico logit de Dial (SUE) e expansão seletiva de interseções com proibições e penalidades fixas de conversão (`<camada>_movimentos`).
+
 > [!WARNING]
-> A alocação em rodovias é voltada a **rodovias rurais e interurbanas**. Travessias urbanas dentro da rede são marcadas com `escopo = 'urbano'` e um aviso; elas não são recalculadas por um procedimento urbano.
+> Permanecem explicitamente **fora de escopo**: HCM urbano operacional/analítico (caps. 16–22: programação semafórica, verde efetivo g/C, atraso dependente de fluxo em cruzamentos, rotatórias e *weaving*), propagação de filas (*spillback*) e alocação dinâmica (DTA), transporte coletivo / divisão modal e microssimulação veicular. Travessias urbanas em malhas rodoviárias sem `classe_funcional` nem `capacidade` informada continuam marcadas com `escopo = 'urbano'` e aviso no log.
 
 ## Primeiros passos com dados de exemplo
 

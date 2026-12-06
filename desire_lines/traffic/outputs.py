@@ -18,9 +18,9 @@ from qgis.core import (
 )
 
 from .hcm import level_of_service
-from .assignment import bpr_time
+from . import vdf
 from .params import PARAMS
-from .network import CONNECTOR_LINK_ID
+from .network import CONNECTOR_LINK_ID, MOVIMENTO_SCOPE, VIRTUAL_SCOPES
 from .scenarios import INDICADORES
 
 
@@ -121,9 +121,10 @@ def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None, classes=
 
     Camada do tipo LineString em memória contendo os atributos de tráfego,
     desempenho, provenientes de parâmetros e nível de serviço (D8, D15).
-    Conectores de centróide (`scope == CONNECTOR_LINK_ID`) são arcos
-    artificiais usados exclusivamente para o roteamento e não são publicados
-    na camada de saída (D1).
+    Conectores de centróide (`scope == CONNECTOR_LINK_ID`) e movimentos virtuais
+    de interseção (`scope == MOVIMENTO_SCOPE`, i.e. `scope in VIRTUAL_SCOPES`)
+    são arcos artificiais usados exclusivamente para o roteamento e não são
+    publicados na camada de saída de links (D1, A3).
 
     O tipo do campo `link_id` é `int64` quando todos os arcos publicados
     possuem identificador numérico inteiro (`int` excluindo `bool`, ou `float`
@@ -174,10 +175,10 @@ def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None, classes=
     layer = QgsVectorLayer(uri, layer_name, 'memory')
     provider = layer.dataProvider()
 
-    # D3: link_id é int64 quando todos os arcos publicados possuem id inteiro
+    # D3/A3: link_id é int64 quando todos os arcos publicados possuem id inteiro
     published_arcs = [
         arc for arc in (arcs or [])
-        if getattr(arc, 'scope', None) != CONNECTOR_LINK_ID
+        if getattr(arc, 'scope', None) not in VIRTUAL_SCOPES
     ]
     int_link_id = bool(published_arcs) and all(
         _is_integer_id(getattr(arc, 'link_id', None))
@@ -223,8 +224,9 @@ def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None, classes=
     features = []
     if arcs:
         for idx, arc in enumerate(arcs):
-            # D1: Conectores de centróide não são publicados; preserva idx para fluxos
-            if getattr(arc, 'scope', None) == CONNECTOR_LINK_ID:
+            # D1/A3: Conectores e movimentos de interseção não são publicados
+            # na camada de links; preserva idx para fluxos
+            if getattr(arc, 'scope', None) in VIRTUAL_SCOPES:
                 continue
 
             # Obtém volume alocado
@@ -257,7 +259,8 @@ def flows_to_layer(arcs, fluxos, stats=None, crs=None, layer_name=None, classes=
             t0_h = t0_min / 60.0
 
             if v_ucp > 0.0 and cap > 0.0:
-                t_min = bpr_time(t0_min, v_ucp, cap, alpha=alpha, beta=beta)
+                spec = vdf.especificacoes([arc], alpha=alpha, beta=beta)[0]
+                t_min = vdf.tempo(spec, t0_min, v_ucp, cap)
                 tempo_h = float(t_min) / 60.0
             else:
                 tempo_h = t0_h
@@ -534,25 +537,31 @@ def registros_da_camada(layer):
     return registros, geometrias
 
 
-def resumo_to_layer(ind, stats, cenario, camada):
+def resumo_to_layer(ind, stats, cenario, camada, atraso_intersecoes_veic_h=None):
     """Materializa os indicadores de um cenário numa tabela sem geometria.
 
     Campos: `chave` (string), `valor` (double), `texto` (string). Uma linha por
-    indicador escalar de `INDICADORES`, mais linhas de metadados: `metodo`,
-    `iteracoes`, `gap` (NULL se None), `cenario`, `camada` e `data` (ISO). Quando
-    presentes nos stats (issues #4, #7): `unidade_matriz`, `periodo_h`,
-    `fator_k`, `fator_d`, `fator_conversao`, `ucp_origem` e `fator_k_origem`
-    ('padrao' do preset ou 'usuario') e `classes`.
+    indicador escalar de `INDICADORES` (mais `atraso_intersecoes_veic_h` quando
+    informado — argumento, `ind` ou `stats`, A3), mais linhas de metadados:
+    `metodo`, `iteracoes`, `gap` (NULL se None), `cenario`, `camada` e `data`
+    (ISO). Quando presentes nos stats (issues #4, #7, #9): `theta` (SUE),
+    `unidade_matriz`, `periodo_h`, `fator_k`, `fator_d`, `fator_conversao`,
+    `ucp_origem` e `fator_k_origem` ('padrao' do preset ou 'usuario') e
+    `classes`.
 
     Args:
         ind (dict): Retorno de `scenarios.indicadores`.
         stats (dict): Estatísticas da alocação.
         cenario (str): Nome do cenário.
         camada (str): Nome da camada/tabela de alocação.
+        atraso_intersecoes_veic_h (float | None): Atraso total nas interseções
+            expandidas em veíc·h (opcional; se None, procura também em `ind` e
+            `stats`).
 
     Returns:
         QgsVectorLayer: Tabela em memória (`<camada>_resumo`).
     """
+    ind = ind or {}
     stats = stats or {}
     layer = QgsVectorLayer('None', f'{camada}_resumo', 'memory')
     provider = layer.dataProvider()
@@ -566,6 +575,13 @@ def resumo_to_layer(ind, stats, cenario, camada):
     linhas = []
     for chave, _rotulo, _unidade in INDICADORES:
         linhas.append((chave, ind.get(chave), None))
+    atraso_inter = atraso_intersecoes_veic_h
+    if atraso_inter is None:
+        atraso_inter = ind.get('atraso_intersecoes_veic_h')
+    if atraso_inter is None:
+        atraso_inter = stats.get('atraso_intersecoes_veic_h')
+    if atraso_inter is not None:
+        linhas.append(('atraso_intersecoes_veic_h', float(atraso_inter), None))
     metodo = stats.get('metodo', stats.get('method'))
     iteracoes = stats.get('iteracoes', stats.get('iterations'))
     linhas.extend([
@@ -576,6 +592,8 @@ def resumo_to_layer(ind, stats, cenario, camada):
         ('camada', None, str(camada or '')),
         ('data', None, datetime.now().isoformat(timespec='seconds')),
     ])
+    if stats.get('theta') is not None:
+        linhas.append(('theta', float(stats['theta']), None))
     # Multiclasse e fatores de conversão (issues #4, #7), só quando presentes nos stats
     if stats.get('unidade_matriz') is not None:
         linhas.append(('unidade_matriz', None, str(stats['unidade_matriz'])))
@@ -911,9 +929,10 @@ def select_link_to_layer(
 ):
     """Materializa os fluxos da análise select-link numa camada LineString (D5).
 
-    Conectores de centróide (``scope == CONNECTOR_LINK_ID``) são omitidos,
-    preservando o índice original de cada arco para consultar ``fluxos_sl``,
-    ``fluxos_total``, ``arcos_sel`` e ``fluxos_sl_classe``.
+    Conectores de centróide e movimentos de interseção
+    (``scope in VIRTUAL_SCOPES``) são omitidos, preservando o índice original
+    de cada arco para consultar ``fluxos_sl``, ``fluxos_total``, ``arcos_sel``
+    e ``fluxos_sl_classe``.
 
     Campos: ``arc_id`` (string), ``link_id`` (int64 ou string, D3), ``sentido``
     (string), ``comp_m`` (double), ``escopo`` (string), ``volume_sl`` (double),
@@ -945,7 +964,7 @@ def select_link_to_layer(
 
     published_arcs = [
         arc for arc in (arcs or [])
-        if getattr(arc, 'scope', None) != CONNECTOR_LINK_ID
+        if getattr(arc, 'scope', None) not in VIRTUAL_SCOPES
     ]
     int_link_id = bool(published_arcs) and all(
         _is_integer_id(getattr(arc, 'link_id', None))
@@ -989,7 +1008,7 @@ def select_link_to_layer(
     layer_fields = layer.fields()
     features = []
     for idx, arc in enumerate(arcs or []):
-        if getattr(arc, 'scope', None) == CONNECTOR_LINK_ID:
+        if getattr(arc, 'scope', None) in VIRTUAL_SCOPES:
             continue
 
         v_sl = _valor_fluxo(fluxos_sl, arc, idx)
@@ -1164,6 +1183,235 @@ def desire_lines_to_layer(linhas, pontos_zona, crs=None, layer_name='desire_line
     return layer
 
 
+def _resolver_classes_fluxo(stats, classes):
+    """Extrai ``(multi, fluxos_classe, classes_nomes, campos_classe)``."""
+    stats = stats or {}
+    fluxos_classe = stats.get('fluxos_classe')
+    if not fluxos_classe:
+        return False, None, [], []
+    classes_iter = (
+        list(classes)
+        if classes is not None
+        else list(stats.get('classes') or fluxos_classe.keys())
+    )
+    classes_nomes = []
+    for item in classes_iter:
+        nome = item.nome if hasattr(item, 'nome') else (
+            item[0] if isinstance(item, (tuple, list)) else str(item)
+        )
+        if nome in fluxos_classe:
+            classes_nomes.append(nome)
+    return True, fluxos_classe, classes_nomes, _campos_classes(classes_nomes)
+
+
+def _movimentos_publicaveis(arcs):
+    """Pares ``(idx, arc)`` de movimentos reais em interseções expandidas (A3).
+
+    Seleciona arcos com ``scope == MOVIMENTO_SCOPE`` e ignora pontes internas
+    de conector (``params['movimento'] == CONNECTOR_LINK_ID``). Preserva o
+    índice original em ``arcs`` para indexação em ``fluxos``.
+    """
+    movs = []
+    for idx, arc in enumerate(arcs or []):
+        if getattr(arc, 'scope', None) != MOVIMENTO_SCOPE:
+            continue
+        params = getattr(arc, 'params', None) or {}
+        if params.get('movimento') == CONNECTOR_LINK_ID:
+            continue
+        movs.append((idx, arc))
+    return movs
+
+
+def _penalidade_movimento_s(arc):
+    """Extrai a penalidade de um arco de movimento em segundos."""
+    params = getattr(arc, 'params', None) or {}
+    pen_raw = params.get('penalidade_s')
+    if pen_raw is not None:
+        return float(pen_raw)
+    t0_min = getattr(arc, 't0', 0.0)
+    return float(t0_min or 0.0) * 60.0
+
+
+def atraso_intersecoes_veic_h(arcs, fluxos, stats=None, classes=None):
+    """Calcula o atraso total nas interseções expandidas em veíc·h (A3).
+
+    Soma ``volume * (penalidade_s / 3600)`` sobre todos os arcos virtuais de
+    movimento (``scope == MOVIMENTO_SCOPE``, ignorando pontes internas de
+    conector). No modo multiclasse (``stats['fluxos_classe']``), ``volume`` é a
+    soma dos fluxos por classe em veículos, preservando a consistência com
+    ``veic_h`` e ``atraso_veic_h`` dos indicadores por link.
+
+    Args:
+        arcs (list): Lista de arcos da rede (incluindo movimentos).
+        fluxos (list | dict): Fluxos alocados por arco.
+        stats (dict | None): Estatísticas da alocação (opcional).
+        classes (iterable | None): Classes de demanda (opcional).
+
+    Returns:
+        float: Atraso total nas interseções em veíc·h (``0.0`` sem movimentos).
+    """
+    multi, fluxos_classe, classes_nomes, _campos = _resolver_classes_fluxo(
+        stats, classes
+    )
+    total = 0.0
+    for idx, arc in _movimentos_publicaveis(arcs):
+        if multi:
+            v = sum(_valor_fluxo(fluxos_classe[n], arc, idx) for n in classes_nomes)
+        else:
+            v = _valor_fluxo(fluxos, arc, idx)
+        pen_s = _penalidade_movimento_s(arc)
+        total += v * (pen_s / 3600.0)
+    return total
+
+
+def movimentos_to_layer(
+    arcs,
+    fluxos,
+    stats=None,
+    crs=None,
+    layer_name='movimentos',
+    classes=None,
+):
+    """Materializa os movimentos em interseções expandidas numa camada Point (A3).
+
+    Filtra ``scope == MOVIMENTO_SCOPE`` (omitindo pontes internas de conector
+    ``movimento == 'conector'``), preservando o índice original em ``arcs``
+    para consultar ``fluxos`` e ``stats['fluxos_classe']``.
+
+    Campos: ``no`` (string), ``de_link_id`` e ``para_link_id`` (``int64``
+    quando todos os identificadores são inteiros, senão ``string``),
+    ``de_arc_id`` (string), ``para_arc_id`` (string), ``movimento`` (string),
+    ``controle`` (string; ``NULL`` quando sem controle), ``penalidade_s``
+    (double), ``volume`` (double; veículos), ``atraso_veic_h`` (double;
+    ``volume * penalidade_s / 3600``) e ``src_penalidade_s`` (string). No modo
+    multiclasse adiciona ``vol_<slug>`` por classe e ``volume_ucp``.
+
+    Args:
+        arcs (list): Lista de arcos da rede (incluindo movimentos).
+        fluxos (list | dict): Fluxos alocados por arco.
+        stats (dict | None): Estatísticas da alocação (opcional).
+        crs (QgsCoordinateReferenceSystem | str | None): Sistema de referência.
+        layer_name (str): Nome da camada (ex.: ``'<tabela>_movimentos'``;
+            padrão ``'movimentos'``).
+        classes (iterable | None): Classes de demanda (opcional).
+
+    Returns:
+        QgsVectorLayer: Camada vetorial Point em memória.
+    """
+    if not layer_name:
+        layer_name = 'movimentos'
+
+    crs_auth = _crs_authid(crs)
+    layer = QgsVectorLayer(f'Point?crs={crs_auth}', layer_name, 'memory')
+    provider = layer.dataProvider()
+
+    movs = _movimentos_publicaveis(arcs)
+    link_ids_mov = [
+        val
+        for _idx, arc in movs
+        for val in (
+            (getattr(arc, 'params', None) or {}).get('de_link_id'),
+            (getattr(arc, 'params', None) or {}).get('para_link_id'),
+        )
+    ]
+    int_link_id = bool(movs) and all(_is_integer_id(val) for val in link_ids_mov)
+    link_id_field_type = 'int64' if int_link_id else 'string'
+
+    multi, fluxos_classe, classes_nomes, campos_classe = _resolver_classes_fluxo(
+        stats, classes
+    )
+
+    fields = [
+        _create_field('no', 'string'),
+        _create_field('de_link_id', link_id_field_type),
+        _create_field('para_link_id', link_id_field_type),
+        _create_field('de_arc_id', 'string'),
+        _create_field('para_arc_id', 'string'),
+        _create_field('movimento', 'string'),
+        _create_field('controle', 'string'),
+        _create_field('penalidade_s', 'double'),
+        _create_field('volume', 'double'),
+        _create_field('atraso_veic_h', 'double'),
+        _create_field('src_penalidade_s', 'string'),
+    ]
+    if multi:
+        for campo in campos_classe:
+            fields.append(_create_field(campo, 'double'))
+        fields.append(_create_field('volume_ucp', 'double'))
+
+    provider.addAttributes(fields)
+    layer.updateFields()
+
+    layer_fields = layer.fields()
+    features = []
+    for idx, arc in movs:
+        params = getattr(arc, 'params', None) or {}
+        sources = getattr(arc, 'sources', None) or {}
+
+        v_raw = _valor_fluxo(fluxos, arc, idx)
+        if multi:
+            v_ucp = v_raw
+            vols_classe = [
+                _valor_fluxo(fluxos_classe[nome], arc, idx)
+                for nome in classes_nomes
+            ]
+            v = sum(vols_classe)
+        else:
+            v_ucp = v_raw
+            vols_classe = []
+            v = v_raw
+
+        pen_s = _penalidade_movimento_s(arc)
+        atraso_vh = v * (pen_s / 3600.0)
+
+        no_raw = params.get('no')
+        pt_raw = no_raw
+        if pt_raw is None and getattr(arc, 'geometry', None):
+            pt_raw = arc.geometry[0]
+        pt = _to_point_xy(pt_raw)
+
+        de_lid = params.get('de_link_id')
+        para_lid = params.get('para_link_id')
+        if int_link_id:
+            de_lid_val = int(de_lid)
+            para_lid_val = int(para_lid)
+        else:
+            de_lid_val = _clean_field_val(de_lid, 'str')
+            para_lid_val = _clean_field_val(para_lid, 'str')
+
+        ctrl_raw = params.get('controle')
+        ctrl_val = None if (ctrl_raw is None or ctrl_raw == NULL or ctrl_raw == '') else str(ctrl_raw)
+
+        feat = QgsFeature(layer_fields)
+        if pt is not None:
+            feat.setGeometry(QgsGeometry.fromPointXY(pt))
+
+        attrs = [
+            _clean_field_val(no_raw, 'str'),
+            de_lid_val,
+            para_lid_val,
+            _clean_field_val(params.get('de_arc_id'), 'str'),
+            _clean_field_val(params.get('para_arc_id'), 'str'),
+            _clean_field_val(params.get('movimento'), 'str'),
+            ctrl_val,
+            pen_s,
+            v,
+            atraso_vh,
+            str(sources.get('penalidade_s', 'padrao')),
+        ]
+        if multi:
+            attrs.extend(vols_classe)
+            attrs.append(v_ucp)
+
+        feat.setAttributes(attrs)
+        features.append(feat)
+
+    if features:
+        provider.addFeatures(features)
+        layer.updateExtents()
+    return layer
+
+
 __all__ = [
     'flows_to_layer',
     'apply_vc_style',
@@ -1185,4 +1433,6 @@ __all__ = [
     'select_link_matrix_to_layer',
     'gravity_matrix_to_layer',
     'desire_lines_to_layer',
+    'atraso_intersecoes_veic_h',
+    'movimentos_to_layer',
 ]

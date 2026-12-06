@@ -2,8 +2,17 @@
 """Módulo de alocação de tráfego em rodovias (D3, D4, D8, D10).
 
 Implementa as funções de alocação de tráfego (BPR, AoN, MSA, Frank-Wolfe e suas
-variantes conjugada e biconjugada).
+variantes conjugada e biconjugada; o equilíbrio estocástico SUE, de Dial + MSA,
+vem de `sue.assign_sue` e é despachado por `assign`).
+
+O custo por arco vem da função de atraso escolhida por arco (A1,
+`vdf.especificacoes`/`vdf.tempo`/`vdf.derivada`); BPR é o padrão.
 """
+
+import math
+
+from . import vdf
+from .sue import assign_sue
 
 
 def bpr_time(t0, v, c, alpha=0.15, beta=4.0):
@@ -317,7 +326,7 @@ def assign_msa(
     num_arcs = len(arcs)
     t0_costs = [float(arc.t0) for arc in arcs]
     capacities = [float(arc.capacity) for arc in arcs]
-    alphas, betas = _bpr_coeffs(arcs, alpha=alpha, beta=beta)
+    specs = vdf.especificacoes(arcs, alpha=alpha, beta=beta)
 
     # Iteração 1: AoN em t0
     v_current, last_stats = aon_load(
@@ -332,9 +341,9 @@ def assign_msa(
         progress(1, max_iter)
 
     for k in range(2, max_iter + 1):
-        # 1. Calcula tempos correntes BPR com v_current
+        # 1. Calcula tempos correntes (VDF por arco) com v_current
         current_times = [
-            bpr_time(t0_costs[i], v_current[i], capacities[i], alpha=alphas[i], beta=betas[i])
+            vdf.tempo(specs[i], t0_costs[i], v_current[i], capacities[i])
             for i in range(num_arcs)
         ]
 
@@ -386,12 +395,12 @@ def assign_msa(
     return v_current, historico, stats
 
 
-def _beckmann_derivative(lam, v, y, t0_costs, capacities, alphas, betas):
+def _beckmann_derivative(lam, v, y, t0_costs, capacities, specs):
     """Calcula a derivada da função de Beckmann ao longo da direção (y - v).
 
     d/dλ Σ ∫_0^{v_a + λ(y_a - v_a)} t_a(w) dw = Σ t_a(v_a + λ(y_a - v_a)) · (y_a - v_a)
 
-    `alphas` e `betas` são sequências de coeficientes BPR indexadas por arco.
+    `specs` é a sequência de especificações VDF por arco (`vdf.especificacoes`).
     """
     total = 0.0
     for i in range(len(v)):
@@ -399,23 +408,21 @@ def _beckmann_derivative(lam, v, y, t0_costs, capacities, alphas, betas):
         if diff == 0.0:
             continue
         v_lam = v[i] + lam * diff
-        a = alphas[i]
-        b = betas[i]
-        t_lam = bpr_time(t0_costs[i], v_lam, capacities[i], alpha=a, beta=b)
+        t_lam = vdf.tempo(specs[i], t0_costs[i], v_lam, capacities[i])
         total += t_lam * diff
     return total
 
 
-def _line_search_fw(v, y, t0_costs, capacities, alphas, betas, max_evals=30):
+def _line_search_fw(v, y, t0_costs, capacities, specs, max_evals=30):
     """Busca linear por bisseção de λ ∈ [0, 1] na derivada da função de Beckmann (D3).
 
-    Como o custo de viagem BPR é não-decrescente em relação ao volume, a derivada
-    é monotonicamente não-decrescente em λ.
+    Como todas as funções de atraso (`vdf`) são não-decrescentes em relação ao
+    volume, a derivada é monotonicamente não-decrescente em λ.
     """
-    d0 = _beckmann_derivative(0.0, v, y, t0_costs, capacities, alphas=alphas, betas=betas)
+    d0 = _beckmann_derivative(0.0, v, y, t0_costs, capacities, specs=specs)
     if d0 >= 0.0:
         return 0.0
-    d1 = _beckmann_derivative(1.0, v, y, t0_costs, capacities, alphas=alphas, betas=betas)
+    d1 = _beckmann_derivative(1.0, v, y, t0_costs, capacities, specs=specs)
     if d1 <= 0.0:
         return 1.0
 
@@ -423,7 +430,7 @@ def _line_search_fw(v, y, t0_costs, capacities, alphas, betas, max_evals=30):
     high = 1.0
     for _ in range(max_evals):
         mid = (low + high) * 0.5
-        d_mid = _beckmann_derivative(mid, v, y, t0_costs, capacities, alphas=alphas, betas=betas)
+        d_mid = _beckmann_derivative(mid, v, y, t0_costs, capacities, specs=specs)
         if d_mid < 0.0:
             low = mid
         else:
@@ -475,7 +482,7 @@ def assign_fw(
     num_arcs = len(arcs)
     t0_costs = [float(arc.t0) for arc in arcs]
     capacities = [float(arc.capacity) for arc in arcs]
-    alphas, betas = _bpr_coeffs(arcs, alpha=alpha, beta=beta)
+    specs = vdf.especificacoes(arcs, alpha=alpha, beta=beta)
 
     # Iteração 1: AoN em t0
     v_current, last_stats = aon_load(
@@ -490,9 +497,9 @@ def assign_fw(
         progress(1, max_iter)
 
     for k in range(2, max_iter + 1):
-        # 1. Calcula tempos correntes BPR com v_current
+        # 1. Calcula tempos correntes (VDF por arco) com v_current
         current_times = [
-            bpr_time(t0_costs[i], v_current[i], capacities[i], alpha=alphas[i], beta=betas[i])
+            vdf.tempo(specs[i], t0_costs[i], v_current[i], capacities[i])
             for i in range(num_arcs)
         ]
 
@@ -517,7 +524,7 @@ def assign_fw(
 
         # 4. Busca linear por bisseção de lambda em [0, 1] (30 bisseções)
         lam = _line_search_fw(
-            v_current, f_aux, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30
+            v_current, f_aux, t0_costs, capacities, specs=specs, max_evals=30
         )
         v_next = [
             v_current[i] + lam * (f_aux[i] - v_current[i])
@@ -646,7 +653,7 @@ def _assign_conjugado(
     num_arcs = len(arcs)
     t0_costs = [float(arc.t0) for arc in arcs]
     capacities = [float(arc.capacity) for arc in arcs]
-    alphas, betas = _bpr_coeffs(arcs, alpha=alpha, beta=beta)
+    specs = vdf.especificacoes(arcs, alpha=alpha, beta=beta)
     nome = 'bfw' if bi else 'cfw'
 
     x, last_stats = aon_load(
@@ -669,7 +676,7 @@ def _assign_conjugado(
 
     for k in range(2, max_iter + 1):
         times = [
-            bpr_time(t0_costs[i], x[i], capacities[i], alpha=alphas[i], beta=betas[i])
+            vdf.tempo(specs[i], t0_costs[i], x[i], capacities[i])
             for i in range(num_arcs)
         ]
         y, last_stats = aon_load(
@@ -698,7 +705,7 @@ def _assign_conjugado(
                 w_novo = w_y
         else:
             h = [
-                _bpr_derivative(t0_costs[i], x[i], capacities[i], alphas[i], betas[i])
+                vdf.derivada(specs[i], t0_costs[i], x[i], capacities[i])
                 for i in range(num_arcs)
             ]
             usa_bfw = bi and s_prev is not None and not so_cfw and lam_prev < RESTART_LAMBDA
@@ -716,7 +723,7 @@ def _assign_conjugado(
                     w_novo = _comb((a, w_s), (1.0 - a, w_y))
 
         lam = _line_search_fw(
-            x, novo, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30
+            x, novo, t0_costs, capacities, specs=specs, max_evals=30
         )
         reinicio = False
         if lam == 0.0 and direcao != 'fw':
@@ -724,7 +731,7 @@ def _assign_conjugado(
             direcao = 'fw'
             novo = list(y)
             lam = _line_search_fw(
-                x, novo, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30
+                x, novo, t0_costs, capacities, specs=specs, max_evals=30
             )
             reinicio = True
             if registro is not None:
@@ -807,7 +814,7 @@ def assign_bfw(
     )
 
 
-VALID_METHODS = ('aon', 'msa', 'fw', 'cfw', 'bfw')
+VALID_METHODS = ('aon', 'msa', 'fw', 'cfw', 'bfw', 'sue')
 
 
 def assign(
@@ -822,11 +829,12 @@ def assign(
     beta=4.0,
     progress=None,
     registro=None,
+    theta=None,
 ):
     """Ponto de entrada único para alocação de tráfego na rede (D10).
 
-    Despacha para `assign_aon`, `assign_msa`, `assign_fw`, `assign_cfw` ou `assign_bfw`
-    conforme `method`, mas todos
+    Despacha para `assign_aon`, `assign_msa`, `assign_fw`, `assign_cfw`,
+    `assign_bfw` ou `assign_sue` conforme `method`, mas todos
     devolvem sempre a mesma tripla `(fluxos, historico, stats)` — é seguro
     trocar de método sem mudar o código que consome o resultado.
 
@@ -834,20 +842,25 @@ def assign(
         graph (Graph): Grafo direcionado.
         arcs (list | None): Lista de arcos na mesma ordem do grafo. Se None, usa `graph.arcs`.
         od_pairs (iterable | None): Pares OD com demandas.
-        method (str): Método de alocação, um de `VALID_METHODS` ('aon', 'msa', 'fw', 'cfw' ou 'bfw'). Padrão 'msa'.
+        method (str): Método de alocação, um de `VALID_METHODS` ('aon', 'msa', 'fw', 'cfw',
+            'bfw' ou 'sue'). Padrão 'msa'.
         zone_node (dict | callable | None): Mapeamento de centróides para nós da rede.
-        max_iter (int): Número máximo de iterações (para MSA e FW; ignorado no AoN).
-        gap_tol (float): Tolerância de parada do gap (para MSA e FW; ignorado no AoN).
-        alpha (float): Parâmetro alpha do BPR (para MSA e FW; ignorado no AoN).
-        beta (float): Parâmetro beta do BPR (para MSA e FW; ignorado no AoN).
+        max_iter (int): Número máximo de iterações (para MSA, FW e SUE; ignorado no AoN).
+        gap_tol (float): Tolerância de parada do gap (para MSA, FW e SUE; ignorado no AoN).
+        alpha (float): Parâmetro alpha do BPR (para MSA, FW e SUE; ignorado no AoN).
+        beta (float): Parâmetro beta do BPR (para MSA, FW e SUE; ignorado no AoN).
         progress (callable | None): Se informado, chamado como `progress(iter, max_iter)`.
-        registro (dict | None): Repassado ao método; ver `assign_aon` (D2).
+        registro (dict | None): Repassado ao método; ver `assign_aon` (D2). Não
+            suportado no SUE (levanta `ValueError`).
+        theta (float | None): Parâmetro de dispersão logit em 1/min, exigido
+            (finito e > 0) quando `method='sue'`; ignorado nos demais métodos.
 
     Returns:
         tuple: (flows, historico, stats)
 
     Raises:
-        ValueError: Se `method` não estiver em `VALID_METHODS`.
+        ValueError: Se `method` não estiver em `VALID_METHODS`; se
+            `method='sue'` sem `theta > 0`.
     """
     method_norm = str(method).lower() if method else 'msa'
     if method_norm not in VALID_METHODS:
@@ -860,6 +873,32 @@ def assign(
     if method_norm == 'aon':
         return assign_aon(graph, arcs=arcs, od_pairs=od_pairs, zone_node=zone_node, progress=progress,
                           registro=registro)
+
+    if method_norm == 'sue':
+        theta_val = None
+        if theta is not None:
+            try:
+                theta_val = float(theta)
+            except (TypeError, ValueError):
+                theta_val = None
+        if theta_val is None or not math.isfinite(theta_val) or theta_val <= 0.0:
+            raise ValueError(
+                "O método 'sue' exige um parâmetro theta finito e > 0 "
+                "(dispersão logit em 1/min); recebido: {!r}.".format(theta)
+            )
+        return assign_sue(
+            graph,
+            arcs=arcs,
+            od_pairs=od_pairs,
+            zone_node=zone_node,
+            max_iter=max_iter,
+            gap_tol=gap_tol,
+            alpha=alpha,
+            beta=beta,
+            theta=theta_val,
+            progress=progress,
+            registro=registro,
+        )
 
     if method_norm in ('cfw', 'bfw'):
         func = assign_cfw if method_norm == 'cfw' else assign_bfw
@@ -912,6 +951,7 @@ __all__ = [
     'assign_fw',
     'assign_cfw',
     'assign_bfw',
+    'assign_sue',
     'assign',
     'VALID_METHODS',
 ]

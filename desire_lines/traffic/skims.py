@@ -9,7 +9,7 @@ centróide).
 Módulo em Python puro, sem dependências de bibliotecas de SIG.
 """
 
-from . import assignment, odme
+from . import odme, vdf
 
 
 def _ordenar_ids(ids):
@@ -21,8 +21,8 @@ def custos_equilibrio(arcs, flows, method, alpha=0.15, beta=4.0):
     """Calcula os custos de equilíbrio por arco (em minutos) na ordem de ``arcs``.
 
     Para ``method='aon'`` devolve os tempos em fluxo livre (``arc.t0``); para os
-    demais métodos aplica BPR com os coeficientes resolvidos por arco
-    (``assignment._bpr_coeffs``), delegando o cálculo a
+    demais métodos aplica a função de atraso resolvida por arco
+    (``vdf.especificacoes``), delegando o cálculo a
     ``odme._custos_equilibrio``.
 
     Args:
@@ -45,7 +45,7 @@ def custos_equilibrio(arcs, flows, method, alpha=0.15, beta=4.0):
     arcs_list = list(arcs)
     t0_costs = [float(arc.t0) for arc in arcs_list]
     capacities = [float(arc.capacity) for arc in arcs_list]
-    alphas, betas = assignment._bpr_coeffs(arcs_list, alpha=alpha, beta=beta)
+    specs = vdf.especificacoes(arcs_list, alpha=alpha, beta=beta)
     method_norm = str(method).strip().lower() if method else ''
     flows_list = list(flows) if flows is not None else []
     if method_norm != 'aon' and len(flows_list) != len(arcs_list):
@@ -53,7 +53,7 @@ def custos_equilibrio(arcs, flows, method, alpha=0.15, beta=4.0):
             f"Esperados {len(arcs_list)} fluxos, recebidos {len(flows_list)}."
         )
     return odme._custos_equilibrio(
-        method_norm, flows_list, t0_costs, capacities, alphas, betas
+        method_norm, flows_list, t0_costs, capacities, specs
     )
 
 

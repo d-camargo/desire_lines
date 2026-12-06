@@ -9,7 +9,7 @@ Módulo em Python puro, sem dependências de bibliotecas de SIG.
 
 import math
 
-from . import assignment, multiclass
+from . import assignment, multiclass, vdf
 
 # Limite de segurança no passo ótimo (D1): λ ≤ 0,9 / max(g_od > 0) garante que
 # nenhuma demanda positiva zere ou fique negativa em uma iteração.
@@ -326,14 +326,15 @@ def _metricas_postos(flows, postos_sets, alvos):
     return rmse_pct, z
 
 
-def _custos_equilibrio(method_norm, flows, t0_costs, capacities, alphas, betas):
-    """Calcula os custos finais por arco usados no AoN de caminhos (D1)."""
+def _custos_equilibrio(method_norm, flows, t0_costs, capacities, specs):
+    """Calcula os custos finais por arco usados no AoN de caminhos (D1).
+
+    `specs` são as especificações VDF por arco (`vdf.especificacoes`).
+    """
     if method_norm == 'aon':
         return t0_costs
     return [
-        assignment.bpr_time(
-            t0_costs[i], flows[i], capacities[i], alpha=alphas[i], beta=betas[i]
-        )
+        vdf.tempo(specs[i], t0_costs[i], flows[i], capacities[i])
         for i in range(len(t0_costs))
     ]
 
@@ -470,7 +471,7 @@ def estimar_matriz(
 
     t0_costs = [float(arc.t0) for arc in arcs_list]
     capacities = [float(arc.capacity) for arc in arcs_list]
-    alphas, betas = assignment._bpr_coeffs(
+    specs = vdf.especificacoes(
         arcs_list,
         alpha=extra_assign.get('alpha', 0.15),
         beta=extra_assign.get('beta', 4.0),
@@ -497,7 +498,7 @@ def estimar_matriz(
             break
 
         custos = _custos_equilibrio(
-            method_norm, flows_cur, t0_costs, capacities, alphas, betas
+            method_norm, flows_cur, t0_costs, capacities, specs
         )
         od_para_caminhos = [
             (o, d, t_val) for (o, d), t_val in zip(pares_nos, demandas_cur)
@@ -963,7 +964,7 @@ def estimar_matriz_multiclasse(
 
     t0_costs = [float(arc.t0) for arc in arcs_list]
     capacities = [float(arc.capacity) for arc in arcs_list]
-    alphas, betas = assignment._bpr_coeffs(
+    specs = vdf.especificacoes(
         arcs_list,
         alpha=extra_assign.get('alpha', 0.15),
         beta=extra_assign.get('beta', 4.0),
@@ -994,7 +995,7 @@ def estimar_matriz_multiclasse(
             break
 
         custos = _custos_equilibrio(
-            method_norm, flows_ucp_cur, t0_costs, capacities, alphas, betas
+            method_norm, flows_ucp_cur, t0_costs, capacities, specs
         )
 
         uniao_nos = {}

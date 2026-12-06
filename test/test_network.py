@@ -715,5 +715,118 @@ class TestCapacidadeEmUcp(unittest.TestCase):
         self.assertEqual(set(resumo), {'oficial', 'complementar', 'padrao', 'usuario'})
 
 
+class TestClasseFuncionalUrbanaNetwork(unittest.TestCase):
+    """Capacidade e FFS urbanas por classe funcional em build_directed_arcs (A4)."""
+
+    PTS = [(0.0, 0.0), (1000.0, 0.0)]
+
+    def test_highway_primary_sem_outros_dados(self):
+        """highway=primary sem outros dados ⇒ 2 faixas, 60 km/h, 1800 veíc/h, 'padrao', 'urbano'."""
+        fw, bw = build_directed_arcs(1, self.PTS, feature={'highway': 'primary'})
+        for arc in (fw, bw):
+            self.assertEqual(arc.params['lanes'], 2)
+            self.assertEqual(arc.sources['lanes'], 'padrao')
+            self.assertAlmostEqual(arc.params['vel_livre'], 60.0)
+            self.assertEqual(arc.sources['vel_livre'], 'padrao')
+            self.assertAlmostEqual(arc.capacity, 1800.0)
+            self.assertEqual(arc.sources['capacidade'], 'padrao')
+            self.assertAlmostEqual(arc.t0, 1.0)  # 1 km a 60 km/h = 1 min
+            self.assertEqual(arc.scope, 'urbano')
+            self.assertEqual(arc.sources['classe_funcional'], 'oficial')
+
+    def test_classes_e_links_tabela_a4(self):
+        """Todas as classes da tabela A4 e variantes *_link usam cap/faixa × faixas e scope='urbano'."""
+        casos = [
+            ('motorway', 2, 90.0, 4000.0),
+            ('motorway_link', 2, 90.0, 4000.0),
+            ('trunk', 2, 80.0, 3600.0),
+            ('primary_link', 2, 60.0, 1800.0),
+            ('secondary', 1, 50.0, 800.0),
+            ('secondary_link', 1, 50.0, 800.0),
+            ('tertiary', 1, 40.0, 700.0),
+            ('unclassified', 1, 40.0, 600.0),
+            ('residential', 1, 30.0, 500.0),
+            ('living_street', 1, 20.0, 300.0),
+            ('service', 1, 20.0, 400.0),
+        ]
+        for hw, lanes_esp, ffs_esp, cap_esp in casos:
+            fw, _ = build_directed_arcs(1, self.PTS, feature={'highway': hw})
+            self.assertEqual(fw.params['lanes'], lanes_esp, hw)
+            self.assertAlmostEqual(fw.params['vel_livre'], ffs_esp, msg=hw)
+            self.assertAlmostEqual(fw.capacity, cap_esp, msg=hw)
+            self.assertAlmostEqual(fw.t0, 60.0 / ffs_esp, msg=hw)
+            self.assertEqual(fw.scope, 'urbano', hw)
+            self.assertEqual(fw.sources['lanes'], 'padrao', hw)
+            self.assertEqual(fw.sources['vel_livre'], 'padrao', hw)
+            self.assertEqual(fw.sources['capacidade'], 'padrao', hw)
+
+    def test_lanes_e_capacidade_do_usuario_vencem(self):
+        """Campo lanes/capacidade na feição ou override do usuário vence o padrão da classe."""
+        # lanes na feição (3 faixas × 900 = 2700)
+        fw_l, _ = build_directed_arcs(1, self.PTS, feature={'highway': 'primary', 'lanes': 3})
+        self.assertEqual(fw_l.params['lanes'], 3)
+        self.assertEqual(fw_l.sources['lanes'], 'oficial')
+        self.assertAlmostEqual(fw_l.capacity, 2700.0)
+        self.assertEqual(fw_l.scope, 'urbano')
+
+        # lanes por override do usuário
+        fw_lu, _ = build_directed_arcs(
+            1, self.PTS, feature={'highway': 'primary'}, overrides={'lanes': 4}
+        )
+        self.assertEqual(fw_lu.params['lanes'], 4)
+        self.assertEqual(fw_lu.sources['lanes'], 'usuario')
+        self.assertAlmostEqual(fw_lu.capacity, 3600.0)
+        self.assertEqual(fw_lu.scope, 'urbano')
+
+        # capacidade por override do usuário vence tabela da A4 e mantém scope='urbano'
+        fw_cu, _ = build_directed_arcs(
+            1, self.PTS, feature={'highway': 'primary'}, overrides={'capacidade': 2500.0}
+        )
+        self.assertAlmostEqual(fw_cu.capacity, 2500.0)
+        self.assertEqual(fw_cu.sources['capacidade'], 'usuario')
+        self.assertEqual(fw_cu.scope, 'urbano')
+
+        # capacidade na feição vence tabela da A4
+        fw_cf, _ = build_directed_arcs(
+            1, self.PTS, feature={'highway': 'primary', 'capacidade': 2100.0}
+        )
+        self.assertAlmostEqual(fw_cf.capacity, 2100.0)
+        self.assertEqual(fw_cf.sources['capacidade'], 'oficial')
+        self.assertEqual(fw_cf.scope, 'urbano')
+
+    def test_malha_sem_highway_da_exatamente_mesmo_arco_de_antes(self):
+        """Sem classe funcional (ou com valor desconhecido), o caminho HCM fica intocado."""
+        from desire_lines.traffic.hcm import segment_capacity
+
+        # Rodovia padrão sem atributos
+        fw_vazio, bw_vazio = build_directed_arcs(1, self.PTS, feature={})
+        cap_hcm, scope_hcm = segment_capacity(fw_vazio.params)
+        self.assertAlmostEqual(fw_vazio.capacity, cap_hcm)
+        self.assertAlmostEqual(bw_vazio.capacity, cap_hcm)
+        self.assertEqual(fw_vazio.scope, 'rodoviario')
+        self.assertEqual(fw_vazio.scope, scope_hcm)
+        self.assertEqual(fw_vazio.params['lanes'], 1)
+        self.assertAlmostEqual(fw_vazio.params['vel_livre'], 80.0)
+        self.assertAlmostEqual(fw_vazio.t0, calculate_free_flow_time(1000.0, 80.0))
+
+        # Rodovia SNV/DER pista dupla sem highway
+        fw_dup, _ = build_directed_arcs(2, self.PTS, feature={'TipoPista': 'DUP'})
+        cap_dup, scope_dup = segment_capacity(fw_dup.params)
+        self.assertAlmostEqual(fw_dup.capacity, cap_dup)
+        self.assertEqual(fw_dup.scope, 'rodoviario')
+        self.assertEqual(fw_dup.scope, scope_dup)
+        self.assertEqual(fw_dup.params['lanes'], 2)
+        self.assertAlmostEqual(fw_dup.params['vel_livre'], 100.0)
+        self.assertAlmostEqual(fw_dup.t0, 0.6)
+
+        # highway não reconhecido cai no mesmo arco HCM que sem highway
+        fw_desc, _ = build_directed_arcs(3, self.PTS, feature={'highway': 'track'})
+        self.assertAlmostEqual(fw_desc.capacity, fw_vazio.capacity)
+        self.assertAlmostEqual(fw_desc.t0, fw_vazio.t0)
+        self.assertEqual(fw_desc.scope, fw_vazio.scope)
+        self.assertEqual(fw_desc.params['lanes'], fw_vazio.params['lanes'])
+        self.assertEqual(fw_desc.params['vel_livre'], fw_vazio.params['vel_livre'])
+
+
 if __name__ == '__main__':
     unittest.main()

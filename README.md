@@ -21,9 +21,9 @@ The plugin offers a main dialog with three tabs and a dockable panel:
 1. **OD Matrix**: imports the OD matrix (CSV) and the traffic-zone layer, and generates the centroids.
 2. **Desire Lines**: draws one straight line per OD pair between centroids, with width proportional to flow and a graduated (Natural Breaks) style you can edit in Symbology.
 3. **AoN (Delaunay)**: All-or-Nothing assignment over a synthetic Delaunay network of centroids, with optional split by direction (`flow_ab` / `flow_ba`). The metric CRS is chosen automatically (UTM, or SIRGAS 2000 / Brazil Albers, EPSG:10857, for wide areas).
-4. **Macro-simulation (Highway)** (dockable panel): per-direction capacity by HCM 6th edition (ch. 15 two-lane, ch. 12 multilane and freeway) and assignment over the real highway network (DNIT/SNV and state DER networks via GISBR). Methods are All-or-Nothing and BPR equilibrium by MSA, Frank-Wolfe, conjugate (CFW) or biconjugate (BFW, the default) Frank-Wolfe.
-   - Output: volume, capacity, v/c, approximate LOS by v/c band, time, delay, method, scope, and the provenance of every HCM parameter. No parameter is assumed silently: each has a documented default, overridable globally or by layer field.
-   - Capacity, free-flow time, one-way and BPR alpha/beta can be read from layer attributes.
+4. **Macro-simulation (Highway)** (dockable panel): per-direction capacity by HCM 6th edition (ch. 15 two-lane, ch. 12 multilane and freeway) or urban functional class (OSM `highway` hierarchy) and assignment over real road networks (DNIT/SNV and state DER networks via GISBR, OSM, or your own layer). Methods are All-or-Nothing, deterministic equilibrium by MSA, Frank-Wolfe, conjugate (CFW) or biconjugate (BFW, the default) Frank-Wolfe, and Stochastic User Equilibrium (SUE — Dial logit), using per-arc delay functions (BPR, Spiess conical, or Akçelik).
+   - Output: volume, capacity, v/c, approximate LOS by v/c band, time, delay, method, scope, and the provenance of every parameter. No parameter is assumed silently: each has a documented default, overridable globally or by layer field.
+   - Capacity, free-flow time, one-way, urban functional class, and delay-function parameters (BPR, conical, Akçelik) can be read from layer attributes; optional intersection controls and turn rules (`de_link` → `para_link`) expand only the controlled nodes and publish `<layer>_movimentos`.
    - Validated against the Sioux Falls user-equilibrium benchmark.
    - Multiclass assignment in passenger-car equivalents (PCE), with a preset for the Brazilian PNT matrices (light, heavy I and heavy II) and conversion from daily to peak-hour demand by the K factor.
    - Calibration against traffic counts (GEH), OD matrix estimation (ODME), system indicators, and a multi-sheet print layout comparing a base and a proposed scenario.
@@ -46,8 +46,10 @@ The plugin adds a single toolbar button with a drop-down arrow: the icon opens t
 
 ## Scope
 
+Macro-simulation covers **rural and interurban highways** (capacity by HCM 6th edition, ch. 12 and 15) and **macroscopic urban road networks** (such as OSM or municipal networks) for strategic planning, combining default capacity and free-flow speed by urban functional class (`classe_funcional`), per-arc delay functions (BPR, Spiess conical, and Akçelik), Dial logit stochastic equilibrium (SUE), and selective intersection expansion with fixed turn penalties and prohibitions (`<layer>_movimentos`).
+
 > [!WARNING]
-> Macro-simulation (Highway) is meant for **rural and interurban highways**. Urban crossings inside the network are flagged `escopo = 'urbano'` with a warning; they are not recomputed with an urban procedure.
+> Explicitly **out of scope**: operational/analytical urban HCM (ch. 16–22: signal timing, effective green g/C, flow-dependent intersection delay, roundabouts, and weaving), queue spillback and dynamic traffic assignment (DTA), public transit / mode split, and vehicle microsimulation. Urban crossings inside highway networks without `classe_funcional` or explicit capacity remain flagged `escopo = 'urbano'` with a warning in the log.
 
 ## Quick start with sample data
 

@@ -1,3 +1,4 @@
+import math
 import os
 from qgis.PyQt import uic, QtWidgets
 from qgis.PyQt.QtCore import Qt, QLocale
@@ -46,6 +47,7 @@ try:
         skims,
         selectlink,
         demand,
+        movimentos,
     )
 except ImportError:
     import aon, scenario_layout, ui_common, od_matrix
@@ -66,6 +68,7 @@ except ImportError:
         skims,
         selectlink,
         demand,
+        movimentos,
     )
 
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
@@ -84,6 +87,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         # scenario records) and the last layout built by the Scenarios tab.
         self._last_assignment_mem = None
         self.last_scenario_layout = None
+        self._has_expanded_intersections = False
+        self.traffic_movimentos_avisos = []
 
         self._build_traffic_params_ui()
         self._build_class_ui()
@@ -171,6 +176,20 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taComplCombo.setLayer(None)
         self.taComplCombo.layerChanged.connect(self._update_traffic_tab_state)
         self.taComplCombo.currentIndexChanged.connect(self._update_traffic_tab_state)
+        self.taIntersectionsCombo.setFilters(
+            QgsMapLayerProxyModel.Filter.PointLayer
+            if hasattr(QgsMapLayerProxyModel, 'Filter')
+            else QgsMapLayerProxyModel.PointLayer
+        )
+        self.taIntersectionsCombo.setAllowEmptyLayer(True)
+        self.taIntersectionsCombo.setLayer(None)
+        self.taTurnsCombo.setFilters(
+            QgsMapLayerProxyModel.Filter.VectorLayer
+            if hasattr(QgsMapLayerProxyModel, 'Filter')
+            else QgsMapLayerProxyModel.VectorLayer
+        )
+        self.taTurnsCombo.setAllowEmptyLayer(True)
+        self.taTurnsCombo.setLayer(None)
         
         self.taOriginField.setFilters(QgsFieldProxyModel.Int)
         self.taDestField.setFilters(QgsFieldProxyModel.Int)
@@ -202,12 +221,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return os.path.abspath(path)
         return os.path.join(os.path.expanduser('~'), 'output.gpkg')
 
-    # taMethod combo order must match: index 0 = AoN, 1 = MSA, 2 = FW, 3 = CFW, 4 = BFW (D5, D10).
-    TRAFFIC_METHODS = ('aon', 'msa', 'fw', 'cfw', 'bfw')
+    # taMethod combo order must match: index 0 = AoN, 1 = MSA, 2 = FW, 3 = CFW, 4 = BFW, 5 = SUE (D5, D10).
+    TRAFFIC_METHODS = ('aon', 'msa', 'fw', 'cfw', 'bfw', 'sue')
 
     # Linhas do catálogo que moram na aba Alocação (custo e topologia do arco, D1).
-    ASSIGNMENT_PARAM_KEYS = ('vel_livre', 'bpr_alpha', 'bpr_beta',
-                             'capacidade', 'tempo_livre', 'mao_unica')
+    ASSIGNMENT_PARAM_KEYS = (
+        'vel_livre', 'funcao_atraso', 'bpr_alpha', 'bpr_beta',
+        'conica_alpha', 'akcelik_j', 'akcelik_t',
+        'capacidade', 'tempo_livre', 'mao_unica',
+    )
     # Linhas que aparecem nas DUAS abas (espelhadas, D2).
     SHARED_PARAM_KEYS = ('vel_livre',)
 
@@ -435,7 +457,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         }
 
     def _traffic_method(self):
-        """Return the selected assignment method id ('aon', 'msa', 'fw', 'cfw' or 'bfw')."""
+        """Return the selected assignment method id ('aon', 'msa', 'fw', 'cfw', 'bfw' or 'sue')."""
         return self.TRAFFIC_METHODS[self.taMethod.currentIndex()]
 
     # --- Demand classes, matrix unit and conversion factors (issues #4, #7) --
@@ -548,15 +570,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             'Directional factor D (0.5 ≤ D ≤ 1). Required when the matrix is '
             'two-way; 0 means "not informed" and blocks the run.'))
 
-        self.taAssignGrid.addWidget(self.taLabelMatrixUnit, 9, 0)
-        self.taAssignGrid.addWidget(self.taMatrixUnit, 9, 1)
-        self.taAssignGrid.addWidget(self.taLabelPeakFactorK, 9, 2)
-        self.taAssignGrid.addWidget(self.taPeakFactorK, 9, 3)
-        self.taAssignGrid.addWidget(self.taLabelPeriodHours, 10, 0)
-        self.taAssignGrid.addWidget(self.taPeriodHours, 10, 1)
-        self.taAssignGrid.addWidget(self.taTwoWayCheck, 11, 0, 1, 2)
-        self.taAssignGrid.addWidget(self.taLabelDirSplit, 11, 2)
-        self.taAssignGrid.addWidget(self.taDirSplit, 11, 3)
+        self.taAssignGrid.addWidget(self.taLabelMatrixUnit, 12, 0)
+        self.taAssignGrid.addWidget(self.taMatrixUnit, 12, 1)
+        self.taAssignGrid.addWidget(self.taLabelPeakFactorK, 12, 2)
+        self.taAssignGrid.addWidget(self.taPeakFactorK, 12, 3)
+        self.taAssignGrid.addWidget(self.taLabelPeriodHours, 13, 0)
+        self.taAssignGrid.addWidget(self.taPeriodHours, 13, 1)
+        self.taAssignGrid.addWidget(self.taTwoWayCheck, 14, 0, 1, 2)
+        self.taAssignGrid.addWidget(self.taLabelDirSplit, 14, 2)
+        self.taAssignGrid.addWidget(self.taDirSplit, 14, 3)
 
         # Explicit helper button in the Calibration group to fill 1/f (D5).
         self.taApplyCalibFactor = QtWidgets.QPushButton(
@@ -686,7 +708,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taSkimCheck.setToolTip(self.tr(
             'Writes the zone × zone skim table (<table>_skim) with congested '
             'time, free-flow time and distance to the output GeoPackage.'))
-        self.taAssignGrid.addWidget(self.taSkimCheck, 12, 0, 1, 4)
+        self.taAssignGrid.addWidget(self.taSkimCheck, 15, 0, 1, 4)
 
     def _build_select_link_ui(self):
         """Create the Select link analysis button in the Assignment tab (D4)."""
@@ -1442,10 +1464,14 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         for widget in (self.taRecorte, self.taLabelRecorte):
             widget.setEnabled(from_gisbr and is_regional)
 
-        is_equilibrium = self._traffic_method() != 'aon'
+        method = self._traffic_method()
+        is_equilibrium = method != 'aon'
         for widget in (self.taMaxIter, self.taGapTol,
                        self.taLabelMaxIter, self.taLabelGapTol):
             widget.setEnabled(is_equilibrium)
+        is_sue = method == 'sue'
+        for widget in (self.taTheta, self.taLabelTheta):
+            widget.setEnabled(is_sue)
 
         uf_ok = len(self.taUf.text().strip()) == 2
         regional_ok = (not is_regional) or bool(self.taRecorte.currentData())
@@ -1544,6 +1570,209 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return ', '.join(items[:max_items]) + ', …'
         return ', '.join(items)
 
+    INTERSECTION_SNAP_TOL_M = 15.0
+
+    @staticmethod
+    def _clean_feature_attr(val):
+        """Convert QGIS NULL / blank strings to None; keep 0 and False intact."""
+        if val is None or val == NULL:
+            return None
+        if isinstance(val, str):
+            stripped = val.strip()
+            return stripped if stripped else None
+        return val
+
+    def _read_intersection_controls(
+        self,
+        layer,
+        arcs,
+        work_crs=None,
+        precision=3,
+        snap_tol_m=INTERSECTION_SNAP_TOL_M,
+    ):
+        """Read the optional intersection-control point layer for ``movimentos.expandir``.
+
+        Returns ``(controles, avisos)``. Points are transformed into ``work_crs``
+        when needed and matched to the nearest network node within ``snap_tol_m``
+        metres (exact coordinate match first); points farther away are passed
+        through as coordinates so ``movimentos.expandir`` reports them.
+        """
+        if layer is None:
+            return None, []
+        if not hasattr(layer, 'getFeatures'):
+            return layer, []
+
+        avisos = []
+        fields_by_lower = {f.name().lower(): f.name() for f in layer.fields()}
+        has_ctrl_field = any(
+            k in fields_by_lower for k in ('controle', 'tipo', 'control')
+        )
+        has_pen_field = any(
+            col in fields_by_lower
+            for mov in movimentos.MOVIMENTOS
+            for col in (f'pen_{mov}_s', f'pen_{mov}', f'{mov}_s')
+        )
+        if not has_ctrl_field and not has_pen_field:
+            avisos.append(
+                self.tr(
+                    "Intersection control layer '{}' has no 'controle' field; ignored."
+                ).format(layer.name())
+            )
+            return [], avisos
+
+        nos_malha = set()
+        for arc in arcs or []:
+            if getattr(arc, 'scope', None) in network.VIRTUAL_SCOPES:
+                continue
+            nos_malha.add(arc.from_node)
+            nos_malha.add(arc.to_node)
+        nos_xy = [
+            no for no in nos_malha
+            if isinstance(no, tuple) and len(no) == 2
+        ]
+
+        xform = None
+        layer_crs = layer.crs() if hasattr(layer, 'crs') else None
+        if (work_crs is not None and layer_crs is not None
+                and work_crs.isValid() and layer_crs.isValid()
+                and layer_crs != work_crs):
+            xform = QgsCoordinateTransform(
+                layer_crs, work_crs, QgsProject.instance())
+
+        controles = []
+        for feat in layer.getFeatures():
+            geom = feat.geometry()
+            if geom is None or geom.isEmpty():
+                avisos.append(
+                    self.tr(
+                        "Intersection control feature #{} has empty geometry; ignored."
+                    ).format(feat.id())
+                )
+                continue
+            pt = geom.centroid().asPoint()
+            if xform is not None:
+                pt = xform.transform(QgsPointXY(pt.x(), pt.y()))
+            raw_xy = (float(pt.x()), float(pt.y()))
+
+            snapped = network.node_key(raw_xy, precision=precision)
+            if raw_xy in nos_malha:
+                resolved_no = raw_xy
+            elif snapped in nos_malha:
+                resolved_no = snapped
+            elif snap_tol_m and snap_tol_m > 0.0 and nos_xy:
+                best_no = None
+                best_d = float(snap_tol_m)
+                for cand in nos_xy:
+                    d = math.hypot(cand[0] - raw_xy[0], cand[1] - raw_xy[1])
+                    if d <= best_d:
+                        best_d = d
+                        best_no = cand
+                resolved_no = best_no if best_no is not None else raw_xy
+            else:
+                resolved_no = raw_xy
+
+            entry = {'no': resolved_no}
+            for key in ('controle', 'tipo', 'control', 'origem', 'proveniencia', 'fonte'):
+                if key in fields_by_lower:
+                    val = self._clean_feature_attr(feat[fields_by_lower[key]])
+                    if val is not None:
+                        entry[key] = val
+
+            custom_pen = {}
+            for mov in movimentos.MOVIMENTOS:
+                for col in (f'pen_{mov}_s', f'pen_{mov}', f'{mov}_s'):
+                    if col in fields_by_lower:
+                        val = self._clean_feature_attr(feat[fields_by_lower[col]])
+                        if val is not None:
+                            custom_pen[mov] = val
+                            break
+            if custom_pen:
+                entry['penalidades'] = custom_pen
+
+            controles.append(entry)
+
+        return controles, avisos
+
+    def _read_turn_rules(self, layer):
+        """Read the optional prohibited/penalized turns layer for ``movimentos.expandir``.
+
+        Returns ``(regras, avisos)``.
+        """
+        if layer is None:
+            return None, []
+        if not hasattr(layer, 'getFeatures'):
+            return layer, []
+
+        avisos = []
+        fields_by_lower = {f.name().lower(): f.name() for f in layer.fields()}
+        has_de = any(
+            k in fields_by_lower
+            for k in ('de', 'de_link', 'from_link', 'link_de', 'from_arc')
+        )
+        has_para = any(
+            k in fields_by_lower
+            for k in ('para', 'para_link', 'to_link', 'link_para', 'to_arc')
+        )
+        if not has_de or not has_para:
+            avisos.append(
+                self.tr(
+                    "Turns layer '{}' is missing required 'de_link'/'para_link' fields; ignored."
+                ).format(layer.name())
+            )
+            return [], avisos
+
+        regras = []
+        for feat in layer.getFeatures():
+            row = {}
+            for low, orig in fields_by_lower.items():
+                val = self._clean_feature_attr(feat[orig])
+                if val is not None:
+                    row[low] = val
+            regras.append(row)
+        return regras, avisos
+
+    def _expand_intersections(
+        self,
+        arcs,
+        controles_layer,
+        regras_layer,
+        work_crs=None,
+        precision=3,
+    ):
+        """Expand intersections via ``movimentos.expandir`` and log any warnings.
+
+        When both layers are None, returns ``(arcs, False)`` unchanged.
+        """
+        if controles_layer is None and regras_layer is None:
+            return arcs, False
+
+        avisos = []
+        controles, avisos_ctrl = self._read_intersection_controls(
+            controles_layer, arcs, work_crs=work_crs, precision=precision)
+        avisos.extend(avisos_ctrl)
+        regras, avisos_reg = self._read_turn_rules(regras_layer)
+        avisos.extend(avisos_reg)
+
+        expanded_arcs, avisos_exp = movimentos.expandir(
+            arcs, controles=controles, regras=regras)
+        avisos.extend(avisos_exp)
+
+        self.traffic_movimentos_avisos = list(avisos)
+        for aviso in avisos:
+            QgsMessageLog.logMessage(
+                str(aviso), 'Desire Lines', Qgis.MessageLevel.Warning)
+
+        has_expanded = (
+            any(getattr(a, 'scope', None) == network.MOVIMENTO_SCOPE
+                for a in expanded_arcs)
+            or len(expanded_arcs) != len(arcs)
+            or any(
+                a.from_node != b.from_node or a.to_node != b.to_node
+                for a, b in zip(arcs, expanded_arcs)
+            )
+        )
+        return expanded_arcs, has_expanded
+
     def build_traffic_network(
         self,
         road_layer=None,
@@ -1566,6 +1795,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         connector_ffs_kmh=None,
         connector_capacity_vph=None,
         capacidade_em_ucp=False,
+        controles_layer=None,
+        regras_layer=None,
     ):
         """Turn a highway layer into directed arcs plus a routable graph (steps 18-19).
 
@@ -1635,6 +1866,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         """
         self.traffic_anchors = {}
         self.traffic_complementos = {}
+        self.traffic_movimentos_avisos = []
+        self._has_expanded_intersections = False
         if compl_layer is None and hasattr(self, 'taComplCombo'):
             compl_layer = self.taComplCombo.currentLayer()
         if compl_max_dist_m is None and hasattr(self, 'taComplMaxDist'):
@@ -1802,6 +2035,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return None, [], {}, []
 
         if not centroids:
+            if controles_layer is not None or regras_layer is not None:
+                arcs, self._has_expanded_intersections = self._expand_intersections(
+                    arcs, controles_layer, regras_layer,
+                    work_crs=work_crs, precision=precision)
             return graph.build_graph(arcs), arcs, {}, []
 
         if connector_ffs_kmh is None:
@@ -1865,6 +2102,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                         'the nearest link was ambiguous: zones {}.').format(
                             len(anchor_report['fallback']),
                             self._format_zone_ids(fallback_keys)))
+
+        all_arcs, self._has_expanded_intersections = self._expand_intersections(
+            all_arcs, controles_layer, regras_layer,
+            work_crs=work_crs, precision=precision)
 
         return graph.build_graph(all_arcs), all_arcs, zone_node, unconnected
 
@@ -2000,7 +2241,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         compl_links = len({
             getattr(a, 'link_id', None)
             for a in (arcs or [])
-            if getattr(a, 'scope', None) != network.CONNECTOR_LINK_ID
+            if getattr(a, 'scope', None) not in network.VIRTUAL_SCOPES
             and any(v == 'complementar' for v in (getattr(a, 'sources', None) or {}).values())
             and getattr(a, 'link_id', None) is not None
         })
@@ -2271,6 +2512,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             connector_ffs_kmh=self.taConnSpeed.value(),
             connector_capacity_vph=self.taConnCapacity.value(),
             capacidade_em_ucp=bool(class_specs),
+            controles_layer=self.taIntersectionsCombo.currentLayer(),
+            regras_layer=self.taTurnsCombo.currentLayer(),
         )
         if g is None or not zone_node:
             return None
@@ -2340,6 +2583,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         method = self._traffic_method()
         scenario_name = self.taScenarioName.text().strip()
         ind = None
+        mov_table = None
+        atraso_inter = None
         skim_table = None
         skim_summary = None
 
@@ -2348,6 +2593,13 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         # assumed in silence (D7).
         specs = None
         if self._is_multiclass():
+            if method == 'sue':
+                self._push_message(self.tr(
+                    'SUE (logit, Dial) supports a single demand class only: '
+                    'remove the rows of the "Demand classes" table or choose '
+                    'another method.'),
+                    level='warning')
+                return
             specs = self._validate_class_inputs()
             if specs is None:
                 return
@@ -2382,10 +2634,14 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     od_pairs = multiclass.aplicar_fator_k(
                         [multiclass.Classe('demanda', od_pairs, 1.0, False)], f
                     )[0].od_pairs
+                assign_kwargs = {
+                    'max_iter': self.taMaxIter.value(),
+                    'gap_tol': gap_tol,
+                }
+                if method == 'sue':
+                    assign_kwargs['theta'] = self.taTheta.value()
                 flows, _history, stats = assignment.assign(
-                    g, arcs, od_pairs, method=method,
-                    max_iter=self.taMaxIter.value(),
-                    gap_tol=gap_tol)
+                    g, arcs, od_pairs, method=method, **assign_kwargs)
             stats = self._annotate_stats(stats, specs, conv)
             suffix = scenarios.slug(scenario_name)
             table = (f"alocacao_{stats.get('metodo', method)}_{suffix}"
@@ -2400,11 +2656,31 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             base_table = table or mem.name()
             records, _geoms = outputs.registros_da_camada(mem)
             ind = scenarios.indicadores(records)
+            has_movimentos = (
+                self._has_expanded_intersections
+                or any(
+                    getattr(a, 'scope', None) == network.MOVIMENTO_SCOPE
+                    for a in arcs
+                )
+            )
+            atraso_inter = (
+                outputs.atraso_intersecoes_veic_h(arcs, flows, stats=stats)
+                if has_movimentos else None
+            )
             summary = outputs.resumo_to_layer(
-                ind, stats, scenario_name or None, base_table)
+                ind, stats, scenario_name or None, base_table,
+                atraso_intersecoes_veic_h=atraso_inter)
             ui_common.write_layer_to_gpkg_file(
                 summary, self._output_path(), f'{base_table}_resumo',
                 QgsProject.instance().transformContext())
+            # Expanded intersection movements (<table>_movimentos), only when
+            # at least one intersection node was expanded (A3).
+            if has_movimentos:
+                mov_table = f'{base_table}_movimentos'
+                mov_mem = outputs.movimentos_to_layer(
+                    arcs, flows, stats=stats, crs=self.traffic_crs,
+                    layer_name=mov_table)
+                self._write_layer_to_gpkg(mov_mem, mov_table)
             # Skim matrix (<table>_skim): zone × zone times and distances
             # computed on the final equilibrium (or AoN free-flow) costs (D4).
             if self.taSkimCheck.isChecked():
@@ -2428,6 +2704,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         notes = [self._provenance_note(arcs)]
         notes.extend(self._class_notes(stats, specs, conv))
+        if stats.get('theta') is not None:
+            notes.append(self.tr('θ = {:g} 1/min').format(stats['theta']))
         gap_not_reached = False
         if stats['gap'] is None:
             notes.append(self.tr(
@@ -2453,6 +2731,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             notes.append(self.tr('veh·h: {}; veh·km: {}').format(
                 scenario_layout._num(ind['veic_h']),
                 scenario_layout._num(ind['veic_km'])))
+        if mov_table is not None:
+            notes.append(self.tr('movements: {} (intersection delay: {} veh·h)').format(
+                mov_table, scenario_layout._num(atraso_inter)))
         if skim_summary is not None:
             if skim_summary['inalcancaveis']:
                 notes.append(self.tr('skim: {} ({} pairs, {} unreachable)').format(
@@ -2463,7 +2744,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     skim_table, skim_summary['pares']))
         road_arcs = sum(
             1 for a in arcs
-            if getattr(a, 'scope', None) != network.CONNECTOR_LINK_ID
+            if getattr(a, 'scope', None) not in network.VIRTUAL_SCOPES
         )
         self._push_message(
             self.tr('{} done: {} pairs allocated over {} arcs — {}').format(
@@ -2498,6 +2779,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def run_select_link(self):
         """"Select link analysis": decompose traffic crossing selected arcs or posts (D4/D5)."""
+        if self._traffic_method() == 'sue':
+            self._push_message(
+                self.tr(
+                    'Select-link analysis does not support SUE (logit, Dial): '
+                    'choose AoN, MSA, FW, CFW or BFW.'
+                ),
+                level='warning',
+            )
+            return
         assign_layer = self.taCalibAssignCombo.currentLayer()
         posts_layer = self.taCountsCombo.currentLayer()
 
@@ -2829,6 +3119,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         method = self._traffic_method()
         gap_tol = self.taGapTol.value()
         max_iter = self.taMaxIter.value()
+        theta = self.taTheta.value() if method == 'sue' else None
         table = 'matriz_od_gravidade'
 
         progress = (
@@ -2866,9 +3157,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     pares = multiclass.aplicar_fator_k(
                         [multiclass.Classe('demanda', pares, 1.0, False)], f
                     )[0].od_pairs
+                assign_kwargs = {'max_iter': max_iter, 'gap_tol': gap_tol}
+                if method == 'sue':
+                    assign_kwargs['theta'] = theta
                 flows, _hist, stats = assignment.assign(
-                    g, arcs, pares, method=method,
-                    max_iter=max_iter, gap_tol=gap_tol)
+                    g, arcs, pares, method=method, **assign_kwargs)
                 custos = skims.custos_equilibrio(
                     arcs, flows, method=stats.get('metodo', method))
                 linhas, _resumo = skims.calcular_skims(g, custos, zone_node)
@@ -3783,6 +4076,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def run_odme(self):
         """Estimate the OD matrix from traffic counts via bi-level Spiess ODME (D3, D4, D5, D6)."""
+        if self._traffic_method() == 'sue':
+            self._push_message(
+                self.tr(
+                    'ODME does not support SUE (logit, Dial): choose AoN, '
+                    'MSA, FW, CFW or BFW on the Assignment tab.'
+                ),
+                level='warning',
+            )
+            return
         if self._is_multiclass():
             return self._run_odme_multiclass()
         ok, conv = self._input_conversion()
