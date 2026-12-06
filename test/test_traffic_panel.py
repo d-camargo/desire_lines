@@ -3595,6 +3595,71 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             'seed_matrix': seed_matrix,
         }
 
+    def test_odme_multiclass_total_row_covered_is_left_out_of_fit(self):
+        """Linha total coberta por leves+pesados sai do ajuste mas segue no GEH e na mensagem (issue #19 b)."""
+        from qgis.core import QgsProject, QgsVectorLayer
+        from desire_lines.traffic import odme as odme_mod
+
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'odme_cov.gpkg'))
+
+        class_defs = [
+            ('Leves', 1.0, False, 0.8),
+            ('Pesados', 2.0, True, 0.2),
+        ]
+        count_defs = [
+            ('cont_leves', ['Leves']),
+            ('cont_pesados', ['Pesados']),
+            ('cont_total', ['Leves', 'Pesados']),
+        ]
+        fx = self._setup_sioux_falls_multiclass_odme(
+            class_defs, count_defs, seed_scale=0.7, unit='hora', count_scale=1.0
+        )
+        self.dialog.taCalibFactor.setValue(1.0)
+        n_postos = len(fx['posts_rows'])
+
+        project = QgsProject.instance()
+        added_layers = {}
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            project.addMapLayers([lyr])
+            self.addCleanup(lambda lid=lyr.id(): project.removeMapLayers([lid]))
+            added_layers[name] = lyr
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+
+        capturado = {}
+        original = odme_mod.estimar_matriz_multiclasse
+
+        def _spy(g, arcs, classes, observacoes, **kwargs):
+            capturado['observacoes'] = list(observacoes)
+            return original(g, arcs, classes, observacoes, **kwargs)
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch.object(odme_mod, 'estimar_matriz_multiclasse', side_effect=_spy):
+            self.dialog.run_odme()
+
+        obs = capturado['observacoes']
+        classes_obs = [tuple(o[1]) for o in obs]
+        # Nenhuma observação da linha total entra no ajuste
+        self.assertNotIn(('Leves', 'Pesados'), classes_obs)
+        self.assertEqual(len(obs), 2 * n_postos)
+
+        # Total segue no GEH de diagnóstico, com todos os postos
+        self.assertIn('calibracao_geh_odme_cont_total', added_layers)
+        self.assertEqual(
+            added_layers['calibracao_geh_odme_cont_total'].featureCount(), n_postos
+        )
+
+        level, msg = self.dialog.last_message
+        self.assertIn(f'{n_postos} observation(s)'.replace(str(n_postos), str(2 * n_postos)), msg)
+        self.assertIn('cont_total: %d post(s) left out of the fit' % n_postos, msg)
+
     def test_odme_sioux_falls_multiclass_two_classes_and_reload(self):
         """2 classes (UCP 1 e 2) em Sioux Falls: alocacao_odme, matriz_od_odme_classes, GEH por linha, %RMSE cai e recarga funciona (D4, D6)."""
         from qgis.core import (

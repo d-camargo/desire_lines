@@ -3112,10 +3112,12 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             # 4. Match count posts per row in taOdmeCountTable (D4)
             arc_idx_by_id = {str(arc.arc_id): i for i, arc in enumerate(arcs)}
             observacoes = []
+            observacoes_diag = []
             row_data = []
             total_valid_posts = 0
             transform_ctx = QgsProject.instance().transformContext()
 
+            # Pass 1: match posts of every row, keeping the candidates
             for count_field, row_classes in count_rows:
                 try:
                     resultados_row, n_invalidos_row = counts.casar_postos(
@@ -3132,13 +3134,12 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     return
 
                 total_valid_posts += len(resultados_row)
-                obs_entries = []
-                post_obs_map = []
+                candidatos = []
                 n_sem_link = 0
                 for r in resultados_row:
                     if r.get('faixa') == 'sem_link':
                         n_sem_link += 1
-                        post_obs_map.append((r, None))
+                        candidatos.append((r, None))
                         continue
                     indices = {
                         arc_idx_by_id[aid]
@@ -3147,22 +3148,61 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     }
                     if not indices:
                         n_sem_link += 1
-                        post_obs_map.append((r, None))
+                        candidatos.append((r, None))
                         continue
-                    contagem = float(r['contagem'])
-                    obs_idx = len(observacoes)
-                    observacoes.append((indices, list(row_classes), contagem / fator))
-                    obs_entries.append((r, obs_idx))
-                    post_obs_map.append((r, obs_idx))
+                    candidatos.append((r, indices))
 
                 row_data.append({
                     'field': count_field,
                     'classes': list(row_classes),
-                    'obs_entries': obs_entries,
-                    'post_obs_map': post_obs_map,
+                    'candidatos': candidatos,
                     'n_invalidos': n_invalidos_row,
                     'n_sem_link': n_sem_link,
                 })
+
+            # Pass 2: a row's observation at a post is left out of the fit when
+            # finer rows cover all of its classes at that same post
+            cobertas = odme.observacoes_cobertas([
+                (
+                    row['classes'],
+                    [r['posto'] for r, idx in row['candidatos'] if idx is not None],
+                )
+                for row in row_data
+            ])
+
+            # Pass 3: fit observations first, then diagnostic-only ones, so the
+            # indices into observacoes stay valid in the combined list
+            pendentes_diag = []
+            for row, cobertos in zip(row_data, cobertas):
+                obs_entries = []
+                post_obs_map = []
+                n_cobertas = 0
+                for r, indices in row['candidatos']:
+                    if indices is None:
+                        post_obs_map.append((r, None))
+                        continue
+                    contagem = float(r['contagem'])
+                    alvo = (indices, list(row['classes']), contagem / fator)
+                    if r['posto'] in cobertos:
+                        n_cobertas += 1
+                        pendentes_diag.append((row, len(post_obs_map), alvo))
+                        post_obs_map.append((r, None))
+                        continue
+                    obs_idx = len(observacoes)
+                    observacoes.append(alvo)
+                    obs_entries.append((r, obs_idx))
+                    post_obs_map.append((r, obs_idx))
+                row['obs_entries'] = obs_entries
+                row['post_obs_map'] = post_obs_map
+                row['n_cobertas'] = n_cobertas
+                row['diag_entries'] = []
+            for row, pos, alvo in pendentes_diag:
+                observacoes_diag.append(alvo)
+                diag_idx = len(observacoes) + len(observacoes_diag) - 1
+                r = row['post_obs_map'][pos][0]
+                row['post_obs_map'][pos] = (r, diag_idx)
+                row['diag_entries'].append((r, diag_idx))
+            observacoes_all = observacoes + observacoes_diag
 
             if total_valid_posts == 0:
                 self._push_message(
@@ -3228,8 +3268,12 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             self._write_layer_to_gpkg(od_mem_layer, 'matriz_od_odme_classes')
 
             # 8. Publish one post-ODME GEH layer per count row (D6)
-            vols_before = odme.volumes_observacoes(fluxos_classe_before, observacoes)
-            vols_after = odme.volumes_observacoes(fluxos_classe_after, observacoes)
+            vols_before = odme.volumes_observacoes(
+                fluxos_classe_before, observacoes_all
+            )
+            vols_after = odme.volumes_observacoes(
+                fluxos_classe_after, observacoes_all
+            )
             used_geh_tables = set()
             for row in row_data:
                 resultados_after = []
@@ -3309,8 +3353,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         all_obs_entries = []
         row_summaries = []
         for row in row_data:
-            entries = row['obs_entries']
-            all_obs_entries.extend(entries)
+            entries = row['obs_entries'] + row['diag_entries']
+            all_obs_entries.extend(row['obs_entries'])
             res_b = calibration.resumo(self._odme_obs_rows(entries, vols_before, fator))
             res_a = calibration.resumo(self._odme_obs_rows(entries, vols_after, fator))
             cls_label = '+'.join(row['classes'])
@@ -3358,6 +3402,14 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     n_sem_link_total, max_dist_m
                 )
             )
+        for row in row_data:
+            if row['n_cobertas']:
+                extra_notes.append(
+                    self.tr(
+                        '{field}: {n} post(s) left out of the fit '
+                        '(covered by finer counts)'
+                    ).format(field=row['field'], n=row['n_cobertas'])
+                )
         if unmatched:
             extra_notes.append(
                 self.tr(

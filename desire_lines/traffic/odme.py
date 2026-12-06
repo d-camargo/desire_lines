@@ -574,6 +574,49 @@ def estimar_matriz(
     return od_cur, flows_cur, historico, stats_cur
 
 
+def observacoes_cobertas(linhas):
+    """Indica, por linha da tabela de contagens, os postos cuja observação sai do ajuste.
+
+    Cada linha da tabela é um par (campo, classes cobertas). Num posto que tem
+    contagem de uma linha R e também contagens de linhas mais detalhadas, a
+    observação de R é redundante (ou conflitante) e é excluída do ajuste quando
+    a união das classes das OUTRAS linhas com observação válida no mesmo posto,
+    considerando só as linhas cujas classes são subconjunto ESTRITO das classes
+    de R, cobre todas as classes de R. A cobertura usa as linhas candidatas
+    válidas, mesmo que elas próprias também sejam excluídas (a cobertura é
+    transitiva).
+
+    Args:
+        linhas (iterable[tuple]): Sequência paralela às linhas da tabela, com
+            itens ``(classes, postos)``: ``classes`` é um iterável de nomes de
+            classe e ``postos`` é um iterável de chaves hasheáveis dos postos
+            com observação válida naquela linha.
+
+    Returns:
+        list[set]: Lista paralela a ``linhas``; cada elemento é o conjunto de
+        postos cuja observação dessa linha deve ficar fora do ajuste.
+
+    Exemplo:
+        ``total(L, P)`` num posto com ``leves(L)`` e ``pesados(P)`` é excluída;
+        sem ``pesados`` no posto, permanece.
+    """
+    norm = [(frozenset(cls), set(postos)) for cls, postos in linhas]
+    resultado = []
+    for i, (classes_i, postos_i) in enumerate(norm):
+        cobertos = set()
+        for posto in postos_i:
+            uniao = set()
+            for j, (classes_j, postos_j) in enumerate(norm):
+                if j == i or posto not in postos_j:
+                    continue
+                if classes_j < classes_i:
+                    uniao |= classes_j
+            if classes_i and classes_i <= uniao:
+                cobertos.add(posto)
+        resultado.append(cobertos)
+    return resultado
+
+
 def _validar_classes_odme(classes):
     """Valida a sequência de classes para ODME multiclasse (D2)."""
     classes_list = list(classes or [])

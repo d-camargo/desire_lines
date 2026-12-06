@@ -351,7 +351,7 @@ With a single class the method reduces exactly to single-class ODME (regression-
 * A class not covered by any observation does not change.
 * An aggregated count (for example P_I + P_II) scales both classes by the same multiplicative factor in each pair, preserving the seed's P_I/P_II ratio.
 * Route proportions are AoN paths on equilibrium costs (approximation).
-* A post with both a classified count **and** a total count yields two observations and counts twice; use the total row only where there is no classification.
+* At a post with a total count **and** classified counts that cover all of its classes, the coarser observation is left out of the fit (kept for diagnostics only), so nothing is counted twice; without full coverage it enters the fit normally.
 
 **DNIT (2026) arrangement.** DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, items iii to v, describes: (iii) multiclass equilibrium assignment with PCE 1 for light and 2 for heavy; (iv) 500 assignment iterations and 20 OD-matrix adjustment iterations; (v) relative gap of 0.0001 in both processes. The panel parameters allow this arrangement: BFW method, *Iterations* = 500 and *Gap tolerance* = 0.0001 in the Assignment tab, and *Outer iterations (re-assignment)* = 20 (20 adjustments = Outer 20). **Caveat:** the plugin's ODME outer loop stops early if the relative %RMSE improvement falls below 0.1 %; it does **not** use a gap of 0.0001 as the stopping rule for the matrix adjustment, so it may run fewer than 20 iterations.
 

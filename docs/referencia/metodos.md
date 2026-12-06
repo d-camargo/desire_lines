@@ -351,7 +351,7 @@ Com uma única classe o método se reduz exatamente ao ODME de classe única (te
 * Uma classe que nenhuma observação cobre não muda.
 * Uma contagem agregada (por exemplo P_I + P_II) escala as duas classes pelo mesmo fator multiplicativo em cada par, preservando a razão P_I/P_II da semente.
 * As proporções de rota são caminhos AoN sobre custos de equilíbrio (aproximação).
-* Um posto com contagem classificada **e** contagem total gera duas observações e conta duas vezes; use a linha do total apenas onde não há classificação.
+* Num posto com contagem total **e** contagens classificadas que cobrem todas as suas classes, a observação mais agregada é excluída do ajuste (fica só no diagnóstico), para não contar duas vezes; sem cobertura completa, ela entra normalmente.
 
 **Arranjo do DNIT (2026).** DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, itens iii a v, descreve: (iii) alocação de equilíbrio multiclasse com UCP 1 para leves e 2 para pesados; (iv) 500 iterações de alocação e 20 iterações de ajuste da matriz OD; (v) gap relativo de 0,0001 nos dois processos. Os parâmetros do painel permitem esse arranjo: método BFW, *Iterações* = 500 e *Tolerância do gap* = 0,0001 na aba Alocação, e *Iterações externas (realocação)* = 20 (20 ajustes = Outer 20). **Ressalva:** o laço externo do ODME do plugin para antes se a melhora relativa do %RMSE ficar abaixo de 0,1 %; ele **não** usa gap de 0,0001 como regra de parada do ajuste da matriz, então pode rodar menos de 20 iterações.
 

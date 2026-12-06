@@ -467,7 +467,7 @@ PNT example (classes `Matriz_L`, `Matriz_P_I`, `Matriz_P_II`):
 | `cont_pesados` | `Matriz_P_I` + `Matriz_P_II` |
 | `cont_total` (optional) | all three |
 
-* **Total row**: it is just a row with all classes ticked. **Beware of double counting:** a post with both a classified count and a total count yields two observations and counts twice; use the total row only where there is no classification.
+* **Total row**: it is just a row with all classes ticked. You can tick the total row everywhere: at a post whose finer rows (strict subsets of its classes) together cover all of its classes (e.g. total = light + heavy, or heavy = P_I + P_II), the coarser observation is left out of the fit, so nothing is counted twice; it only appears in the diagnostics (per-row GEH layer) and the final message reports how many posts were left out per row. Where the cover is incomplete, the observation enters the fit normally.
 * **Null values**: a post with a null value in a row's field simply produces no observation for that row (logged in the Message Log as `post(s) without a valid value`; not an error).
 * **Validation**: the button refuses an empty table, a row without a field, a repeated field, and a row with no class ticked (the message names the row).
 * **Unit veh/day**: with the matrix in veh/day, K is applied on input and the estimated matrix comes back divided by K. For daily counts (AADT) use factor = 1/K (K = 0.10 → factor 10). In the PNT case, with AADT: unit veh/day, K = 0.10, factor 10.
