@@ -34,6 +34,7 @@ from desire_lines.traffic.outputs import (
     skims_to_layer,
     select_link_to_layer,
     select_link_matrix_to_layer,
+    gravity_matrix_to_layer,
     desire_lines_to_layer,
 )
 
@@ -687,6 +688,7 @@ class TestSelectLinkOutputs(unittest.TestCase):
         for nome in (
             'select_link_to_layer',
             'select_link_matrix_to_layer',
+            'gravity_matrix_to_layer',
             'desire_lines_to_layer',
         ):
             self.assertIn(nome, outputs_mod.__all__)
@@ -865,6 +867,44 @@ class TestSelectLinkOutputs(unittest.TestCase):
         layer_vazia = select_link_matrix_to_layer([], 'sl_vazia')
         self.assertTrue(layer_vazia.isValid())
         self.assertEqual(layer_vazia.featureCount(), 0)
+
+    def test_gravity_matrix_to_layer_campos_tipos_e_nome_padrao(self):
+        """Tabela sem geometria origem/destino/demanda, nome padrão e tipos de id."""
+        layer = gravity_matrix_to_layer([(1, 2, 150.5), (2, 1, 75.0)])
+        self.assertTrue(layer.isValid())
+        self.assertFalse(layer.isSpatial())
+        self.assertEqual(layer.name(), 'matriz_od_gravidade')
+        self.assertEqual(layer.featureCount(), 2)
+        self.assertEqual(
+            [f.name() for f in layer.fields()], ['origem', 'destino', 'demanda']
+        )
+        self.assertIn(
+            layer.fields().field('origem').type(), _expected_field_types('Int', 'Int')
+        )
+        feats = list(layer.getFeatures())
+        self.assertEqual((feats[0]['origem'], feats[0]['destino']), (1, 2))
+        self.assertAlmostEqual(feats[0]['demanda'], 150.5)
+
+        layer_nome = gravity_matrix_to_layer([(1, 2, 1.0)], 'outra')
+        self.assertEqual(layer_nome.name(), 'outra')
+        self.assertEqual(gravity_matrix_to_layer([], '').name(), 'matriz_od_gravidade')
+
+        grande = 2 ** 31 + 5
+        layer_big = gravity_matrix_to_layer([(1, grande, 10.0)])
+        self.assertIn(
+            layer_big.fields().field('destino').type(),
+            _expected_field_types('LongLong', 'LongLong'),
+        )
+        layer_str = gravity_matrix_to_layer([('Z1', 'Z2', 42.0)])
+        self.assertIn(
+            layer_str.fields().field('origem').type(),
+            _expected_field_types('String', 'QString'),
+        )
+        self.assertEqual(next(layer_str.getFeatures())['destino'], 'Z2')
+
+        vazia = gravity_matrix_to_layer([])
+        self.assertTrue(vazia.isValid())
+        self.assertEqual(vazia.featureCount(), 0)
 
     def test_desire_lines_to_layer_geometria_entre_dois_pontos(self):
         """Cada feição liga exatamente o centróide de origem ao centróide de destino."""

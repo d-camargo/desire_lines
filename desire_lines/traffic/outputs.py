@@ -1080,6 +1080,24 @@ def select_link_matrix_to_layer(linhas, layer_name='select_link_matriz'):
     return layer
 
 
+def gravity_matrix_to_layer(linhas, layer_name='matriz_od_gravidade'):
+    """Materializa a matriz OD do modelo gravitacional numa tabela sem geometria (D7).
+
+    Campos: ``origem`` e ``destino`` (``int``, ``int64`` ou ``string`` conforme
+    os identificadores) e ``demanda`` (``double``), relível como matriz OD.
+
+    Args:
+        linhas (iterable[tuple]): Pares ``(origem, destino, demanda)``.
+        layer_name (str): Nome da camada (padrão ``'matriz_od_gravidade'``).
+
+    Returns:
+        QgsVectorLayer: Tabela em memória sem geometria.
+    """
+    if not layer_name:
+        layer_name = 'matriz_od_gravidade'
+    return select_link_matrix_to_layer(linhas, layer_name)
+
+
 def desire_lines_to_layer(linhas, pontos_zona, crs=None, layer_name='desire_lines'):
     """Materializa linhas de desejo (reta entre centróides) em camada LineString (D5).
 
@@ -1165,5 +1183,6 @@ __all__ = [
     'skims_to_layer',
     'select_link_to_layer',
     'select_link_matrix_to_layer',
+    'gravity_matrix_to_layer',
     'desire_lines_to_layer',
 ]
