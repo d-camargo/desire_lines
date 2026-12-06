@@ -326,6 +326,30 @@ The final message reports the method, number of selected arcs, number of OD pair
 !!! warning "Approximation under equilibrium methods (iteration proportions, not a unique route)"
     In Wardrop user equilibrium (**MSA**, **FW**, **CFW**, and **BFW**), **total arc volumes** are unique, whereas the split across **individual routes** is generally **not unique** when parallel paths share the same equilibrium cost. Select-link analysis replays the exact All-or-Nothing loads recorded across iterations with the algorithm's weights (for a single isolated arc, the submatrix sum matches the arc's total volume and `pct_sl = 100%`), reflecting the **proportions produced by the weighted combination of iterations** — not a unique equilibrium route solution. Furthermore, **with a high gap**, the result reflects that **unconverged state**: ensure tight convergence (such as the default BFW / 500 iterations / gap `0.0001`) before interpreting select-link shares. Under **AoN** (*All-or-Nothing*), there is a single free-flow shortest path per OD pair, so each pair is either completely included or excluded.
 
+### Gravity demand model
+
+The **Demand model (gravity)** group, on the **Assignment** tab right below the *Demand classes* group, projects a new OD matrix for future scenarios: it calibrates an impedance function on the observed matrix, redistributes the demand with a double-constrained balancing and, if requested, feeds back to the assignment. It works on a **single class** only — with rows in the class table the button is disabled and the run refuses with a warning. The theory is in [Gravity demand model](../referencia/metodos.en.md#10-gravity-demand-model).
+
+| Field | What to choose |
+|---|---|
+| *Impedance function* | Exponential, Power or Gamma |
+| *Shape exponent a* | Enabled only for Gamma (default 1.0); only $\beta$ is calibrated |
+| *Production field* / *Attraction field* | Numeric fields of the **centroids** layer, in the unit of the OD matrix. Optional: when empty, the margins of the observed matrix are used (base-year reproduction) |
+| *Feedback with assignment* | Repeats distribution and assignment (MSA on the matrices) until convergence |
+| *Max iterations* / *Tolerance* | Feedback loop parameters (default 10 and 0.01); enabled only with feedback ticked |
+
+The **Run gravity model** button is enabled when the Assignment tab inputs are ready and there are no classes. When clicked, the plugin:
+
+1. assigns the observed matrix (with the $K \cdot D$ factor of the chosen unit, if any) and computes the congested-time skim, with the tab's method;
+2. calibrates $\beta$ on the mean travel time of the observed matrix;
+3. reads productions and attractions from the fields (or uses the observed margins) and distributes with Furness;
+4. if feedback is ticked, repeats distribution and assignment until convergence (the assignment of each iteration uses the same method and factor);
+5. writes the non-spatial table **`matriz_od_gravidade`** (`origem`, `destino`, `demanda`) to the output GeoPackage and loads it into the project.
+
+The table comes back **in the same unit as the input matrix** (for example, `veh/day`), even when the assignment uses the peak hour; being a long table, it shows up in the *OD matrix* combos and can be reread and assigned on the same tab. Specification in [Gravity model OD matrix](../referencia/campos-de-saida.en.md#11-gravity-model-od-matrix-tab-4).
+
+The final message reports the function, $\beta$, the observed and modelled mean travel times (in minutes), the Furness iterations, the feedback iterations and convergence (if ticked), the warning that **attractions were scaled** to the total of the productions and the **zones without a reachable pair**. It is a **warning** when calibration, Furness or feedback do not converge; otherwise it is a success message. A production/attraction field with an empty, non-numeric or negative value is an explicit error, not a silent zero.
+
 ## Matrices by class (e.g. PNT)
 
 The assignment can handle **several vehicle classes** at once (light and heavy, for example), each with its own demand and its **PCE** (passenger-car equivalent, UCP in Portuguese). The use case is the **PNT** — *Pesquisa Nacional de Tráfego*, the Brazilian National Traffic Survey —, whose matrices come in three classes: `Matriz_L` (light), `Matriz_P_I` and `Matriz_P_II` (heavy), in **vehicles per day (AADT, VMDa)**.
@@ -509,7 +533,7 @@ The two layers must be different and carry the assignment-layer fields; otherwis
 ## The result
 
 All layers are saved in the file configured in **Output GeoPackage**:
-the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`** (and, when the skim option is checked, the non-spatial **`<table>_skim`** table), the select-link outputs (**`<base>_sl`**, **`<base>_sl_matriz`**, and **`<base>_sl_desejo`**), the **`alocacao_odme`** layer, the **`matriz_od_odme`** table (or, in multiclass, the **`matriz_od_odme_classes`** table and the **`calibracao_geh_odme_<field>`** layers, one per count), generated via the *Estimate OD matrix (ODME)* button, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
+the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`** (and, when the skim option is checked, the non-spatial **`<table>_skim`** table), the select-link outputs (**`<base>_sl`**, **`<base>_sl_matriz`**, and **`<base>_sl_desejo`**), the gravity model table **`matriz_od_gravidade`**, the **`alocacao_odme`** layer, the **`matriz_od_odme`** table (or, in multiclass, the **`matriz_od_odme_classes`** table and the **`calibracao_geh_odme_<field>`** layers, one per count), generated via the *Estimate OD matrix (ODME)* button, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
 
 The arc layers are styled by **`vc`** in fixed classes from A to F (green up to
 0.35; thick purple above 1.00). Main assignment fields:

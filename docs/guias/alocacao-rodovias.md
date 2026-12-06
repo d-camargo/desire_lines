@@ -254,6 +254,30 @@ A mensagem final informa o método, o número de arcos selecionados, o número d
 !!! warning "Aproximação nos métodos de equilíbrio (proporções das iterações, não rota única)"
     No equilíbrio de Wardrop (**MSA**, **FW**, **CFW** e **BFW**), os **volumes totais por arco** são únicos, mas a decomposição em **rotas individuais** em geral **não é única** quando existem caminhos paralelos com o mesmo custo de equilíbrio. A análise select-link recompõe exatamente as cargas Tudo-ou-Nada registradas ao longo das iterações com os pesos do algoritmo (para um arco isolado, a soma da submatriz bate com o volume total do arco e `pct_sl = 100%`), refletindo as **proporções produzidas pela combinação das iterações** — não uma rota única de equilíbrio. Além disso, **com gap alto**, o resultado reflete o **estado não convergido** da alocação: garanta convergência adequada (por exemplo, o padrão BFW / 500 iterações / gap `0,0001`) antes de interpretar as participações. No método **AoN** (*All-or-Nothing*) há um único caminho mínimo em fluxo livre por par OD, então cada par entra inteiro ou não entra.
 
+### Modelo de demanda gravitacional
+
+O grupo **Modelo de demanda (gravitacional)** ("Demand model (gravity)"), na aba **Alocação** logo abaixo do grupo *Classes de demanda*, projeta uma nova matriz OD para cenários futuros: calibra uma função de impedância sobre a matriz observada, redistribui a demanda com balanceamento de dupla restrição e, se pedido, realimenta a alocação. Funciona somente em **classe única** — com linhas na tabela de classes o botão fica desabilitado e a execução recusa com aviso. A teoria está em [Modelo de demanda gravitacional](../referencia/metodos.md#10-modelo-de-demanda-gravitacional).
+
+| Campo | O que escolher |
+|---|---|
+| *Função de impedância* ("Impedance function") | Exponencial, Potência ou Gama |
+| *Expoente de forma a* ("Shape exponent a") | Só habilitado em Gama (padrão 1,0); somente o $\beta$ é calibrado |
+| *Campo de produção* ("Production field") / *Campo de atração* ("Attraction field") | Campos numéricos da camada de **centroides**, na unidade da matriz OD. Opcionais: vazios, usam as margens da matriz observada (reprodução do ano-base) |
+| *Realimentação com a alocação* ("Feedback with assignment") | Repete distribuição e alocação (MSA sobre as matrizes) até convergir |
+| *Iterações máximas* / *Tolerância* | Parâmetros do laço de realimentação (padrão 10 e 0,01); só habilitados com a realimentação marcada |
+
+O botão **Rodar modelo gravitacional** ("Run gravity model") fica habilitado quando as entradas da aba Alocação estão prontas e não há classes. Ao clicar, o plugin:
+
+1. aloca a matriz observada (com o fator $K \cdot D$ da unidade escolhida, se houver) e calcula o skim de tempo congestionado, com o método da aba;
+2. calibra o $\beta$ pelo tempo médio de viagem da matriz observada;
+3. lê produções e atrações dos campos (ou usa as margens observadas) e distribui com Furness;
+4. se a realimentação estiver marcada, repete distribuição e alocação até convergir (a alocação de cada iteração usa o mesmo método e o mesmo fator);
+5. grava a tabela sem geometria **`matriz_od_gravidade`** (`origem`, `destino`, `demanda`) no GeoPackage de saída e a carrega no projeto.
+
+A tabela volta **na mesma unidade da matriz de entrada** (por exemplo, `veíc/dia`), mesmo quando a alocação usa a hora de pico; como é uma tabela longa, ela aparece nos combos de *Matriz OD* e pode ser relida e alocada na própria aba. Especificação em [Matriz OD do modelo gravitacional](../referencia/campos-de-saida.md#11-matriz-od-do-modelo-gravitacional-aba-4).
+
+A mensagem final informa a função, o $\beta$, os tempos médios de viagem observado e modelado (em minutos), as iterações de Furness, as iterações e a convergência da realimentação (se marcada), o aviso de **atrações escaladas** ao total das produções e as **zonas sem par** alcançável. Ela é um **aviso** quando a calibração, o Furness ou a realimentação não convergem; caso contrário, é de sucesso. Um campo de produção/atração com valor vazio, não numérico ou negativo é erro explícito, não zero em silêncio.
+
 ## Matrizes por classe (ex.: PNT)
 
 A alocação pode tratar **várias classes de veículos** ao mesmo tempo (leves e pesados, por exemplo), cada uma com sua demanda e sua **UCP** (unidade de carro de passeio). O caso de uso é a **PNT** — Pesquisa Nacional de Tráfego —, cujas matrizes vêm em três classes: `Matriz_L` (leves), `Matriz_P_I` e `Matriz_P_II` (pesados), em **veículos por dia (VMDa)**.
@@ -435,7 +459,7 @@ As duas camadas precisam ser diferentes e conter os campos da camada de alocaç�
 ## O resultado
 
 Todas as camadas são gravadas no arquivo configurado em **GeoPackage de saída**:
-as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`** (e, quando marcada a opção de skims, a tabela sem geometria **`<tabela>_skim`**), as saídas da análise select-link (**`<base>_sl`**, **`<base>_sl_matriz`** e **`<base>_sl_desejo`**), a camada **`alocacao_odme`**, a tabela **`matriz_od_odme`** (ou, em multiclasse, a tabela **`matriz_od_odme_classes`** e as camadas **`calibracao_geh_odme_<campo>`**, uma por contagem), geradas pelo botão *Estimar matriz OD (ODME)*, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
+as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`** (e, quando marcada a opção de skims, a tabela sem geometria **`<tabela>_skim`**), as saídas da análise select-link (**`<base>_sl`**, **`<base>_sl_matriz`** e **`<base>_sl_desejo`**), a tabela **`matriz_od_gravidade`** do modelo gravitacional, a camada **`alocacao_odme`**, a tabela **`matriz_od_odme`** (ou, em multiclasse, a tabela **`matriz_od_odme_classes`** e as camadas **`calibracao_geh_odme_<campo>`**, uma por contagem), geradas pelo botão *Estimar matriz OD (ODME)*, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
 
 As camadas de arcos são estilizadas por **`vc`** em classes fixas de A a F (verde até
 0,35; roxo grosso acima de 1,00). Campos principais da alocação:

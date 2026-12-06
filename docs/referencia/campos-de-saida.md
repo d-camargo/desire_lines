@@ -397,3 +397,22 @@ A execução grava três camadas no GeoPackage compartilhado de saída e as carr
 | `origem` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de origem (mesma tipagem de `<base>_sl_matriz`). |
 | `destino` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de destino (mesma tipagem de `origem`). |
 | `demanda` | Decimal (`Double`) | veíc/h ou UCP/h | Demanda select-link do par OD (mesmo valor e unidade de `<base>_sl_matriz`). |
+
+---
+
+## 11. Matriz OD do modelo gravitacional (Aba 4)
+
+Gerada pelo botão **Rodar modelo gravitacional** (*Run gravity model*) na aba **Alocação** (somente classe única). Ver o [guia](../guias/alocacao-rodovias.md#modelo-de-demanda-gravitacional).
+
+* **Nome da tabela:** `matriz_od_gravidade`, gravada no GeoPackage compartilhado de saída e carregada no projeto QGIS (uma nova execução sobrescreve a tabela).
+* **Tipo de Geometria:** nenhuma (tabela, formato longo).
+* **Módulos responsáveis:** `traffic/demand.py` (`calibrar`, `distribuir`, `realimentar`) e `traffic/outputs.py` (`gravity_matrix_to_layer`).
+* **Linhas:** os pares ordenados origem–destino com demanda positiva (sem a diagonal).
+
+| Campo | Tipo | Unidade | Descrição |
+|---|---|---|---|
+| `origem` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de origem (mesma tipagem das demais tabelas OD). |
+| `destino` | Inteiro (`Int` / `Integer64`) ou Texto (`String`) | - | Identificador da zona de destino. |
+| `demanda` | Decimal (`Double`) | **a mesma da matriz de entrada** | Demanda distribuída do par. Não é convertida para hora de pico: se a entrada é `veíc/dia`, a saída é `veíc/dia`. |
+
+Por seguir o formato longo, a tabela pode ser selecionada diretamente nos combos de *Matriz OD* das demais abas do plugin.
