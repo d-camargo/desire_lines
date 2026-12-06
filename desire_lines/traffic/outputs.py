@@ -540,8 +540,9 @@ def resumo_to_layer(ind, stats, cenario, camada):
     Campos: `chave` (string), `valor` (double), `texto` (string). Uma linha por
     indicador escalar de `INDICADORES`, mais linhas de metadados: `metodo`,
     `iteracoes`, `gap` (NULL se None), `cenario`, `camada` e `data` (ISO). Quando
-    presentes nos stats (issue #4): `unidade_matriz`, `fator_k`, `ucp_origem` e
-    `fator_k_origem` ('padrao' do preset ou 'usuario') e `classes`.
+    presentes nos stats (issues #4, #7): `unidade_matriz`, `periodo_h`,
+    `fator_k`, `fator_d`, `fator_conversao`, `ucp_origem` e `fator_k_origem`
+    ('padrao' do preset ou 'usuario') e `classes`.
 
     Args:
         ind (dict): Retorno de `scenarios.indicadores`.
@@ -575,11 +576,12 @@ def resumo_to_layer(ind, stats, cenario, camada):
         ('camada', None, str(camada or '')),
         ('data', None, datetime.now().isoformat(timespec='seconds')),
     ])
-    # Multiclasse e fator K (issue #4), só quando presentes nos stats
+    # Multiclasse e fatores de conversão (issues #4, #7), só quando presentes nos stats
     if stats.get('unidade_matriz') is not None:
         linhas.append(('unidade_matriz', None, str(stats['unidade_matriz'])))
-    if stats.get('fator_k') is not None:
-        linhas.append(('fator_k', float(stats['fator_k']), None))
+    for chave in ('periodo_h', 'fator_k', 'fator_d', 'fator_conversao'):
+        if stats.get(chave) is not None:
+            linhas.append((chave, float(stats[chave]), None))
     # Proveniência dos valores do preset ('padrao') ou digitados ('usuario')
     for chave in ('ucp_origem', 'fator_k_origem'):
         if stats.get(chave) is not None:

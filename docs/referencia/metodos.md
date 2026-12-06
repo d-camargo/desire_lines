@@ -420,9 +420,19 @@ onde $x_{c,a}$ é o fluxo da classe $c$ no arco $a$ (veículos) e $C_a$ a capaci
 
 No modo multiclasse os pesados já entram pela UCP. Descontá-los também no HCM (fator $f_{HV}$) os contaria duas vezes; por isso a capacidade é calculada com **percentual de pesados = 0** ($f_{HV} = 1$): $C = c_{base}\cdot PHF$ (pista simples) ou o equivalente multifaixa, em **UCP/h**. O parâmetro de pesados desses arcos recebe a proveniência `'multiclasse'` (`src_pct_veic_pesados`), e o resumo de proveniência não o conta. Uma **capacidade informada** pelo usuário é interpretada como UCP/h.
 
-### 9.3 Fator K e unidade da matriz
+### 9.3 Fator K, período, divisão direcional D e unidade da matriz
 
-Matrizes diárias (VMDa) viram demanda de hora de pico por $q_{hora} = K \cdot q_{dia}$, com $0 < K \le 1$, para **todas as classes**. K é obrigatório com a unidade *veíc/dia*; a unidade e o K vão para os `stats`, para a tabela `_resumo` e para a mensagem final, junto com a dica $1/K$ para contagens diárias.
+A alocação e a capacidade HCM operam sempre em **hora de pico por sentido**. A *Unidade da matriz* aceita três opções (tanto em classe única quanto em multiclasse):
+
+* **veíc/h (hora de pico)**: sem conversão temporal ($K = 1$).
+* **veíc/dia (VMDa)**: exige o fator de hora de pico $K$ ($0 < K \le 1$).
+* **veíc/período (N horas)**: exige a duração do período $N > 0$ (em horas) e o fator de hora de pico $K$ ($0 < K \le 1$), que converte a demanda acumulada no período de $N$ horas para a hora de pico.
+
+Quando a matriz OD contém demanda **nos dois sentidos** (*Matriz nos dois sentidos*), aplica-se também a **divisão direcional** $D$ ($0{,}5 \le D \le 1$, obrigatória quando marcada; caso contrário $D = 1$). O fator combinado de conversão (`fator_conversao`) é:
+
+$$f = K \cdot D, \qquad q_{\text{hora,dir}} = f \cdot q_{\text{entrada}}$$
+
+aplicado a **toda a demanda** (todas as classes no modo multiclasse). Valor `0` em qualquer campo obrigatório ($N$, $K$ ou $D$) significa "não informado" e bloqueia a execução. A unidade (`unidade_matriz`), o período (`periodo_h`), $K$ (`fator_k`), $D$ (`fator_d`) e o fator combinado (`fator_conversao`) vão para os `stats`, para a tabela `_resumo` e para a mensagem final, junto com a dica $1/K$ ou $1/f$ para calibração (que também pode ser aplicada explicitamente pelo botão *Usar 1/f da unidade da matriz* na aba Calibração).
 
 ### 9.4 Fontes do preset PNT
 
@@ -435,7 +445,7 @@ PNT é a **Pesquisa Nacional de Tráfego**. O preset do plugin usa:
 
 ### 9.5 ODME e limitações
 
-* **O ODME roda também em multiclasse**, com contagens por classe (ver [Multiclasse](#multiclasse) em 7.5), e aceita matriz em veíc/dia com o fator K (K aplicado na entrada, matriz estimada ÷K na saída).
+* **O ODME roda também em multiclasse**, com contagens por classe (ver [Multiclasse](#multiclasse) em 7.5), e aceita conversão de entrada (*veíc/dia*, *veíc/período (N horas)* e/ou *Matriz nos dois sentidos*) com o fator combinado $f = K \cdot D$ ($f$ aplicado na entrada, matriz estimada $\div f$ na saída).
 * **UCP fixa por classe.** A UCP não varia com o arco, o relevo nem o nível de congestionamento.
 * **Mesma função de custo para todas as classes.** Não há tempo, custo de pedágio ou valor do tempo por classe; as classes se distinguem apenas pela UCP e pela demanda.
 * **UCP vem do usuário ou do preset.** O plugin não infere UCP.

@@ -13,6 +13,7 @@ from desire_lines.traffic.multiclass import (
     aon_load_multi,
     aplicar_fator_k,
     assign_multiclasse,
+    fator_conversao,
 )
 from desire_lines.traffic.network import Arc
 from test.test_assignment import _rede_tres_rotas
@@ -254,6 +255,70 @@ class TestValidacoes(unittest.TestCase):
         self.assertEqual(PRESET_PNT[2][1], 2.0)
         self.assertEqual(PRESET_PNT_K, 0.10)
         self.assertEqual([p[2] for p in PRESET_PNT], [False, True, True])
+
+
+class TestFatorConversao(unittest.TestCase):
+    """Conversão de entrada (fator K e divisão direcional D — issue #7)."""
+
+    def test_ambos_none(self):
+        self.assertIsNone(fator_conversao())
+        self.assertIsNone(fator_conversao(None, None))
+
+    def test_so_k(self):
+        self.assertAlmostEqual(fator_conversao(k=0.10), 0.10)
+        self.assertAlmostEqual(fator_conversao(0.08), 0.08)
+        self.assertAlmostEqual(fator_conversao(k=1.0), 1.0)
+
+    def test_so_d(self):
+        self.assertAlmostEqual(fator_conversao(d=0.60), 0.60)
+        self.assertAlmostEqual(fator_conversao(d=0.5), 0.5)
+        self.assertAlmostEqual(fator_conversao(d=1.0), 1.0)
+
+    def test_k_e_d(self):
+        self.assertAlmostEqual(fator_conversao(k=0.10, d=0.60), 0.06)
+        self.assertAlmostEqual(fator_conversao(0.10, 0.50), 0.05)
+        self.assertAlmostEqual(fator_conversao(1.0, 1.0), 1.0)
+
+    def test_k_invalido(self):
+        for ruim in (0, 0.0, -0.1, 1.01, 'x', float('nan'), float('inf'), True, False):
+            with self.subTest(k=ruim):
+                with self.assertRaises(ValueError):
+                    fator_conversao(k=ruim)
+                with self.assertRaises(ValueError):
+                    fator_conversao(k=ruim, d=0.60)
+
+    def test_d_invalido(self):
+        for ruim in (0, 0.0, -0.5, 0.49, 1.01, 'x', float('nan'), float('inf'), True, False):
+            with self.subTest(d=ruim):
+                with self.assertRaises(ValueError):
+                    fator_conversao(d=ruim)
+                with self.assertRaises(ValueError):
+                    fator_conversao(k=0.10, d=ruim)
+
+    def test_aceite_matriz_diaria_fator_k_igual_manual(self):
+        """Critério de aceite (issue #7): matriz diária × K=0,10 == multiplicada à mão."""
+        g_ref, pares_pico = _rede_tres_rotas()
+        matriz_diaria = [(o, d, f * 10.0) for o, d, f in pares_pico]
+
+        pares_k = aplicar_fator_k(
+            [Classe('demanda', matriz_diaria, 1.0, False)], 0.10
+        )[0].od_pairs
+        pares_manual = [(o, d, f * 0.10) for o, d, f in matriz_diaria]
+
+        g_k, _ = _rede_tres_rotas()
+        vol_k, _, _ = assign(
+            g_k, arcs=g_k.arcs, od_pairs=pares_k,
+            method='bfw', max_iter=50, gap_tol=1e-9,
+        )
+        vol_manual, _, _ = assign(
+            g_ref, arcs=g_ref.arcs, od_pairs=pares_manual,
+            method='bfw', max_iter=50, gap_tol=1e-9,
+        )
+
+        self.assertEqual(len(vol_k), len(vol_manual))
+        self.assertGreater(sum(vol_k), 0.0)
+        for vk, vm in zip(vol_k, vol_manual):
+            self.assertAlmostEqual(vk, vm, places=9)
 
 
 if __name__ == '__main__':

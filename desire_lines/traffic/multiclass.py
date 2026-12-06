@@ -59,6 +59,48 @@ PRESET_PNT = [
 PRESET_PNT_K = 0.10
 
 
+def fator_conversao(k=None, d=None):
+    """Combina fator de hora de pico K e divisão direcional D num único fator.
+
+    Quando ambos são ``None``, devolve ``None`` (nenhuma conversão a aplicar).
+    Caso contrário, devolve o produto dos fatores informados, sempre em ``(0, 1]``.
+
+    Args:
+        k (float | None): Fator de hora de pico K, com ``0 < K <= 1``, ou None.
+        d (float | None): Divisão direcional D, com ``0.5 <= D <= 1``, ou None.
+
+    Returns:
+        float | None: Fator combinado em ``(0, 1]``, ou ``None`` se ambos forem None.
+
+    Raises:
+        ValueError: se K estiver fora de ``(0, 1]`` ou D fora de ``[0.5, 1]``.
+    """
+    if k is None and d is None:
+        return None
+    fator = 1.0
+    if k is not None:
+        if isinstance(k, bool):
+            raise ValueError("Fator K inválido: {!r}. Esperado 0 < K <= 1.".format(k))
+        try:
+            k_val = float(k)
+        except (TypeError, ValueError):
+            raise ValueError("Fator K inválido: {!r}. Esperado 0 < K <= 1.".format(k))
+        if not (0.0 < k_val <= 1.0):
+            raise ValueError("Fator K inválido: {!r}. Esperado 0 < K <= 1.".format(k))
+        fator *= k_val
+    if d is not None:
+        if isinstance(d, bool):
+            raise ValueError("Fator D inválido: {!r}. Esperado 0.5 <= D <= 1.".format(d))
+        try:
+            d_val = float(d)
+        except (TypeError, ValueError):
+            raise ValueError("Fator D inválido: {!r}. Esperado 0.5 <= D <= 1.".format(d))
+        if not (0.5 <= d_val <= 1.0):
+            raise ValueError("Fator D inválido: {!r}. Esperado 0.5 <= D <= 1.".format(d))
+        fator *= d_val
+    return fator
+
+
 def aplicar_fator_k(classes, k):
     """Multiplica a demanda de todas as classes pelo fator de hora de pico K.
 
@@ -459,4 +501,5 @@ __all__ = [
     'aplicar_fator_k',
     'aon_load_multi',
     'assign_multiclasse',
+    'fator_conversao',
 ]
