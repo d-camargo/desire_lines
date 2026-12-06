@@ -110,6 +110,43 @@ class PtBrTranslationsTest(unittest.TestCase):
         ).format('alocacao_bfw_skim', 6)
         self.assertEqual(nota_ok, 'skims: 6 pares → alocacao_bfw_skim')
 
+    def test_pt_gravity_strings(self):
+        """Strings do modelo gravitacional (issue #8) estão traduzidas e formatam corretamente."""
+        file_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm')
+        translator = QTranslator()
+        self.assertTrue(translator.load(file_path))
+        QCoreApplication.installTranslator(translator)
+        self.addCleanup(QCoreApplication.removeTranslator, translator)
+
+        casos = {
+            'Demand model (gravity)': 'Modelo de demanda (gravitacional)',
+            'Run gravity model': 'Rodar modelo gravitacional',
+            'Feedback with assignment': 'Realimentação com a alocação',
+            'Impedance function': 'Função de impedância',
+            'Production field': 'Campo de produção',
+            'Attraction field': 'Campo de atração',
+            'attractions scaled to the total of the productions':
+                'atrações escaladas ao total das produções',
+            'table: {} ({} pairs)': 'tabela: {} ({} pares)',
+        }
+        for origem, esperado in casos.items():
+            self.assertEqual(
+                QCoreApplication.translate('TrafficAssignmentPanel', origem), esperado)
+
+        msg = QCoreApplication.translate(
+            'TrafficAssignmentPanel',
+            'Gravity model ({func}): beta = {beta}; mean travel time observed '
+            '{obs} min, modelled {mod} min; Furness: {it} iteration(s) — {notes}'
+        ).format(func='exponencial', beta='1,5', obs='12,0', mod='12,1',
+                 it=7, notes='tabela: matriz_od_gravidade (6 pares)')
+        self.assertEqual(
+            msg,
+            'Modelo gravitacional (exponencial): beta = 1,5; tempo médio de '
+            'viagem observado 12,0 min, modelado 12,1 min; Furness: 7 '
+            'iteração(ões) — tabela: matriz_od_gravidade (6 pares)')
+
     def test_pt_select_link_strings(self):
         """Strings da análise select-link (issue #6) estão traduzidas e formatam corretamente."""
         file_path = os.path.join(
