@@ -5195,6 +5195,268 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertIn('D', d.last_message[1])
         self.assertAlmostEqual(d.taCalibFactor.value(), 2.5, places=4)
 
+    # --- Gravity demand model (issue #8, D7) ------------------------------
+
+    GRAVITY_DEMAND = {
+        (1, 2): 300.0, (2, 1): 280.0, (2, 3): 600.0,
+        (3, 2): 580.0, (1, 3): 40.0, (3, 1): 50.0,
+    }
+
+    def _gravity_setup(self, demand=None, with_fields=False, prod_attr=None):
+        """Rede, 3 centroides e matriz OD completa; mocka a gravação no GPKG.
+
+        Devolve a lista ``published`` de ``(tabela, camada)`` gravadas.
+        """
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+
+        road_layer = self._line_layer('EPSG:32614', [
+            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
+            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
+        ])
+        extra = '&field=prod:double&field=attr:double' if with_fields else ''
+        cent_layer = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int' + extra, 'centroids', 'memory')
+        prod_attr = prod_attr or {}
+        c_feats = []
+        for zid, (x, y) in [(1, (700000.0, 4830005.0)),
+                            (2, (700100.0, 4830050.0)),
+                            (3, (700100.0, 4830095.0))]:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            if with_fields:
+                p, a = prod_attr.get(zid, (None, None))
+                feat.setAttribute('prod', p)
+                feat.setAttribute('attr', a)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+
+        matrix_layer = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double',
+            'od', 'memory')
+        m_feats = []
+        for (o, d), v in (demand or self.GRAVITY_DEMAND).items():
+            feat = QgsFeature(matrix_layer.fields())
+            feat.setAttribute('origem', o)
+            feat.setAttribute('destino', d)
+            feat.setAttribute('fluxo', v)
+            m_feats.append(feat)
+        matrix_layer.dataProvider().addFeatures(m_feats)
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+
+        d = self.dialog
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road_layer)
+        d.taCentroidsCombo.setLayer(cent_layer)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix_layer)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('fluxo')
+        d.taMethod.setCurrentIndex(0)  # AoN: custos fixos, laço converge em 2
+
+        published = []
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published.append((table, layer))
+            return layer
+
+        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for _t, lyr in published]))
+        return published
+
+    def _run_gravity(self):
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_gravity_model()
+
+    @staticmethod
+    def _layer_matrix(layer):
+        return {(f['origem'], f['destino']): f['demanda']
+                for f in layer.getFeatures()}
+
+    def test_gravity_group_placement_and_button_state(self):
+        """Grupo abaixo das classes; botão segue a aba; 'a' só em gama; laço só com realimentação."""
+        d = self.dialog
+        self.assertTrue(d.tabAllocationLayout.indexOf(d.taGravityGroup)
+                        == d.tabAllocationLayout.indexOf(d.taClassGroup) + 1)
+        self.assertEqual(d.taGravityGroup.title(), 'Demand model (gravity)')
+        self.assertEqual(d.taGravityRun.text(), 'Run gravity model')
+        self.assertFalse(d.taGravityRun.isEnabled())
+
+        self._gravity_setup(with_fields=True)
+        self.assertTrue(d.taGravityRun.isEnabled())
+        self.assertEqual(d.taGravityProdField.layer(), d.taCentroidsCombo.currentLayer())
+        self.assertEqual(d.taGravityAttrField.layer(), d.taCentroidsCombo.currentLayer())
+        self.assertEqual(d.taGravityProdField.currentField(), '')
+
+        self.assertFalse(d.taGravityShape.isEnabled())
+        d.taGravityFunction.setCurrentIndex(d.taGravityFunction.findData('gama'))
+        self.assertTrue(d.taGravityShape.isEnabled())
+        d.taGravityFunction.setCurrentIndex(d.taGravityFunction.findData('potencia'))
+        self.assertFalse(d.taGravityShape.isEnabled())
+
+        self.assertFalse(d.taGravityMaxIter.isEnabled())
+        self.assertFalse(d.taGravityTol.isEnabled())
+        d.taGravityFeedback.setChecked(True)
+        self.assertTrue(d.taGravityMaxIter.isEnabled())
+        self.assertTrue(d.taGravityTol.isEnabled())
+
+        d.taClassPnt.click()  # multiclasse
+        self.assertFalse(d.taGravityRun.isEnabled())
+
+    def test_gravity_refuses_multiclass(self):
+        """Multiclasse: recusa com mensagem clara e não grava nada."""
+        d = self.dialog
+        published = self._gravity_setup()
+        d.taClassAdd.click()
+        self._run_gravity()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('single demand class', d.last_message[1])
+        self.assertEqual(published, [])
+
+    def test_gravity_reproduces_base_year_without_fields_or_feedback(self):
+        """Sem campos nem realimentação: margens observadas, matriz relível e mensagem com beta."""
+        d = self.dialog
+        published = self._gravity_setup()
+        self._run_gravity()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual([t for t, _l in published], ['matriz_od_gravidade'])
+        layer = published[0][1]
+        self.assertFalse(layer.isSpatial())
+        self.assertEqual([f.name() for f in layer.fields()],
+                         ['origem', 'destino', 'demanda'])
+        out = self._layer_matrix(layer)
+        self.assertEqual(set(out), set(self.GRAVITY_DEMAND))
+        self.assertAlmostEqual(
+            sum(out.values()), sum(self.GRAVITY_DEMAND.values()), places=3)
+        for zona in (1, 2, 3):
+            self.assertAlmostEqual(
+                sum(v for (o, _d), v in out.items() if o == zona),
+                sum(v for (o, _d), v in self.GRAVITY_DEMAND.items() if o == zona),
+                places=2)
+        msg = d.last_message[1]
+        self.assertIn('Gravity model (exponencial)', msg)
+        self.assertIn('beta = ', msg)
+        self.assertIn('mean travel time observed', msg)
+        self.assertIn('Furness:', msg)
+        self.assertIn('matriz_od_gravidade (6 pairs)', msg)
+        self.assertNotIn('feedback', msg)
+
+        # Relível como matriz OD pelo próprio painel.
+        zone_node = {1: 1, 2: 2, 3: 3}
+        pares, unmatched = d.read_od_pairs(
+            list(layer.getFeatures()), zone_node,
+            origin_field='origem', dest_field='destino', value_field='demanda')
+        self.assertEqual(unmatched, 0)
+        self.assertEqual(len(pares), 6)
+
+    def test_gravity_with_production_attraction_fields_scales_attractions(self):
+        """Campos de produção/atração: margens de saída = produções; atrações escaladas são avisadas."""
+        d = self.dialog
+        published = self._gravity_setup(
+            with_fields=True,
+            prod_attr={1: (500.0, 300.0), 2: (700.0, 800.0), 3: (800.0, 1100.0)})
+        d.taGravityProdField.setField('prod')
+        d.taGravityAttrField.setField('attr')
+        d.taGravityFunction.setCurrentIndex(d.taGravityFunction.findData('potencia'))
+        self._run_gravity()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertIn('Gravity model (potencia)', d.last_message[1])
+        self.assertIn('attractions scaled', d.last_message[1])
+        out = self._layer_matrix(published[0][1])
+        for zona, prod in {1: 500.0, 2: 700.0, 3: 800.0}.items():
+            self.assertAlmostEqual(
+                sum(v for (o, _d), v in out.items() if o == zona), prod, places=1)
+        self.assertAlmostEqual(sum(out.values()), 2000.0, places=1)
+
+    def test_gravity_invalid_production_value_is_critical(self):
+        """Campo com valor vazio é erro explícito, não zero em silêncio."""
+        d = self.dialog
+        published = self._gravity_setup(
+            with_fields=True, prod_attr={1: (500.0, 300.0), 2: (None, 800.0)})
+        d.taGravityProdField.setField('prod')
+        self._run_gravity()
+        self.assertEqual(d.last_message[0], 'critical')
+        self.assertIn('Gravity model failed', d.last_message[1])
+        self.assertIn("'prod'", d.last_message[1])
+        self.assertEqual(published, [])
+
+    def test_gravity_feedback_converges_under_aon(self):
+        """Realimentação sob AoN (custo fixo) converge em 2 iterações e vira success."""
+        d = self.dialog
+        published = self._gravity_setup()
+        d.taGravityFeedback.setChecked(True)
+        self._run_gravity()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertIn('feedback: converged in 2 iteration(s)', d.last_message[1])
+        self.assertEqual(len(published), 1)
+
+    def test_gravity_feedback_not_converged_is_warning(self):
+        """Realimentação com 1 iteração máxima não converge: warning e matriz ainda gravada."""
+        d = self.dialog
+        published = self._gravity_setup()
+        d.taGravityFeedback.setChecked(True)
+        d.taGravityMaxIter.setValue(1)
+        self._run_gravity()
+        self.assertEqual(d.last_message[0], 'warning', d.last_message)
+        self.assertIn('feedback did not converge', d.last_message[1])
+        self.assertEqual(len(published), 1)
+
+    def test_gravity_output_comes_back_in_input_unit_with_factor(self):
+        """veh/dia com K=0.1: aloca demanda × K, mas grava na unidade da entrada."""
+        real_assign = assignment.assign
+
+        d = self.dialog
+        published = self._gravity_setup()
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.1)
+        d.taGravityFeedback.setChecked(True)
+        total_in = sum(self.GRAVITY_DEMAND.values())
+
+        totais = []
+
+        def _spy(graph, arcs, od_pairs, **kwargs):
+            od_pairs = list(od_pairs)
+            totais.append(sum(t for _o, _d, t in od_pairs))
+            return real_assign(graph, arcs, od_pairs, **kwargs)
+
+        with patch('desire_lines.traffic_panel.assignment.assign', side_effect=_spy):
+            self._run_gravity()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        # Toda alocação (observada e do laço) recebe demanda × K.
+        self.assertGreaterEqual(len(totais), 2)
+        for total in totais:
+            self.assertAlmostEqual(total, 0.1 * total_in, places=3)
+        out = self._layer_matrix(published[0][1])
+        self.assertAlmostEqual(sum(out.values()), total_in, places=2)
+        self.assertIn('veh/day', d.last_message[1])
+        self.assertIn('same unit', d.last_message[1])
+
+    def test_gravity_calibration_error_is_critical(self):
+        """ValueError da calibração (tempo médio fora de alcance) cai como critical."""
+        d = self.dialog
+        published = self._gravity_setup()
+        with patch('desire_lines.traffic_panel.demand.calibrar',
+                   side_effect=ValueError('fora do alcance')):
+            self._run_gravity()
+        self.assertEqual(d.last_message[0], 'critical')
+        self.assertIn('fora do alcance', d.last_message[1])
+        self.assertEqual(published, [])
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(TrafficAssignmentPanelTest)

@@ -450,3 +450,57 @@ PNT é a **Pesquisa Nacional de Tráfego**. O preset do plugin usa:
 * **Mesma função de custo para todas as classes.** Não há tempo, custo de pedágio ou valor do tempo por classe; as classes se distinguem apenas pela UCP e pela demanda.
 * **UCP vem do usuário ou do preset.** O plugin não infere UCP.
 * **Calibração GEH** usa o campo `volume` (veículos totais), não o `volume_ucp`.
+
+---
+
+## 10. Modelo de demanda gravitacional
+
+Esta seção descreve o modelo de distribuição de demanda para projetar cenários (issue #8), implementado em [`traffic/demand.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/demand.py) (Python puro, sem QGIS). Ele distribui as viagens com uma função de impedância sobre o **tempo congestionado** do skim (ver [Matriz de skims](../guias/alocacao-rodovias.md#matriz-de-skims-tempo-e-distancia-entre-zonas)), calibra o parâmetro pela matriz OD observada, balanceia produções e atrações e, opcionalmente, realimenta a alocação. O fluxo de uso está em [Modelo de demanda gravitacional](../guias/alocacao-rodovias.md#modelo-de-demanda-gravitacional).
+
+### 10.1 Funções de impedância
+
+Seja $c_{od}$ o tempo congestionado (em **horas**, `tempo_h` do skim) entre as zonas $o$ e $d$. A semente do par é $f(c_{od})$:
+
+| Função | $f(c)$ | Observação |
+|---|---|---|
+| `exponencial` | $e^{-\beta c}$ | |
+| `potencia` | $c^{-\beta}$ | par com $c \le 0$ é ignorado |
+| `gama` | $c^{-a}\,e^{-\beta c}$ | o expoente de forma $a$ é informado pelo usuário (padrão 1,0) |
+
+Em todas as funções só $\beta$ é calibrado. Pares sem custo (inalcançáveis) e a diagonal ($o = d$) ficam fora e recebem demanda 0.
+
+### 10.2 Balanceamento de Furness (dupla restrição)
+
+A semente $f(c_{od})$ é balanceada por **Furness/IPF**: alternam-se fatores de linha (produções $P_o$) e de coluna (atrações $A_d$) até o erro relativo máximo das margens ficar abaixo de $10^{-6}$ (máximo de 100 iterações):
+
+$$T_{od} = a_o\, b_d\, f(c_{od}), \qquad \sum_d T_{od} = P_o, \quad \sum_o T_{od} = A_d$$
+
+* Se $\sum A_d \neq \sum P_o$, as atrações são **escaladas** para $\sum P_o$ (as produções mandam) e a mensagem final avisa.
+* Zona com produção ou atração positiva mas **sem nenhum par alcançável** não é silenciada: aparece na mensagem como "zona sem par" e fica fora do cálculo.
+* Sem campos de produção/atração, as margens são as da **matriz observada** (reprodução do ano-base).
+
+### 10.3 Calibração pelo tempo médio de viagem
+
+Dado o tempo médio observado $\bar{c}_{obs} = \sum T^{obs}_{od}\, c_{od} / \sum T^{obs}_{od}$ (método de Hyman, simplificado), busca-se $\beta > 0$ tal que a matriz distribuída com as **margens da matriz observada** tenha o mesmo tempo médio. Como o tempo médio modelado é monótono decrescente em $\beta$, usa-se **bissecção** no intervalo inicial $[10^{-6}, 50]$, expandido enquanto não contiver o alvo, com tolerância relativa $10^{-4}$ e no máximo 100 iterações. Se o tempo médio observado estiver fora do alcance da função, o botão falha com mensagem clara. O $\beta$ não depende da escala da matriz, por isso a calibração e a distribuição trabalham na **unidade da matriz de entrada**.
+
+### 10.4 Realimentação distribuição ↔ alocação (MSA sobre matrizes)
+
+Com a opção *Realimentação com a alocação* ("Feedback with assignment"), o laço é, para $n = 1, 2, \dots$:
+
+1. $T^{novo} = \text{distribuir}(c_n)$, com $\beta$ **fixo** (calibrado uma vez no ano-base);
+2. $T_n = T_{n-1} + (T^{novo} - T_{n-1})/n$ (média sucessiva, MSA sobre as matrizes);
+3. $c_{n+1}$ = skim da alocação de $T_n$ (com o mesmo método e o fator $K \cdot D$ da aba).
+
+Para quando $\sum |T_n - T_{n-1}| / \sum T_n$ fica abaixo da tolerância (a 1ª iteração compara com a matriz vazia e nunca converge) ou ao atingir o máximo de iterações — neste caso a mensagem é um aviso. Sob AoN os custos não dependem do volume e o laço converge em 2 iterações.
+
+### 10.5 Unidade da matriz
+
+A alocação usa a demanda multiplicada pelo fator $f = K \cdot D$ (seção 9.3), mas o modelo trabalha e grava na **unidade da matriz de entrada**: só a chamada de alocação aplica $f$, e a tabela `matriz_od_gravidade` volta na mesma unidade da entrada, podendo ser relida como matriz OD.
+
+### 10.6 Limitações
+
+* **Classe única.** O botão recusa o modo multiclasse.
+* **Sem divisão modal.** O plugin é rodoviário: todas as viagens vão para a rede viária.
+* **$\beta$ fixo no laço.** A calibração é feita uma vez, no ano-base; a realimentação não recalibra.
+* **Demanda intrazonal** ($o = d$) não entra na distribuição.
+* **Um parâmetro calibrado.** Na função gama o expoente $a$ é dado, não estimado.

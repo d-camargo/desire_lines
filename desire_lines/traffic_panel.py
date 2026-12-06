@@ -45,6 +45,7 @@ try:
         multiclass,
         skims,
         selectlink,
+        demand,
     )
 except ImportError:
     import aon, scenario_layout, ui_common, od_matrix
@@ -64,6 +65,7 @@ except ImportError:
         multiclass,
         skims,
         selectlink,
+        demand,
     )
 
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
@@ -85,6 +87,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         self._build_traffic_params_ui()
         self._build_class_ui()
+        self._build_gravity_ui()
         self._build_skim_ui()
         self._build_select_link_ui()
         self._build_odme_counts_ui()
@@ -104,6 +107,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taRunCapacity.clicked.connect(self.run_capacity)
         self.taRunAssign.clicked.connect(self.run_assignment)
         self.taSelectLinkButton.clicked.connect(self.run_select_link)
+        self.taGravityRun.clicked.connect(self.run_gravity_model)
         self.taRunCalibration.clicked.connect(self.run_calibration)
         self.taExportCalibratedOd.clicked.connect(self.export_calibrated_od)
         self.taRunOdme.clicked.connect(self.run_odme)
@@ -572,6 +576,106 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taMatrixUnit.currentIndexChanged.connect(self._update_traffic_tab_state)
         self.taTwoWayCheck.toggled.connect(self._update_traffic_tab_state)
         self.taApplyCalibFactor.clicked.connect(self._apply_calib_factor)
+
+    def _build_gravity_ui(self):
+        """Create the "Demand model (gravity)" group in the Assignment tab (D7).
+
+        The group goes right under the "Demand classes" group.
+        """
+        group = QtWidgets.QGroupBox(self.tr('Demand model (gravity)'))
+        group.setObjectName('taGravityGroup')
+        grid = QtWidgets.QGridLayout(group)
+        self.taGravityGroup = group
+
+        hint = QtWidgets.QLabel(self.tr(
+            'Single class only. Calibrates the impedance parameter on the '
+            'observed OD matrix (mean travel time) and redistributes the '
+            'demand with double-constrained balancing (Furness).'))
+        hint.setWordWrap(True)
+        grid.addWidget(hint, 0, 0, 1, 4)
+
+        self.taGravityLabelFunction = QtWidgets.QLabel(self.tr('Impedance function'))
+        self.taGravityFunction = QtWidgets.QComboBox()
+        self.taGravityFunction.setObjectName('taGravityFunction')
+        self.taGravityFunction.addItem(self.tr('Exponential'), 'exponencial')
+        self.taGravityFunction.addItem(self.tr('Power'), 'potencia')
+        self.taGravityFunction.addItem(self.tr('Gamma'), 'gama')
+        self.taGravityLabelShape = QtWidgets.QLabel(self.tr('Shape exponent a'))
+        self.taGravityShape = QtWidgets.QDoubleSpinBox()
+        self.taGravityShape.setObjectName('taGravityShape')
+        self.taGravityShape.setDecimals(3)
+        self.taGravityShape.setRange(0.0, 10.0)
+        self.taGravityShape.setSingleStep(0.1)
+        self.taGravityShape.setValue(1.0)
+        self.taGravityShape.setToolTip(self.tr(
+            'Shape exponent a of the gamma function c^-a · exp(-β·c). Only '
+            'beta is calibrated.'))
+        grid.addWidget(self.taGravityLabelFunction, 1, 0)
+        grid.addWidget(self.taGravityFunction, 1, 1)
+        grid.addWidget(self.taGravityLabelShape, 1, 2)
+        grid.addWidget(self.taGravityShape, 1, 3)
+
+        self.taGravityLabelProd = QtWidgets.QLabel(self.tr('Production field'))
+        self.taGravityProdField = QgsFieldComboBox()
+        self.taGravityProdField.setObjectName('taGravityProdField')
+        self.taGravityLabelAttr = QtWidgets.QLabel(self.tr('Attraction field'))
+        self.taGravityAttrField = QgsFieldComboBox()
+        self.taGravityAttrField.setObjectName('taGravityAttrField')
+        numeric = (QgsFieldProxyModel.Filter.Numeric
+                   if hasattr(QgsFieldProxyModel, 'Filter')
+                   else QgsFieldProxyModel.Numeric)
+        for combo in (self.taGravityProdField, self.taGravityAttrField):
+            combo.setFilters(numeric)
+            combo.setAllowEmptyFieldName(True)
+            combo.setToolTip(self.tr(
+                'Numeric field of the centroids layer, in the unit of the OD '
+                'matrix. Empty: uses the margins of the observed matrix.'))
+        grid.addWidget(self.taGravityLabelProd, 2, 0)
+        grid.addWidget(self.taGravityProdField, 2, 1)
+        grid.addWidget(self.taGravityLabelAttr, 2, 2)
+        grid.addWidget(self.taGravityAttrField, 2, 3)
+
+        self.taGravityFeedback = QtWidgets.QCheckBox(
+            self.tr('Feedback with assignment'))
+        self.taGravityFeedback.setObjectName('taGravityFeedback')
+        self.taGravityFeedback.setChecked(False)
+        self.taGravityFeedback.setToolTip(self.tr(
+            'Repeats distribution and assignment (MSA on the matrices) until '
+            'the matrix stops changing. Beta stays fixed.'))
+        grid.addWidget(self.taGravityFeedback, 3, 0, 1, 4)
+
+        self.taGravityLabelMaxIter = QtWidgets.QLabel(self.tr('Max iterations'))
+        self.taGravityMaxIter = QtWidgets.QSpinBox()
+        self.taGravityMaxIter.setObjectName('taGravityMaxIter')
+        self.taGravityMaxIter.setRange(1, 100)
+        self.taGravityMaxIter.setValue(10)
+        self.taGravityLabelTol = QtWidgets.QLabel(self.tr('Tolerance'))
+        self.taGravityTol = QtWidgets.QDoubleSpinBox()
+        self.taGravityTol.setObjectName('taGravityTol')
+        self.taGravityTol.setDecimals(4)
+        self.taGravityTol.setRange(0.0001, 1.0)
+        self.taGravityTol.setSingleStep(0.005)
+        self.taGravityTol.setValue(0.01)
+        self.taGravityTol.setToolTip(self.tr(
+            'Relative difference between successive matrices.'))
+        grid.addWidget(self.taGravityLabelMaxIter, 4, 0)
+        grid.addWidget(self.taGravityMaxIter, 4, 1)
+        grid.addWidget(self.taGravityLabelTol, 4, 2)
+        grid.addWidget(self.taGravityTol, 4, 3)
+
+        self.taGravityRun = QtWidgets.QPushButton(self.tr('Run gravity model'))
+        self.taGravityRun.setObjectName('taGravityRun')
+        self.taGravityRun.setToolTip(self.tr(
+            'Assigns the observed matrix, calibrates beta, redistributes the '
+            'demand and writes the table matriz_od_gravidade (same unit as '
+            'the input matrix) to the output GeoPackage.'))
+        grid.addWidget(self.taGravityRun, 5, 0, 1, 4)
+
+        self.tabAllocationLayout.insertWidget(
+            self.tabAllocationLayout.indexOf(self.taClassGroup) + 1, group)
+        self.taGravityFunction.currentIndexChanged.connect(
+            self._update_traffic_tab_state)
+        self.taGravityFeedback.toggled.connect(self._update_traffic_tab_state)
 
     def _build_skim_ui(self):
         """Create the skim-matrix option in the Assignment grid (D3)."""
@@ -1244,7 +1348,13 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def _traffic_centroids_changed(self):
         """Point the traffic-id field combo at the selected centroids layer."""
-        self.taZoneIdField.setLayer(self.taCentroidsCombo.currentLayer())
+        layer = self.taCentroidsCombo.currentLayer()
+        self.taZoneIdField.setLayer(layer)
+        for combo in (self.taGravityProdField, self.taGravityAttrField):
+            keep = combo.currentField()
+            combo.setLayer(layer)
+            if keep:
+                combo.setField(keep)
 
     def _traffic_counts_changed(self):
         """Point the count-post field combos at the selected counts layer."""
@@ -1374,6 +1484,17 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taSelectLinkButton.setEnabled(bool(
             assign_ready and self.taCalibAssignCombo.currentLayer()
         ))
+        # Gravity model (issue #8): single class only; the exponent ``a``
+        # applies to the gamma function and the feedback knobs to the loop.
+        self.taGravityRun.setEnabled(bool(
+            assign_ready and not multiclass_mode))
+        is_gamma = self.taGravityFunction.currentData() == 'gama'
+        for widget in (self.taGravityShape, self.taGravityLabelShape):
+            widget.setEnabled(is_gamma)
+        feedback_on = self.taGravityFeedback.isChecked()
+        for widget in (self.taGravityMaxIter, self.taGravityLabelMaxIter,
+                       self.taGravityTol, self.taGravityLabelTol):
+            widget.setEnabled(feedback_on)
         counts_ready = bool(
             self.taCountsCombo.currentLayer()
             and self.taCountField.currentField()
@@ -2653,6 +2774,215 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             desire_tbl=sl_desire_table,
         )
         self._push_message(msg, level='success' if n_pairs > 0 else 'warning')
+
+    def _read_zone_field(self, layer, zone_field, value_field):
+        """Sum a numeric centroid-layer field per zone (production or attraction).
+
+        Raises:
+            ValueError: When a feature has an empty, non-numeric or negative
+                value in ``value_field`` (nothing is assumed in silence).
+        """
+        values = {}
+        for feat in layer.getFeatures():
+            zone = self._zone_key(feat[zone_field])
+            raw = feat[value_field]
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                val = None
+            if val is None or val != val or val < 0.0:
+                raise ValueError(self.tr(
+                    "field '{}' has an empty, non-numeric or negative value "
+                    "for zone {}").format(value_field, zone))
+            values[zone] = values.get(zone, 0.0) + val
+        return values
+
+    def run_gravity_model(self):
+        """"Run gravity model": calibrate, distribute and (optionally) feed back (D7).
+
+        Allocates the observed matrix (× K·D factor) and takes the congested
+        skim; calibrates beta on the observed mean travel time; distributes
+        productions and attractions (centroid fields, or the observed
+        margins) with Furness; with feedback, loops distribution and
+        assignment by MSA on the matrices. Calibration and distribution work
+        in the unit of the input matrix; only the assignment callback applies
+        the factor, so ``matriz_od_gravidade`` comes back in that same unit.
+        """
+        if self._is_multiclass():
+            self._push_message(self.tr(
+                'The gravity model supports a single demand class only: '
+                'remove the rows of the "Demand classes" table.'),
+                level='warning')
+            return
+        ok, conv = self._input_conversion()
+        if not ok:
+            return
+        f = (conv or {}).get('fator_conversao')
+
+        funcao = self.taGravityFunction.currentData()
+        shape_a = self.taGravityShape.value() if funcao == 'gama' else 1.0
+        prod_field = self.taGravityProdField.currentField()
+        attr_field = self.taGravityAttrField.currentField()
+        feedback = self.taGravityFeedback.isChecked()
+        fb_max_iter = self.taGravityMaxIter.value()
+        fb_tol = self.taGravityTol.value()
+        method = self._traffic_method()
+        gap_tol = self.taGapTol.value()
+        max_iter = self.taMaxIter.value()
+        table = 'matriz_od_gravidade'
+
+        progress = (
+            self._push_progress(self.tr('Running gravity model…'))
+            if iface is not None and iface.messageBar() is not None else None
+        )
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            prepared = self._prepare_assignment(with_ids=True)
+            if prepared is None:
+                return
+            g, arcs, zone_node, od_pairs, unmatched, od_ids = prepared
+
+            # Observed matrix in the input unit, keyed by zone id.
+            matriz_obs = {}
+            for (_o, _d, dem), (o_raw, d_raw) in zip(od_pairs, od_ids):
+                par = (self._zone_key(o_raw), self._zone_key(d_raw))
+                if par[0] == par[1] or not dem > 0.0:
+                    continue
+                matriz_obs[par] = matriz_obs.get(par, 0.0) + float(dem)
+            if not matriz_obs:
+                self._push_message(self.tr(
+                    'The observed matrix has no positive inter-zone demand.'),
+                    level='critical')
+                return
+
+            def alocar_e_skim(matriz):
+                """Assign ``matriz`` (input unit × factor) and return skim times (h)."""
+                pares = [
+                    (zone_node[o], zone_node[d], t)
+                    for (o, d), t in matriz.items()
+                    if o in zone_node and d in zone_node
+                ]
+                if f is not None:
+                    pares = multiclass.aplicar_fator_k(
+                        [multiclass.Classe('demanda', pares, 1.0, False)], f
+                    )[0].od_pairs
+                flows, _hist, stats = assignment.assign(
+                    g, arcs, pares, method=method,
+                    max_iter=max_iter, gap_tol=gap_tol)
+                custos = skims.custos_equilibrio(
+                    arcs, flows, method=stats.get('metodo', method))
+                linhas, _resumo = skims.calcular_skims(g, custos, zone_node)
+                return {
+                    (o, d): t_h for o, d, t_h, _tl, _km, alc in linhas
+                    if alc and t_h is not None
+                }
+
+            custos0 = alocar_e_skim(matriz_obs)
+            calib = demand.calibrar(matriz_obs, custos0, funcao, a=shape_a)
+            beta = calib['beta']
+
+            # Margins: centroid fields, or the observed ones when empty.
+            cent_layer = self.taCentroidsCombo.currentLayer()
+            zone_field = self.taZoneIdField.currentField()
+            margem_prod, margem_atr = {}, {}
+            for (o, d), t in matriz_obs.items():
+                margem_prod[o] = margem_prod.get(o, 0.0) + t
+                margem_atr[d] = margem_atr.get(d, 0.0) + t
+            producoes = (self._read_zone_field(cent_layer, zone_field, prod_field)
+                         if prod_field else margem_prod)
+            atracoes = (self._read_zone_field(cent_layer, zone_field, attr_field)
+                        if attr_field else margem_atr)
+
+            if feedback:
+                matriz, _hist, fb_info = demand.realimentar(
+                    producoes, atracoes, funcao, beta, alocar_e_skim, custos0,
+                    a=shape_a, max_iter=fb_max_iter, tol=fb_tol)
+                info_furness = fb_info['furness']
+            else:
+                matriz, info_furness = demand.distribuir(
+                    producoes, atracoes, custos0, funcao, beta, shape_a)
+                fb_info = None
+
+            ordem = sorted(
+                matriz, key=lambda p: tuple((isinstance(z, str), z) for z in p))
+            linhas_out = [(o, d, matriz[(o, d)]) for o, d in ordem]
+            mem = outputs.gravity_matrix_to_layer(linhas_out, layer_name=table)
+            self._write_layer_to_gpkg(mem, table)
+        except Exception as err:
+            self._push_message(
+                self.tr('Gravity model failed: {}').format(err),
+                level='critical')
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+            if (iface is not None and progress is not None
+                    and iface.messageBar() is not None):
+                iface.messageBar().popWidget(progress)
+
+        not_converged = False
+        notes = []
+        if not calib['convergiu']:
+            not_converged = True
+            notes.append(self.tr(
+                'calibration did not converge after {} iteration(s)').format(
+                    calib['iteracoes']))
+        if not info_furness['convergiu']:
+            not_converged = True
+            notes.append(self.tr(
+                'Furness did not converge: margin error {} after {} '
+                'iteration(s)').format(
+                    scenario_layout._num(info_furness['erro_margem'], 6),
+                    info_furness['iteracoes']))
+        if fb_info is not None:
+            if fb_info['convergiu']:
+                notes.append(self.tr(
+                    'feedback: converged in {} iteration(s) (difference {})'
+                ).format(fb_info['iteracoes'],
+                         scenario_layout._num(fb_info['diferenca_final'], 6)))
+            else:
+                not_converged = True
+                notes.append(self.tr(
+                    'feedback did not converge: difference {} >= {} after {} '
+                    'iteration(s) — increase the iterations').format(
+                        scenario_layout._num(fb_info['diferenca_final'], 6),
+                        scenario_layout._num(fb_tol, 6),
+                        fb_info['iteracoes']))
+        if info_furness['atracoes_escaladas']:
+            notes.append(self.tr(
+                'attractions scaled to the total of the productions'))
+        if info_furness['zonas_sem_par']:
+            shown = info_furness['zonas_sem_par'][:10]
+            names = [
+                '{} {}'.format(
+                    self.tr('origin') if papel == 'origem'
+                    else self.tr('destination'), zona)
+                for papel, zona in shown
+            ]
+            if len(info_furness['zonas_sem_par']) > len(shown):
+                names.append('…')
+            notes.append(self.tr(
+                'zones without any reachable pair (left out): {}').format(
+                    ', '.join(names)))
+        if unmatched:
+            notes.append(self.tr('{} matrix rows had unknown ids').format(unmatched))
+        if conv is not None:
+            notes.append(self.tr('{}; output matrix in the same unit').format(
+                self._conv_unit_note(conv)))
+        notes.append(self.tr('table: {} ({} pairs)').format(table, len(linhas_out)))
+
+        self._push_message(
+            self.tr(
+                'Gravity model ({func}): beta = {beta}; mean travel time '
+                'observed {obs} min, modelled {mod} min; Furness: {it} '
+                'iteration(s) — {notes}'
+            ).format(
+                func=funcao,
+                beta=scenario_layout._num(beta, 6),
+                obs=scenario_layout._num(calib['tempo_medio_obs'] * 60.0, 2),
+                mod=scenario_layout._num(calib['tempo_medio_mod'] * 60.0, 2),
+                it=info_furness['iteracoes'],
+                notes='; '.join(notes)),
+            level='warning' if not_converged else 'success')
 
     @staticmethod
     def _scenario_meta(layer):

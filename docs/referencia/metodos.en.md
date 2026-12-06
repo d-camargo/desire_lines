@@ -450,3 +450,57 @@ PNT is the **Pesquisa Nacional de Tráfego** (Brazilian National Traffic Survey)
 * **Same cost function for all classes.** There is no per-class time, toll or value of time; classes differ only by PCE and demand.
 * **The PCE comes from the user or the preset.** The plugin does not infer PCE.
 * **GEH calibration** uses the `volume` field (total vehicles), not `volume_ucp`.
+
+---
+
+## 10. Gravity demand model
+
+This section describes the demand distribution model for projecting scenarios (issue #8), implemented in [`traffic/demand.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/demand.py) (pure Python, no QGIS). It distributes trips with an impedance function over the **congested time** of the skim (see [Skim matrix](../guias/alocacao-rodovias.en.md#skim-matrix-time-and-distance-between-zones)), calibrates the parameter against the observed OD matrix, balances productions and attractions and, optionally, feeds back to the assignment. The workflow is in [Gravity demand model](../guias/alocacao-rodovias.en.md#gravity-demand-model).
+
+### 10.1 Impedance functions
+
+Let $c_{od}$ be the congested time (in **hours**, `tempo_h` of the skim) between zones $o$ and $d$. The seed of the pair is $f(c_{od})$:
+
+| Function | $f(c)$ | Note |
+|---|---|---|
+| `exponencial` (exponential) | $e^{-\beta c}$ | |
+| `potencia` (power) | $c^{-\beta}$ | a pair with $c \le 0$ is ignored |
+| `gama` (gamma) | $c^{-a}\,e^{-\beta c}$ | the shape exponent $a$ is user-supplied (default 1.0) |
+
+Only $\beta$ is calibrated, in every function. Pairs without a cost (unreachable) and the diagonal ($o = d$) are left out and get demand 0.
+
+### 10.2 Furness balancing (double constraint)
+
+The seed $f(c_{od})$ is balanced by **Furness/IPF**: row factors (productions $P_o$) and column factors (attractions $A_d$) alternate until the maximum relative margin error falls below $10^{-6}$ (at most 100 iterations):
+
+$$T_{od} = a_o\, b_d\, f(c_{od}), \qquad \sum_d T_{od} = P_o, \quad \sum_o T_{od} = A_d$$
+
+* If $\sum A_d \neq \sum P_o$, the attractions are **scaled** to $\sum P_o$ (productions rule) and the final message says so.
+* A zone with positive production or attraction but **no reachable pair** is not silenced: it shows in the message as a "zone without a pair" and is left out of the computation.
+* Without production/attraction fields, the margins are those of the **observed matrix** (base-year reproduction).
+
+### 10.3 Calibration by mean travel time
+
+Given the observed mean time $\bar{c}_{obs} = \sum T^{obs}_{od}\, c_{od} / \sum T^{obs}_{od}$ (Hyman's method, simplified), the model looks for $\beta > 0$ such that the matrix distributed with the **margins of the observed matrix** has the same mean time. Since the modelled mean time decreases monotonically with $\beta$, **bisection** is used on the initial interval $[10^{-6}, 50]$, expanded while it does not contain the target, with relative tolerance $10^{-4}$ and at most 100 iterations. If the observed mean time is out of the function's reach, the button fails with a clear message. $\beta$ does not depend on the matrix scale, so calibration and distribution work in the **unit of the input matrix**.
+
+### 10.4 Distribution ↔ assignment feedback (MSA on matrices)
+
+With the *Feedback with assignment* option, the loop is, for $n = 1, 2, \dots$:
+
+1. $T^{new} = \text{distribute}(c_n)$, with **fixed** $\beta$ (calibrated once on the base year);
+2. $T_n = T_{n-1} + (T^{new} - T_{n-1})/n$ (successive averages, MSA on the matrices);
+3. $c_{n+1}$ = skim of the assignment of $T_n$ (same method and $K \cdot D$ factor as the tab).
+
+It stops when $\sum |T_n - T_{n-1}| / \sum T_n$ falls below the tolerance (the 1st iteration compares against the empty matrix and never converges) or when the maximum number of iterations is reached — in that case the message is a warning. Under AoN the costs do not depend on volume and the loop converges in 2 iterations.
+
+### 10.5 Matrix unit
+
+The assignment uses the demand multiplied by the factor $f = K \cdot D$ (section 9.3), but the model works and writes in the **unit of the input matrix**: only the assignment call applies $f$, and the `matriz_od_gravidade` table comes back in the same unit as the input and can be reread as an OD matrix.
+
+### 10.6 Limitations
+
+* **Single class.** The button refuses multiclass mode.
+* **No modal split.** The plugin is road-only: all trips go to the road network.
+* **Fixed $\beta$ in the loop.** Calibration is done once, on the base year; feedback does not recalibrate.
+* **Intrazonal demand** ($o = d$) does not enter the distribution.
+* **One calibrated parameter.** In the gamma function the exponent $a$ is given, not estimated.
