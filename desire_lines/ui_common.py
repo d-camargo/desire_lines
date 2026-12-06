@@ -4,14 +4,52 @@ Common UI mixin for Desire Lines QGIS plugin.
 """
 import os
 
+from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import QApplication, QProgressBar
 from qgis.core import (
     Qgis,
+    QgsClassificationJenks,
     QgsCoordinateTransformContext,
+    QgsGradientColorRamp,
+    QgsGraduatedSymbolRenderer,
+    QgsLineSymbol,
     QgsProject,
     QgsVectorFileWriter,
 )
 from qgis.utils import iface
+
+
+def apply_desire_lines_style(layer, value_field):
+    """Style lines with a graduated renderer (classes) on value_field.
+
+    Class-based graduated symbology varying the stroke width (thicker =
+    higher flow). Unlike a data-defined width override, this is fully
+    editable from the Symbology panel: the user can add/remove classes
+    and change ranges, widths and colours directly.
+    """
+    if not layer or not layer.isValid():
+        return
+    base = QgsLineSymbol.createSimple({
+        'color': '0,90,180,160',
+        'width': '0.5',
+    })
+    # Kept light->dark blue in case the user later switches the renderer back
+    # to colour-graduated.
+    ramp = QgsGradientColorRamp(QColor(198, 219, 239), QColor(8, 48, 107))
+    # Natural Breaks (Jenks): groups similar values and splits at natural
+    # gaps — a good default for flow maps.
+    renderer = QgsGraduatedSymbolRenderer(value_field)
+    renderer.setSourceSymbol(base)
+    renderer.setSourceColorRamp(ramp)
+    renderer.setClassificationMethod(QgsClassificationJenks())
+    renderer.setGraduatedMethod(
+        QgsGraduatedSymbolRenderer.GraduatedMethod.GraduatedSize)
+    renderer.updateClasses(layer, 5)
+    # Encode flow as stroke width so it reads like a flow map while staying
+    # editable class-by-class in the panel.
+    renderer.setSymbolSizes(0.2, 3.0)
+    layer.setRenderer(renderer)
+    layer.triggerRepaint()
 
 
 def write_layer_to_gpkg_file(layer, path, table, transform_context=None):

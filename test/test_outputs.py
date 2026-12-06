@@ -11,6 +11,7 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsRuleBasedRenderer,
     QgsCategorizedSymbolRenderer,
+    QgsGraduatedSymbolRenderer,
     QgsGeometry,
     QgsPointXY,
     NULL,
@@ -21,6 +22,7 @@ try:
 except ImportError:
     QMetaType = None
 
+from desire_lines import ui_common
 from desire_lines.traffic.network import Arc, CONNECTOR_LINK_ID
 from desire_lines.traffic import outputs as outputs_mod
 from desire_lines.traffic.outputs import (
@@ -30,6 +32,9 @@ from desire_lines.traffic.outputs import (
     apply_geh_style,
     provenance_summary,
     skims_to_layer,
+    select_link_to_layer,
+    select_link_matrix_to_layer,
+    desire_lines_to_layer,
 )
 
 
@@ -573,6 +578,337 @@ class TestSkimsToLayer(unittest.TestCase):
             [f.name() for f in layer.fields()],
             ['origem', 'destino', 'tempo_h', 'tempo_livre_h', 'dist_km', 'alcancavel'],
         )
+
+
+class TestSelectLinkOutputs(unittest.TestCase):
+    """Testes unitários para saídas de select-link e linhas de desejo (D5)."""
+
+    def setUp(self):
+        self.crs = QgsCoordinateReferenceSystem.fromEpsgId(31983)
+        self.arc0 = Arc(
+            arc_id=(10, 'fw'),
+            link_id=10,
+            from_node=(0.0, 0.0),
+            to_node=(1000.0, 0.0),
+            length=1000.0,
+            t0=0.6,
+            capacity=1000.0,
+            scope='rodoviario',
+            params={'lanes': 1},
+            sources={},
+            geometry=[(0.0, 0.0), (1000.0, 0.0)],
+            forward=True,
+        )
+        self.arc1 = Arc(
+            arc_id=(20, 'bw'),
+            link_id=20,
+            from_node=(1000.0, 0.0),
+            to_node=(2000.0, 0.0),
+            length=1000.0,
+            t0=0.6,
+            capacity=1000.0,
+            scope='urbano',
+            params={'lanes': 1},
+            sources={},
+            geometry=[(1000.0, 0.0), (2000.0, 0.0)],
+            forward=False,
+        )
+        self.arc2 = Arc(
+            arc_id=(30, 'fw'),
+            link_id=30,
+            from_node=(2000.0, 0.0),
+            to_node=(3000.0, 0.0),
+            length=1000.0,
+            t0=0.6,
+            capacity=1000.0,
+            scope='rodoviario',
+            params={'lanes': 1},
+            sources={},
+            geometry=[(2000.0, 0.0), (3000.0, 0.0)],
+            forward=True,
+        )
+        self.arc_conn = Arc(
+            arc_id=('conector-Z1', 'fw'),
+            link_id=CONNECTOR_LINK_ID,
+            from_node=(0.0, 0.0),
+            to_node=(50.0, 0.0),
+            length=50.0,
+            t0=0.05,
+            capacity=99999.0,
+            scope=CONNECTOR_LINK_ID,
+            params={},
+            sources={},
+            geometry=[(0.0, 0.0), (50.0, 0.0)],
+            forward=True,
+        )
+
+    def test_funcoes_exportadas_em_all(self):
+        for nome in (
+            'select_link_to_layer',
+            'select_link_matrix_to_layer',
+            'desire_lines_to_layer',
+        ):
+            self.assertIn(nome, outputs_mod.__all__)
+
+    def test_select_link_to_layer_campos_pct_sl_e_selecionado(self):
+        """Verifica campos, link_id int64, pct_sl (incl. NULL para total 0) e selecionado."""
+        arcs = [self.arc0, self.arc1, self.arc2]
+        fluxos_sl = [200.0, 500.0, 0.0]
+        fluxos_total = [500.0, 500.0, 0.0]
+
+        layer = select_link_to_layer(
+            arcs, fluxos_sl, fluxos_total, arcos_sel=[1], crs=self.crs,
+        )
+
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.name(), 'select_link')
+        self.assertEqual(layer.crs().authid(), 'EPSG:31983')
+        self.assertEqual(layer.featureCount(), 3)
+
+        nomes = [f.name() for f in layer.fields()]
+        self.assertEqual(
+            nomes,
+            [
+                'arc_id', 'link_id', 'sentido', 'comp_m', 'escopo',
+                'volume_sl', 'volume_total', 'pct_sl', 'selecionado',
+            ],
+        )
+        self.assertIn(
+            layer.fields().field('link_id').type(),
+            _expected_field_types('LongLong', 'LongLong'),
+        )
+        self.assertIn(
+            layer.fields().field('selecionado').type(),
+            _expected_field_types('Int', 'Int'),
+        )
+
+        f0, f1, f2 = list(layer.getFeatures())
+        self.assertEqual(f0['link_id'], 10)
+        self.assertEqual(f0['sentido'], 'fw')
+        self.assertAlmostEqual(f0['volume_sl'], 200.0)
+        self.assertAlmostEqual(f0['volume_total'], 500.0)
+        self.assertAlmostEqual(f0['pct_sl'], 40.0)
+        self.assertEqual(f0['selecionado'], 0)
+
+        self.assertEqual(f1['link_id'], 20)
+        self.assertEqual(f1['sentido'], 'bw')
+        self.assertEqual(f1['escopo'], 'urbano')
+        self.assertAlmostEqual(f1['volume_sl'], 500.0)
+        self.assertAlmostEqual(f1['volume_total'], 500.0)
+        self.assertAlmostEqual(f1['pct_sl'], 100.0)
+        self.assertEqual(f1['selecionado'], 1)
+
+        self.assertAlmostEqual(f2['volume_sl'], 0.0)
+        self.assertAlmostEqual(f2['volume_total'], 0.0)
+        self.assertEqual(f2['pct_sl'], NULL)
+        self.assertEqual(f2['selecionado'], 0)
+
+    def test_select_link_to_layer_conectores_fora_e_indices_preservados(self):
+        """Conectores não são publicados, mantendo índices alinhados em fluxos e arcos_sel."""
+        arcs = [self.arc0, self.arc_conn, self.arc2]
+        fluxos_sl = [100.0, 999.0, 300.0]
+        fluxos_total = [400.0, 999.0, 300.0]
+
+        layer = select_link_to_layer(
+            arcs, fluxos_sl, fluxos_total, arcos_sel=[2],
+            crs=self.crs, layer_name='sl_teste',
+        )
+
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.name(), 'sl_teste')
+        self.assertEqual(layer.featureCount(), 2)
+
+        feats = list(layer.getFeatures())
+        for feat in feats:
+            self.assertNotEqual(feat['escopo'], CONNECTOR_LINK_ID)
+            self.assertNotEqual(feat['link_id'], CONNECTOR_LINK_ID)
+
+        self.assertEqual(feats[0]['link_id'], 10)
+        self.assertAlmostEqual(feats[0]['volume_sl'], 100.0)
+        self.assertAlmostEqual(feats[0]['pct_sl'], 25.0)
+        self.assertEqual(feats[0]['selecionado'], 0)
+
+        self.assertEqual(feats[1]['link_id'], 30)
+        self.assertAlmostEqual(feats[1]['volume_sl'], 300.0)
+        self.assertAlmostEqual(feats[1]['pct_sl'], 100.0)
+        self.assertEqual(feats[1]['selecionado'], 1)
+
+    def test_select_link_to_layer_multiclasse_e_link_id_string(self):
+        """Com fluxos_sl_classe gera vol_sl_<slug> por classe; link_id texto vira string."""
+        arc_str = Arc(
+            arc_id=('L1', 'fw'),
+            link_id='L1',
+            from_node=(0.0, 0.0),
+            to_node=(500.0, 0.0),
+            length=500.0,
+            t0=0.3,
+            capacity=1000.0,
+            scope='rodoviario',
+            params={},
+            sources={},
+            geometry=[(0.0, 0.0), (500.0, 0.0)],
+            forward=True,
+        )
+        classes = [('Matriz_L', 1.0, False), ('Matriz P I', 2.0, True)]
+        fluxos_sl_classe = {
+            'Matriz_L': [120.0, 0.0],
+            'Matriz P I': [40.0, 0.0],
+        }
+        layer = select_link_to_layer(
+            [arc_str, self.arc1],
+            fluxos_sl=[200.0, 0.0],
+            fluxos_total=[400.0, 100.0],
+            arcos_sel=[0],
+            crs=self.crs,
+            fluxos_sl_classe=fluxos_sl_classe,
+            classes=classes,
+        )
+
+        self.assertIn(
+            layer.fields().field('link_id').type(),
+            _expected_field_types('String', 'QString'),
+        )
+        nomes = [f.name() for f in layer.fields()]
+        self.assertIn('vol_sl_matriz_l', nomes)
+        self.assertIn('vol_sl_matriz_p_i', nomes)
+
+        f0, f1 = list(layer.getFeatures())
+        self.assertEqual(f0['link_id'], 'L1')
+        self.assertAlmostEqual(f0['vol_sl_matriz_l'], 120.0)
+        self.assertAlmostEqual(f0['vol_sl_matriz_p_i'], 40.0)
+        self.assertAlmostEqual(f0['volume_sl'], 200.0)
+        self.assertAlmostEqual(f0['pct_sl'], 50.0)
+        self.assertEqual(f0['selecionado'], 1)
+
+        self.assertAlmostEqual(f1['vol_sl_matriz_l'], 0.0)
+        self.assertAlmostEqual(f1['vol_sl_matriz_p_i'], 0.0)
+        self.assertAlmostEqual(f1['pct_sl'], 0.0)
+        self.assertEqual(f1['selecionado'], 0)
+
+    def test_select_link_matrix_to_layer_campos_e_tipos_id(self):
+        """Tabela sem geometria com origem, destino e demanda; infere int, int64 e string."""
+        linhas_int = [(1, 2, 150.5), (2, 3, 75.0)]
+        layer = select_link_matrix_to_layer(linhas_int, 'sl_matriz')
+
+        self.assertTrue(layer.isValid())
+        self.assertFalse(layer.isSpatial())
+        self.assertEqual(layer.name(), 'sl_matriz')
+        self.assertEqual(layer.featureCount(), 2)
+        self.assertEqual(
+            [f.name() for f in layer.fields()],
+            ['origem', 'destino', 'demanda'],
+        )
+        int_types = _expected_field_types('Int', 'Int')
+        self.assertIn(layer.fields().field('origem').type(), int_types)
+        self.assertIn(layer.fields().field('destino').type(), int_types)
+
+        feats = list(layer.getFeatures())
+        self.assertEqual(feats[0]['origem'], 1)
+        self.assertEqual(feats[0]['destino'], 2)
+        self.assertAlmostEqual(feats[0]['demanda'], 150.5)
+
+        # ID > 2**31 -> int64
+        grande = 2 ** 31 + 99
+        layer_big = select_link_matrix_to_layer([(1, grande, 10.0)], 'sl_big')
+        int64_types = _expected_field_types('LongLong', 'LongLong')
+        self.assertIn(layer_big.fields().field('origem').type(), int64_types)
+        self.assertEqual(next(layer_big.getFeatures())['destino'], grande)
+
+        # ID string -> string
+        layer_str = select_link_matrix_to_layer([('Z1', 'Z2', 42.0)], 'sl_str')
+        str_types = _expected_field_types('String', 'QString')
+        self.assertIn(layer_str.fields().field('origem').type(), str_types)
+        self.assertEqual(next(layer_str.getFeatures())['origem'], 'Z1')
+
+        # Lista vazia válida
+        layer_vazia = select_link_matrix_to_layer([], 'sl_vazia')
+        self.assertTrue(layer_vazia.isValid())
+        self.assertEqual(layer_vazia.featureCount(), 0)
+
+    def test_desire_lines_to_layer_geometria_entre_dois_pontos(self):
+        """Cada feição liga exatamente o centróide de origem ao centróide de destino."""
+        pontos_zona = {
+            1: (100.0, 200.0),
+            2: QgsPointXY(400.0, 600.0),
+            3: QgsGeometry.fromPointXY(QgsPointXY(700.0, 800.0)),
+        }
+        linhas = [
+            (1, 2, 320.0),
+            (2, 3, 180.5),
+        ]
+        layer = desire_lines_to_layer(linhas, pontos_zona, self.crs, 'sl_desejo')
+
+        self.assertTrue(layer.isValid())
+        self.assertTrue(layer.isSpatial())
+        self.assertEqual(layer.name(), 'sl_desejo')
+        self.assertEqual(layer.crs().authid(), 'EPSG:31983')
+        self.assertEqual(layer.featureCount(), 2)
+        self.assertEqual(
+            [f.name() for f in layer.fields()],
+            ['origem', 'destino', 'demanda'],
+        )
+
+        f1, f2 = list(layer.getFeatures())
+        self.assertEqual(f1['origem'], 1)
+        self.assertEqual(f1['destino'], 2)
+        self.assertAlmostEqual(f1['demanda'], 320.0)
+        poly1 = f1.geometry().asPolyline()
+        self.assertEqual(len(poly1), 2)
+        self.assertAlmostEqual(poly1[0].x(), 100.0)
+        self.assertAlmostEqual(poly1[0].y(), 200.0)
+        self.assertAlmostEqual(poly1[1].x(), 400.0)
+        self.assertAlmostEqual(poly1[1].y(), 600.0)
+
+        poly2 = f2.geometry().asPolyline()
+        self.assertEqual(len(poly2), 2)
+        self.assertAlmostEqual(poly2[0].x(), 400.0)
+        self.assertAlmostEqual(poly2[0].y(), 600.0)
+        self.assertAlmostEqual(poly2[1].x(), 700.0)
+        self.assertAlmostEqual(poly2[1].y(), 800.0)
+
+    def test_desire_lines_to_layer_pula_par_sem_centroide(self):
+        """Pares cuja origem ou destino não estão em pontos_zona são pulados."""
+        pontos_zona = {
+            1: (0.0, 0.0),
+            2: (1000.0, 500.0),
+            3: None,
+        }
+        linhas = [
+            (1, 2, 100.0),   # válido
+            (1, 99, 50.0),   # destino sem centróide -> pulado
+            (88, 2, 75.0),   # origem sem centróide -> pulado
+            (1, 3, 25.0),    # centróide None -> pulado
+        ]
+        layer = desire_lines_to_layer(linhas, pontos_zona, self.crs, 'sl_desejo')
+
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.featureCount(), 1)
+        feat = next(layer.getFeatures())
+        self.assertEqual(feat['origem'], 1)
+        self.assertEqual(feat['destino'], 2)
+        self.assertAlmostEqual(feat['demanda'], 100.0)
+
+    def test_apply_desire_lines_style_em_ui_common_e_delegacao_dialog(self):
+        """apply_desire_lines_style aplica renderer graduado e DesireLinesDialog delega para ela."""
+        from unittest.mock import patch
+        from desire_lines.desirelines_dialog import DesireLinesDialog
+
+        pontos = {1: (0.0, 0.0), 2: (100.0, 0.0), 3: (200.0, 100.0)}
+        linhas = [(1, 2, 10.0), (2, 3, 50.0), (1, 3, 200.0)]
+        layer = desire_lines_to_layer(linhas, pontos, self.crs, 'dl_estilo')
+
+        ui_common.apply_desire_lines_style(layer, 'demanda')
+        renderer = layer.renderer()
+        self.assertIsInstance(renderer, QgsGraduatedSymbolRenderer)
+        self.assertEqual(renderer.classAttribute(), 'demanda')
+        self.assertEqual(
+            renderer.graduatedMethod(),
+            QgsGraduatedSymbolRenderer.GraduatedMethod.GraduatedSize,
+        )
+
+        with patch('desire_lines.ui_common.apply_desire_lines_style') as mock_style:
+            DesireLinesDialog._apply_desire_lines_style(None, layer, 'demanda')
+            mock_style.assert_called_once_with(layer, 'demanda')
 
 
 if __name__ == '__main__':

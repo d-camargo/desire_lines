@@ -110,6 +110,109 @@ class PtBrTranslationsTest(unittest.TestCase):
         ).format('alocacao_bfw_skim', 6)
         self.assertEqual(nota_ok, 'skims: 6 pares → alocacao_bfw_skim')
 
+    def test_pt_select_link_strings(self):
+        """Strings da análise select-link (issue #6) estão traduzidas e formatam corretamente."""
+        file_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm')
+        translator = QTranslator()
+        self.assertTrue(translator.load(file_path))
+        QCoreApplication.installTranslator(translator)
+        self.addCleanup(QCoreApplication.removeTranslator, translator)
+
+        casos = {
+            'Select link analysis':
+                'Análise select-link',
+            'Select one or more arcs on the assignment layer (or posts on the '
+            'count-posts layer) to decompose the traffic crossing them into '
+            'arc flows, OD submatrix and desire lines.':
+                'Selecione um ou mais arcos na camada de alocação (ou postos na '
+                'camada de postos de contagem) para decompor o tráfego que passa '
+                'por eles em fluxos nos arcos, submatriz OD e linhas de desejo.',
+            'Select at least one arc on the assignment layer or one post '
+            'on the count-posts layer before running select-link analysis.':
+                'Selecione ao menos um arco na camada de alocação ou um posto '
+                'na camada de postos de contagem antes de executar a análise select-link.',
+            'Running select-link analysis ({})…':
+                'Executando análise select-link ({})…',
+            'Layer "{}" has no arc_id field and cannot be used for '
+            'select-link analysis.':
+                'A camada "{}" não tem campo arc_id e não pode ser usada na '
+                'análise select-link.',
+            'None of the selected arcs match the current highway network.':
+                'Nenhum dos arcos selecionados corresponde à malha rodoviária atual.',
+            'The selected count posts have no usable geometry.':
+                'Os postos de contagem selecionados não têm geometria utilizável.',
+            'No selected count post matched the highway network '
+            'within {:.0f} m.':
+                'Nenhum posto de contagem selecionado casou com a malha rodoviária '
+                'a até {:.0f} m.',
+            'Select-link analysis failed: {}':
+                'Falha na análise select-link: {}',
+            'veh':
+                'veíc',
+            'Select link ({method}): {n_arcs} arc(s), {n_pairs} OD pair(s), '
+            'selected demand {dem:.1f} {unit} — layers: {arcs_tbl}, '
+            '{matrix_tbl}, {desire_tbl}':
+                'Select-link ({method}): {n_arcs} arco(s), {n_pairs} par(es) OD, '
+                'demanda selecionada {dem:.1f} {unit} — camadas: {arcs_tbl}, '
+                '{matrix_tbl}, {desire_tbl}',
+        }
+        for origem, esperado in casos.items():
+            self.assertEqual(
+                QCoreApplication.translate('TrafficAssignmentPanel', origem), esperado)
+
+        # Confere formatação das mensagens parametrizadas de run_select_link().
+        self.assertEqual(
+            QCoreApplication.translate(
+                'TrafficAssignmentPanel', 'Running select-link analysis ({})…'
+            ).format('BFW'),
+            'Executando análise select-link (BFW)…',
+        )
+        self.assertEqual(
+            QCoreApplication.translate(
+                'TrafficAssignmentPanel',
+                'Layer "{}" has no arc_id field and cannot be used for '
+                'select-link analysis.',
+            ).format('malha_base'),
+            'A camada "malha_base" não tem campo arc_id e não pode ser usada na '
+            'análise select-link.',
+        )
+        self.assertEqual(
+            QCoreApplication.translate(
+                'TrafficAssignmentPanel',
+                'No selected count post matched the highway network within {:.0f} m.',
+            ).format(250.0),
+            'Nenhum posto de contagem selecionado casou com a malha rodoviária a até 250 m.',
+        )
+        self.assertEqual(
+            QCoreApplication.translate(
+                'TrafficAssignmentPanel', 'Select-link analysis failed: {}'
+            ).format('rede vazia'),
+            'Falha na análise select-link: rede vazia',
+        )
+        resumo = QCoreApplication.translate(
+            'TrafficAssignmentPanel',
+            'Select link ({method}): {n_arcs} arc(s), {n_pairs} OD pair(s), '
+            'selected demand {dem:.1f} {unit} — layers: {arcs_tbl}, '
+            '{matrix_tbl}, {desire_tbl}',
+        ).format(
+            method='BFW',
+            n_arcs=2,
+            n_pairs=5,
+            dem=123.45,
+            unit=QCoreApplication.translate('TrafficAssignmentPanel', 'veh'),
+            arcs_tbl='alocacao_bfw_sl',
+            matrix_tbl='alocacao_bfw_sl_matriz',
+            desire_tbl='alocacao_bfw_sl_desejo',
+        )
+        self.assertEqual(
+            resumo,
+            'Select-link (BFW): 2 arco(s), 5 par(es) OD, demanda selecionada '
+            '123.5 veíc — camadas: alocacao_bfw_sl, alocacao_bfw_sl_matriz, '
+            'alocacao_bfw_sl_desejo',
+        )
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(PtBrTranslationsTest)

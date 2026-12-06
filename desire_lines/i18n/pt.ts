@@ -1740,5 +1740,60 @@
         <source>skim: {} ({} pairs)</source>
         <translation>skims: {1} pares → {0}</translation>
     </message>
+    <message>
+        <location filename="../traffic_panel.py" line="537"/>
+        <source>Select link analysis</source>
+        <translation>Análise select-link</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="539"/>
+        <source>Select one or more arcs on the assignment layer (or posts on the count-posts layer) to decompose the traffic crossing them into arc flows, OD submatrix and desire lines.</source>
+        <translation>Selecione um ou mais arcos na camada de alocação (ou postos na camada de postos de contagem) para decompor o tráfego que passa por eles em fluxos nos arcos, submatriz OD e linhas de desejo.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2227"/>
+        <source>Select at least one arc on the assignment layer or one post on the count-posts layer before running select-link analysis.</source>
+        <translation>Selecione ao menos um arco na camada de alocação ou um posto na camada de postos de contagem antes de executar a análise select-link.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2250"/>
+        <source>Running select-link analysis ({})…</source>
+        <translation>Executando análise select-link ({})…</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2311"/>
+        <source>Layer &quot;{}&quot; has no arc_id field and cannot be used for select-link analysis.</source>
+        <translation>A camada &quot;{}&quot; não tem campo arc_id e não pode ser usada na análise select-link.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2329"/>
+        <source>None of the selected arcs match the current highway network.</source>
+        <translation>Nenhum dos arcos selecionados corresponde à malha rodoviária atual.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2344"/>
+        <source>The selected count posts have no usable geometry.</source>
+        <translation>Os postos de contagem selecionados não têm geometria utilizável.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2373"/>
+        <source>No selected count post matched the highway network within {:.0f} m.</source>
+        <translation>Nenhum posto de contagem selecionado casou com a malha rodoviária a até {:.0f} m.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2461"/>
+        <source>Select-link analysis failed: {}</source>
+        <translation>Falha na análise select-link: {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2471"/>
+        <source>veh</source>
+        <translation>veíc</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2474"/>
+        <source>Select link ({method}): {n_arcs} arc(s), {n_pairs} OD pair(s), selected demand {dem:.1f} {unit} — layers: {arcs_tbl}, {matrix_tbl}, {desire_tbl}</source>
+        <translation>Select-link ({method}): {n_arcs} arco(s), {n_pairs} par(es) OD, demanda selecionada {dem:.1f} {unit} — camadas: {arcs_tbl}, {matrix_tbl}, {desire_tbl}</translation>
+    </message>
 </context>
 </TS>

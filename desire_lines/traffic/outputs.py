@@ -98,12 +98,15 @@ def slug_classe(nome):
     return base or 'classe'
 
 
-def _campos_classes(classes):
-    """Nomes de campo `vol_<slug>` únicos, na ordem das classes."""
+def _campos_classes(classes, prefix='vol_'):
+    """Nomes de campo `<prefix><slug>` únicos, na ordem das classes."""
     usados = set()
     campos = []
-    for nome, _ucp, _pesado in classes:
-        base = 'vol_' + slug_classe(nome)
+    for item in classes:
+        nome = item.nome if hasattr(item, 'nome') else (
+            item[0] if isinstance(item, (tuple, list)) else str(item)
+        )
+        base = prefix + slug_classe(nome)
         campo, n = base, 2
         while campo in usados:
             campo = '{}_{}'.format(base, n)
@@ -849,6 +852,298 @@ def skims_to_layer(linhas, layer_name='skims'):
     return layer
 
 
+def _crs_authid(crs):
+    """Extrai o código CRS (authid) ou usa 'EPSG:4326' como padrão."""
+    if crs and hasattr(crs, 'authid') and callable(crs.authid) and crs.isValid():
+        return crs.authid()
+    if crs and hasattr(crs, 'authid') and not callable(crs.authid):
+        return str(crs.authid)
+    if crs:
+        return str(crs)
+    return 'EPSG:4326'
+
+
+def _tipo_campo_id(ids):
+    """Infere o tipo de campo para IDs de zona: int, int64 ou string."""
+    if ids and all(_is_integer_id(v) for v in ids):
+        grande = any(int(v) < -2147483648 or int(v) > 2147483647 for v in ids)
+        return 'int64' if grande else 'int'
+    return 'string'
+
+
+def _valor_fluxo(fluxos, arc, idx):
+    """Obtém fluxo de um arco em lista/tupla (por índice) ou dicionário."""
+    if isinstance(fluxos, dict):
+        return float(fluxos.get(arc.arc_id, fluxos.get(arc, fluxos.get(idx, 0.0))))
+    if isinstance(fluxos, (list, tuple)) and idx < len(fluxos):
+        return float(fluxos[idx])
+    return 0.0
+
+
+def _to_point_xy(pt):
+    """Converte (x, y), QgsPointXY, QgsPoint ou QgsGeometry pontual em QgsPointXY."""
+    if pt is None:
+        return None
+    if isinstance(pt, QgsPointXY):
+        return pt
+    if isinstance(pt, QgsGeometry):
+        if pt.isNull() or pt.isEmpty():
+            return None
+        return pt.asPoint()
+    if hasattr(pt, 'x') and hasattr(pt, 'y') and callable(pt.x) and callable(pt.y):
+        return QgsPointXY(float(pt.x()), float(pt.y()))
+    if isinstance(pt, (tuple, list)) and len(pt) >= 2:
+        return QgsPointXY(float(pt[0]), float(pt[1]))
+    return None
+
+
+def select_link_to_layer(
+    arcs,
+    fluxos_sl,
+    fluxos_total,
+    arcos_sel,
+    crs=None,
+    layer_name='select_link',
+    fluxos_sl_classe=None,
+    classes=None,
+):
+    """Materializa os fluxos da análise select-link numa camada LineString (D5).
+
+    Conectores de centróide (``scope == CONNECTOR_LINK_ID``) são omitidos,
+    preservando o índice original de cada arco para consultar ``fluxos_sl``,
+    ``fluxos_total``, ``arcos_sel`` e ``fluxos_sl_classe``.
+
+    Campos: ``arc_id`` (string), ``link_id`` (int64 ou string, D3), ``sentido``
+    (string), ``comp_m`` (double), ``escopo`` (string), ``volume_sl`` (double),
+    ``volume_total`` (double), ``pct_sl`` (double; ``NULL`` quando
+    ``volume_total <= 0``) e ``selecionado`` (int: 1 se o índice do arco está em
+    ``arcos_sel``, 0 caso contrário). Quando ``fluxos_sl_classe`` é informado,
+    adiciona ``vol_sl_<slug>`` (double) por classe, na ordem de ``classes``.
+
+    Args:
+        arcs (list): Lista de objetos ``Arc`` da rede.
+        fluxos_sl (list | dict): Fluxos select-link por arco.
+        fluxos_total (list | dict): Fluxos totais alocados por arco.
+        arcos_sel (iterable[int]): Índices (em ``arcs``) dos arcos selecionados.
+        crs (QgsCoordinateReferenceSystem | str | None): Sistema de referência.
+        layer_name (str): Nome da camada (padrão ``'select_link'``).
+        fluxos_sl_classe (dict | None): ``{nome_classe: [fluxos por arco]}``.
+        classes (iterable | None): Lista de classes ``(nome, ucp, pesado)``,
+            ``Classe`` ou nomes de classe para ordenar os campos por classe.
+
+    Returns:
+        QgsVectorLayer: Camada vetorial LineString em memória.
+    """
+    if not layer_name:
+        layer_name = 'select_link'
+
+    crs_auth = _crs_authid(crs)
+    layer = QgsVectorLayer(f'LineString?crs={crs_auth}', layer_name, 'memory')
+    provider = layer.dataProvider()
+
+    published_arcs = [
+        arc for arc in (arcs or [])
+        if getattr(arc, 'scope', None) != CONNECTOR_LINK_ID
+    ]
+    int_link_id = bool(published_arcs) and all(
+        _is_integer_id(getattr(arc, 'link_id', None))
+        for arc in published_arcs
+    )
+    link_id_field_type = 'int64' if int_link_id else 'string'
+
+    multi = bool(fluxos_sl_classe)
+    classes_nomes = []
+    campos_classe = []
+    if multi:
+        classes_iter = (
+            list(classes) if classes is not None else list(fluxos_sl_classe.keys())
+        )
+        for item in classes_iter:
+            nome = item.nome if hasattr(item, 'nome') else (
+                item[0] if isinstance(item, (tuple, list)) else str(item)
+            )
+            if nome in fluxos_sl_classe:
+                classes_nomes.append(nome)
+        campos_classe = _campos_classes(classes_nomes, prefix='vol_sl_')
+
+    fields = [
+        _create_field('arc_id', 'string'),
+        _create_field('link_id', link_id_field_type),
+        _create_field('sentido', 'string'),
+        _create_field('comp_m', 'double'),
+        _create_field('escopo', 'string'),
+        _create_field('volume_sl', 'double'),
+        _create_field('volume_total', 'double'),
+        _create_field('pct_sl', 'double'),
+        _create_field('selecionado', 'int'),
+    ]
+    for campo in campos_classe:
+        fields.append(_create_field(campo, 'double'))
+
+    provider.addAttributes(fields)
+    layer.updateFields()
+
+    sel_set = set(arcos_sel or ())
+    layer_fields = layer.fields()
+    features = []
+    for idx, arc in enumerate(arcs or []):
+        if getattr(arc, 'scope', None) == CONNECTOR_LINK_ID:
+            continue
+
+        v_sl = _valor_fluxo(fluxos_sl, arc, idx)
+        v_total = _valor_fluxo(fluxos_total, arc, idx)
+        pct_sl = (100.0 * v_sl / v_total) if v_total > 0.0 else None
+        selecionado = 1 if idx in sel_set else 0
+
+        sentido = 'fw' if getattr(arc, 'forward', True) else 'bw'
+        if isinstance(arc.arc_id, tuple) and len(arc.arc_id) >= 2:
+            sentido = str(arc.arc_id[1])
+
+        feat = QgsFeature(layer_fields)
+        if hasattr(arc, 'geometry') and arc.geometry:
+            pts = [QgsPointXY(float(p[0]), float(p[1])) for p in arc.geometry]
+            feat.setGeometry(QgsGeometry.fromPolylineXY(pts))
+
+        link_id_val = int(arc.link_id) if int_link_id else str(arc.link_id)
+        attrs = [
+            str(arc.arc_id),
+            link_id_val,
+            sentido,
+            float(arc.length),
+            str(getattr(arc, 'scope', 'rodoviario')),
+            v_sl,
+            v_total,
+            pct_sl,
+            selecionado,
+        ]
+        if multi:
+            for nome in classes_nomes:
+                attrs.append(_valor_fluxo(fluxos_sl_classe[nome], arc, idx))
+        feat.setAttributes(attrs)
+        features.append(feat)
+
+    if features:
+        provider.addFeatures(features)
+        layer.updateExtents()
+    return layer
+
+
+def select_link_matrix_to_layer(linhas, layer_name='select_link_matriz'):
+    """Materializa a submatriz OD select-link numa tabela sem geometria (D5).
+
+    Campos: ``origem`` e ``destino`` (``int``, ``int64`` ou ``string`` conforme
+    os identificadores) e ``demanda`` (``double``).
+
+    Args:
+        linhas (iterable[tuple]): Pares ``(origem, destino, demanda)`` de
+            ``selectlink.analisar``.
+        layer_name (str): Nome da camada (padrão ``'select_link_matriz'``).
+
+    Returns:
+        QgsVectorLayer: Tabela em memória sem geometria.
+    """
+    if not layer_name:
+        layer_name = 'select_link_matriz'
+
+    linhas_list = list(linhas or [])
+    ids = [v for o, d, _dem in linhas_list for v in (o, d)]
+    tipo_id = _tipo_campo_id(ids)
+
+    layer = QgsVectorLayer('None', layer_name, 'memory')
+    provider = layer.dataProvider()
+    provider.addAttributes([
+        _create_field('origem', tipo_id),
+        _create_field('destino', tipo_id),
+        _create_field('demanda', 'double'),
+    ])
+    layer.updateFields()
+
+    eh_int = tipo_id in ('int', 'int64')
+    layer_fields = layer.fields()
+    lote = []
+    for o, d, demanda in linhas_list:
+        feat = QgsFeature(layer_fields)
+        feat.setAttributes([
+            int(o) if eh_int else (None if (o is None or o == NULL) else str(o)),
+            int(d) if eh_int else (None if (d is None or d == NULL) else str(d)),
+            None if (demanda is None or demanda == NULL) else float(demanda),
+        ])
+        lote.append(feat)
+        if len(lote) >= 20000:
+            provider.addFeatures(lote)
+            lote = []
+    if lote:
+        provider.addFeatures(lote)
+    layer.updateExtents()
+    return layer
+
+
+def desire_lines_to_layer(linhas, pontos_zona, crs=None, layer_name='desire_lines'):
+    """Materializa linhas de desejo (reta entre centróides) em camada LineString (D5).
+
+    Para cada linha ``(origem, destino, demanda)``, consulta os centróides em
+    ``pontos_zona`` e cria uma feição linear de ``pontos_zona[origem]`` até
+    ``pontos_zona[destino]``. Pares cuja origem ou destino não possuam ponto
+    válido em ``pontos_zona`` são pulados.
+
+    Campos: ``origem`` e ``destino`` (``int``, ``int64`` ou ``string``) e
+    ``demanda`` (``double``).
+
+    Args:
+        linhas (iterable[tuple]): Pares ``(origem, destino, demanda)``.
+        pontos_zona (dict): Mapeamento ``zona -> (x, y) | QgsPointXY | QgsGeometry``.
+        crs (QgsCoordinateReferenceSystem | str | None): Sistema de referência.
+        layer_name (str): Nome da camada (padrão ``'desire_lines'``).
+
+    Returns:
+        QgsVectorLayer: Camada vetorial LineString em memória.
+    """
+    if not layer_name:
+        layer_name = 'desire_lines'
+
+    pontos = pontos_zona or {}
+    linhas_validas = []
+    for o, d, demanda in (linhas or []):
+        pt_o = _to_point_xy(pontos.get(o))
+        pt_d = _to_point_xy(pontos.get(d))
+        if pt_o is None or pt_d is None:
+            continue
+        linhas_validas.append((o, d, demanda, pt_o, pt_d))
+
+    ids = [v for o, d, _dem, _po, _pd in linhas_validas for v in (o, d)]
+    tipo_id = _tipo_campo_id(ids)
+
+    crs_auth = _crs_authid(crs)
+    layer = QgsVectorLayer(f'LineString?crs={crs_auth}', layer_name, 'memory')
+    provider = layer.dataProvider()
+    provider.addAttributes([
+        _create_field('origem', tipo_id),
+        _create_field('destino', tipo_id),
+        _create_field('demanda', 'double'),
+    ])
+    layer.updateFields()
+
+    eh_int = tipo_id in ('int', 'int64')
+    layer_fields = layer.fields()
+    lote = []
+    for o, d, demanda, pt_o, pt_d in linhas_validas:
+        feat = QgsFeature(layer_fields)
+        feat.setGeometry(QgsGeometry.fromPolylineXY([pt_o, pt_d]))
+        feat.setAttributes([
+            int(o) if eh_int else (None if (o is None or o == NULL) else str(o)),
+            int(d) if eh_int else (None if (d is None or d == NULL) else str(d)),
+            None if (demanda is None or demanda == NULL) else float(demanda),
+        ])
+        lote.append(feat)
+        if len(lote) >= 20000:
+            provider.addFeatures(lote)
+            lote = []
+    if lote:
+        provider.addFeatures(lote)
+    layer.updateExtents()
+    return layer
+
+
 __all__ = [
     'flows_to_layer',
     'apply_vc_style',
@@ -866,4 +1161,7 @@ __all__ = [
     'apply_delta_style',
     'apply_los_change_style',
     'skims_to_layer',
+    'select_link_to_layer',
+    'select_link_matrix_to_layer',
+    'desire_lines_to_layer',
 ]

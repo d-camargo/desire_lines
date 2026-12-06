@@ -205,7 +205,33 @@ def aon_load(graph, custos=None, od_pairs=None, zone_node=None):
     return flows, stats
 
 
-def assign_aon(graph, arcs=None, od_pairs=None, zone_node=None, progress=None):
+def _comb(*termos):
+    """Combinação linear Σ c·w de vetores de pesos por iteração (D2).
+
+    `termos` são pares `(c, w)`; vetores mais curtos valem 0 nas posições que faltam.
+    """
+    n = max(len(w) for _, w in termos)
+    out = [0.0] * n
+    for c, w in termos:
+        for j, val in enumerate(w):
+            out[j] += c * val
+    return out
+
+
+def _unit(j, n):
+    """Vetor de pesos com 1 na carga AoN `j` e 0 nas demais (n posições)."""
+    w = [0.0] * n
+    w[j] = 1.0
+    return w
+
+
+def _grava_registro(registro, custos, pesos):
+    """Preenche o `registro` (D2) com as cópias dos custos e os pesos por carga AoN."""
+    registro['custos'] = [list(c) for c in custos]
+    registro['pesos'] = list(pesos) + [0.0] * (len(custos) - len(pesos))
+
+
+def assign_aon(graph, arcs=None, od_pairs=None, zone_node=None, progress=None, registro=None):
     """Executa a alocação All-or-Nothing (AoN) sobre a rede.
 
     Uma passada sobre os custos de fluxo livre (t0). Todo o fluxo de cada par OD
@@ -217,6 +243,8 @@ def assign_aon(graph, arcs=None, od_pairs=None, zone_node=None, progress=None):
         od_pairs (iterable | None): Pares OD com demandas.
         zone_node (dict | callable | None): Mapeamento de centróides para nós da rede.
         progress (callable | None): Se informado, chamado como `progress(iter, max_iter)`.
+        registro (dict | None): Se for um dict, recebe `'custos'` (vetores de custo de
+            cada carga AoN) e `'pesos'` (Σ pesos == 1, fluxos = Σ pesos·AoN(custos)) (D2).
 
     Returns:
         tuple: (flows, historico, stats)
@@ -232,6 +260,9 @@ def assign_aon(graph, arcs=None, od_pairs=None, zone_node=None, progress=None):
 
     if callable(progress):
         progress(1, 1)
+
+    if registro is not None:
+        _grava_registro(registro, [t0_costs], [1.0])
 
     historico = [{'iter': 1, 'max_diff': 0.0, 'gap': None}]
     stats = dict(stats)
@@ -254,6 +285,7 @@ def assign_msa(
     alpha=0.15,
     beta=4.0,
     progress=None,
+    registro=None,
 ):
     """Executa a alocação de Equilíbrio via MSA (Method of Successive Averages) + BPR.
 
@@ -271,6 +303,7 @@ def assign_msa(
         beta (float): Parâmetro beta do BPR (padrão 4.0).
         progress (callable | None): Se informado, chamado como `progress(iter, max_iter)`
             a cada iteração.
+        registro (dict | None): Ver `assign_aon` (D2).
 
     Returns:
         tuple: (flows, historico, stats)
@@ -291,6 +324,9 @@ def assign_msa(
         graph, custos=t0_costs, od_pairs=od_pairs, zone_node=zone_node
     )
     historico = [{'iter': 1, 'max_diff': 0.0, 'gap': None}]
+    if registro is not None:
+        reg_custos = [list(t0_costs)]
+        w_v = [1.0]
 
     if callable(progress):
         progress(1, max_iter)
@@ -313,6 +349,10 @@ def assign_msa(
             v_current[i] + step_size * (f_aux[i] - v_current[i])
             for i in range(num_arcs)
         ]
+        if registro is not None:
+            reg_custos.append(list(current_times))
+            w_f = _unit(len(reg_custos) - 1, len(reg_custos))
+            w_v = _comb((1.0 - step_size, w_v), (step_size, w_f))
 
         # 4. Métricas de convergência
         max_diff = max(
@@ -332,6 +372,9 @@ def assign_msa(
 
         if gap is not None and 0.0 <= gap <= gap_tol:
             break
+
+    if registro is not None:
+        _grava_registro(registro, reg_custos, w_v)
 
     stats = dict(last_stats)
     stats['gap'] = historico[-1]['gap']
@@ -398,6 +441,7 @@ def assign_fw(
     alpha=0.15,
     beta=4.0,
     progress=None,
+    registro=None,
 ):
     """Executa a alocação de Equilíbrio via Frank-Wolfe (FW) + BPR (D3).
 
@@ -417,6 +461,7 @@ def assign_fw(
         beta (float): Parâmetro beta do BPR (padrão 4.0).
         progress (callable | None): Se informado, chamado como `progress(iter, max_iter)`
             a cada iteração.
+        registro (dict | None): Ver `assign_aon` (D2).
 
     Returns:
         tuple: (flows, historico, stats)
@@ -437,6 +482,9 @@ def assign_fw(
         graph, custos=t0_costs, od_pairs=od_pairs, zone_node=zone_node
     )
     historico = [{'iter': 1, 'max_diff': 0.0, 'gap': None}]
+    if registro is not None:
+        reg_custos = [list(t0_costs)]
+        w_v = [1.0]
 
     if callable(progress):
         progress(1, max_iter)
@@ -452,6 +500,8 @@ def assign_fw(
         f_aux, last_stats = aon_load(
             graph, custos=current_times, od_pairs=od_pairs, zone_node=zone_node
         )
+        if registro is not None:
+            reg_custos.append(list(current_times))
 
         # 3. Gap relativo (mesma fórmula do MSA)
         sum_v_t = sum(v_current[i] * current_times[i] for i in range(num_arcs))
@@ -473,6 +523,9 @@ def assign_fw(
             v_current[i] + lam * (f_aux[i] - v_current[i])
             for i in range(num_arcs)
         ]
+        if registro is not None:
+            w_f = _unit(len(reg_custos) - 1, len(reg_custos))
+            w_v = _comb((1.0 - lam, w_v), (lam, w_f))
 
         max_diff = max(
             (abs(v_next[i] - v_current[i]) for i in range(num_arcs)), default=0.0
@@ -484,6 +537,9 @@ def assign_fw(
 
         if callable(progress):
             progress(k, max_iter)
+
+    if registro is not None:
+        _grava_registro(registro, reg_custos, w_v)
 
     stats = dict(last_stats)
     stats['gap'] = historico[-1]['gap']
@@ -572,6 +628,7 @@ def _assign_conjugado(
     beta,
     progress,
     bi,
+    registro=None,
 ):
     """Núcleo comum do CFW (bi=False) e do BFW (bi=True).
 
@@ -579,6 +636,9 @@ def _assign_conjugado(
     Reinício: se a busca linear devolve λ == 0 numa direção conjugada, refaz
     a iteração com s = y (FW) e a seguinte volta a ser CFW; no BFW, se o λ
     anterior >= 1 − 1e-6 usa-se CFW naquela iteração.
+
+    Com `registro` (D2), x, s e s_prev carregam também vetores de pesos sobre as
+    cargas AoN e recebem as mesmas combinações lineares que os fluxos.
     """
     if arcs is None:
         arcs = graph.arcs
@@ -593,6 +653,11 @@ def _assign_conjugado(
         graph, custos=t0_costs, od_pairs=od_pairs, zone_node=zone_node
     )
     historico = [{'iter': 1, 'max_diff': 0.0, 'gap': None}]
+    if registro is not None:
+        reg_custos = [list(t0_costs)]
+        w_x = [1.0]
+        w_s = None
+        w_sp = None
 
     if callable(progress):
         progress(1, max_iter)
@@ -610,6 +675,9 @@ def _assign_conjugado(
         y, last_stats = aon_load(
             graph, custos=times, od_pairs=od_pairs, zone_node=zone_node
         )
+        if registro is not None:
+            reg_custos.append(list(times))
+            w_y = _unit(len(reg_custos) - 1, len(reg_custos))
 
         sum_x_t = sum(x[i] * times[i] for i in range(num_arcs))
         sum_y_t = sum(y[i] * times[i] for i in range(num_arcs))
@@ -626,6 +694,8 @@ def _assign_conjugado(
         if s is None:
             direcao = 'fw'
             novo = list(y)
+            if registro is not None:
+                w_novo = w_y
         else:
             h = [
                 _bpr_derivative(t0_costs[i], x[i], capacities[i], alphas[i], betas[i])
@@ -636,10 +706,14 @@ def _assign_conjugado(
                 direcao = 'bfw'
                 b0, b1, b2 = _bfw_coefs(x, y, s, s_prev, lam_prev, h)
                 novo = [b0 * y[i] + b1 * s[i] + b2 * s_prev[i] for i in range(num_arcs)]
+                if registro is not None:
+                    w_novo = _comb((b0, w_y), (b1, w_s), (b2, w_sp))
             else:
                 direcao = 'cfw'
                 a = _cfw_alpha(x, y, s, h)
                 novo = [a * s[i] + (1.0 - a) * y[i] for i in range(num_arcs)]
+                if registro is not None:
+                    w_novo = _comb((a, w_s), (1.0 - a, w_y))
 
         lam = _line_search_fw(
             x, novo, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30
@@ -653,6 +727,8 @@ def _assign_conjugado(
                 x, novo, t0_costs, capacities, alphas=alphas, betas=betas, max_evals=30
             )
             reinicio = True
+            if registro is not None:
+                w_novo = w_y
 
         x_next = [x[i] + lam * (novo[i] - x[i]) for i in range(num_arcs)]
         max_diff = max((abs(x_next[i] - x[i]) for i in range(num_arcs)), default=0.0)
@@ -664,9 +740,16 @@ def _assign_conjugado(
         so_cfw = reinicio
         lam_prev = lam
         x = x_next
+        if registro is not None:
+            w_x = _comb((1.0 - lam, w_x), (lam, w_novo))
+            w_sp = w_s
+            w_s = w_novo
 
         if callable(progress):
             progress(k, max_iter)
+
+    if registro is not None:
+        _grava_registro(registro, reg_custos, w_x)
 
     stats = dict(last_stats)
     stats['gap'] = historico[-1]['gap']
@@ -688,6 +771,7 @@ def assign_cfw(
     alpha=0.15,
     beta=4.0,
     progress=None,
+    registro=None,
 ):
     """Alocação de Equilíbrio via Frank-Wolfe conjugado (CFW) + BPR.
 
@@ -695,7 +779,8 @@ def assign_cfw(
     `'passo'` (λ) e `'direcao'` ('fw' | 'cfw'). Ver `_assign_conjugado`.
     """
     return _assign_conjugado(
-        graph, arcs, od_pairs, zone_node, max_iter, gap_tol, alpha, beta, progress, bi=False
+        graph, arcs, od_pairs, zone_node, max_iter, gap_tol, alpha, beta, progress, bi=False,
+        registro=registro,
     )
 
 
@@ -709,6 +794,7 @@ def assign_bfw(
     alpha=0.15,
     beta=4.0,
     progress=None,
+    registro=None,
 ):
     """Alocação de Equilíbrio via Frank-Wolfe biconjugado (BFW) + BPR.
 
@@ -716,7 +802,8 @@ def assign_bfw(
     `'passo'` (λ) e `'direcao'` ('fw' | 'cfw' | 'bfw'). Ver `_assign_conjugado`.
     """
     return _assign_conjugado(
-        graph, arcs, od_pairs, zone_node, max_iter, gap_tol, alpha, beta, progress, bi=True
+        graph, arcs, od_pairs, zone_node, max_iter, gap_tol, alpha, beta, progress, bi=True,
+        registro=registro,
     )
 
 
@@ -734,6 +821,7 @@ def assign(
     alpha=0.15,
     beta=4.0,
     progress=None,
+    registro=None,
 ):
     """Ponto de entrada único para alocação de tráfego na rede (D10).
 
@@ -753,6 +841,7 @@ def assign(
         alpha (float): Parâmetro alpha do BPR (para MSA e FW; ignorado no AoN).
         beta (float): Parâmetro beta do BPR (para MSA e FW; ignorado no AoN).
         progress (callable | None): Se informado, chamado como `progress(iter, max_iter)`.
+        registro (dict | None): Repassado ao método; ver `assign_aon` (D2).
 
     Returns:
         tuple: (flows, historico, stats)
@@ -769,7 +858,8 @@ def assign(
         )
 
     if method_norm == 'aon':
-        return assign_aon(graph, arcs=arcs, od_pairs=od_pairs, zone_node=zone_node, progress=progress)
+        return assign_aon(graph, arcs=arcs, od_pairs=od_pairs, zone_node=zone_node, progress=progress,
+                          registro=registro)
 
     if method_norm in ('cfw', 'bfw'):
         func = assign_cfw if method_norm == 'cfw' else assign_bfw
@@ -783,6 +873,7 @@ def assign(
             alpha=alpha,
             beta=beta,
             progress=progress,
+            registro=registro,
         )
 
     if method_norm == 'fw':
@@ -796,6 +887,7 @@ def assign(
             alpha=alpha,
             beta=beta,
             progress=progress,
+            registro=registro,
         )
 
     return assign_msa(
@@ -808,6 +900,7 @@ def assign(
         alpha=alpha,
         beta=beta,
         progress=progress,
+        registro=registro,
     )
 
 

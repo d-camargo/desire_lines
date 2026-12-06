@@ -32,7 +32,6 @@ except ModuleNotFoundError:
 from qgis import processing
 from qgis.PyQt import uic, QtWidgets
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import QApplication, QProgressBar
 from qgis.core import (
     Qgis,
@@ -41,9 +40,6 @@ from qgis.core import (
     QgsVectorFileWriter,
     QgsCoordinateTransform,
     QgsCoordinateTransformContext,
-    QgsLineSymbol,
-    QgsGraduatedSymbolRenderer,
-    QgsGradientColorRamp,
 )
 from qgis.gui import QgsFieldComboBox, QgsFileWidget
 from qgis.utils import iface
@@ -376,31 +372,8 @@ class DesireLinesDialog(ui_common.PluginUiMixin, QtWidgets.QDialog, FORM_CLASS):
             iface.messageBar().popWidget(progress_widget)
 
     def _apply_desire_lines_style(self, layer, value_field):
-        """Style lines with a graduated renderer (classes) on value_field.
-
-        Class-based graduated symbology varying the stroke width (thicker =
-        higher flow). Unlike a data-defined width override, this is fully
-        editable from the Symbology panel: the user can add/remove classes
-        and change ranges, widths and colours directly.
-        """
-        base = QgsLineSymbol.createSimple({
-            'color': '0,90,180,160',
-            'width': '0.5',
-        })
-        # A ramp is required by createRenderer; kept light->dark blue in case
-        # the user later switches the renderer back to colour-graduated.
-        ramp = QgsGradientColorRamp(QColor(198, 219, 239), QColor(8, 48, 107))
-        # Natural Breaks (Jenks): groups similar values and splits at natural
-        # gaps — a good default for flow maps.
-        renderer = QgsGraduatedSymbolRenderer.createRenderer(
-            layer, value_field, 5,
-            QgsGraduatedSymbolRenderer.Mode.Jenks, base, ramp)
-        # Encode flow as stroke width (single colour) so it reads like a flow
-        # map while staying editable class-by-class in the panel.
-        renderer.setGraduatedMethod(QgsGraduatedSymbolRenderer.GraduatedMethod.GraduatedSize)
-        renderer.setSymbolSizes(0.2, 3.0)
-        layer.setRenderer(renderer)
-        layer.triggerRepaint()
+        """Style lines with a graduated renderer (classes) on value_field."""
+        ui_common.apply_desire_lines_style(layer, value_field)
 
     # ------------------------------------------------------------------ #
     # AoN (Delaunay) tab                                                  #

@@ -300,6 +300,32 @@ Each row corresponds to an ordered pair (`origem`, `destino`), without the diago
 
 Unreachable pairs carry `NULL` in all three metrics (`alcancavel = 0`): when reread in the **Assignment** tab, those rows are automatically skipped and counted as ignored rows in the final message; for plotting in *Desire Lines* or querying in QGIS, filter by `alcancavel = 1` (and, with many zones, by a single origin zone).
 
+### Select link analysis
+
+The **Select link analysis** button, next to **Assign** on the **Assignment** tab, decomposes the traffic crossing one or more selected arcs (or count posts): it shows which origin–destination pairs those trips come from and which other links in the network they use. The button is enabled when the Assignment-tab inputs are ready **and** a layer is chosen in *Assignment layer* (Calibration tab, auto-populated after clicking *Assign*).
+
+**How to select arcs or posts**
+
+Before clicking **Select link analysis**, select at least one feature using the QGIS selection tool on either layer:
+
+1. **Arcs on the assignment layer** (*Assignment layer*, e.g. `alocacao_bfw`): select one or more directed arcs. Because each travel direction (`fw` and `bw`) is a separate feature, selecting only `fw` isolates one direction; selecting both includes both directions.
+2. **Count posts** (*Count posts*, Calibration tab): select one or more points. The plugin snaps each selected post to the network using the same rule as calibration (with the Calibration tab's *Max. snapping distance*), picking all arcs of the nearest link (both directions on two-way links, or the single direction on one-way links).
+
+If features are selected on both layers at the same time, the plugin uses the **posts** when the count-posts layer is the **active layer** in QGIS; otherwise it uses the selected **arcs** on the assignment layer (and falls back to selected posts if no arcs are selected). When multiple arcs or posts are selected — even in series along the same route — the analysis takes the **union** of trips whose path crosses **at least one** selected arc, counting each trip at most once per iteration (**no double counting**).
+
+**Outputs**
+
+The analysis runs with the current Assignment-tab settings (method, iterations, gap tolerance, single-class or multiclass, unit, and factor $K$) and writes three layers to the shared output GeoPackage, loading them into the QGIS project — where `<base>` is the slugified *Assignment layer* name (e.g. `alocacao_bfw` or `alocacao_bfw_base`):
+
+* **`<base>_sl`** (line layer, without centroid connectors): all network arcs with the select-link volume (`volume_sl`), total assigned volume (`volume_total`), percentage share (`pct_sl`), and `selecionado` flag (`1`/`0`). In multiclass mode, it also includes per-class vehicle volumes `vol_sl_<class>` (while `volume_sl` and `volume_total` are in PCE/h).
+* **`<base>_sl_matriz`** (non-spatial table, long format): OD submatrix (`origem`, `destino`, `demanda`) containing only pairs with `demanda > 0` that cross at least one selected arc. Because it uses long format, it can be selected directly in the OD matrix combos of the plugin's other tabs.
+* **`<base>_sl_desejo`** (straight lines between centroids): desire lines for the pairs in `<base>_sl_matriz`, automatically styled with a 5-class Natural Breaks (Jenks) graduated stroke-width renderer on `demanda`.
+
+The final message reports the method, number of selected arcs, number of OD pairs, total selected demand (`veh` in single-class; `PCE` in multiclass; design hour when the matrix is `veh/day` with factor $K$), and the names of the three written layers. See the full field specification in [Select link analysis](../referencia/campos-de-saida.en.md#10-select-link-analysis-tab-4).
+
+!!! warning "Approximation under equilibrium methods (iteration proportions, not a unique route)"
+    In Wardrop user equilibrium (**MSA**, **FW**, **CFW**, and **BFW**), **total arc volumes** are unique, whereas the split across **individual routes** is generally **not unique** when parallel paths share the same equilibrium cost. Select-link analysis replays the exact All-or-Nothing loads recorded across iterations with the algorithm's weights (for a single isolated arc, the submatrix sum matches the arc's total volume and `pct_sl = 100%`), reflecting the **proportions produced by the weighted combination of iterations** — not a unique equilibrium route solution. Furthermore, **with a high gap**, the result reflects that **unconverged state**: ensure tight convergence (such as the default BFW / 500 iterations / gap `0.0001`) before interpreting select-link shares. Under **AoN** (*All-or-Nothing*), there is a single free-flow shortest path per OD pair, so each pair is either completely included or excluded.
+
 ## Matrices by class (e.g. PNT)
 
 The assignment can handle **several vehicle classes** at once (light and heavy, for example), each with its own demand and its **PCE** (passenger-car equivalent, UCP in Portuguese). The use case is the **PNT** — *Pesquisa Nacional de Tráfego*, the Brazilian National Traffic Survey —, whose matrices come in three classes: `Matriz_L` (light), `Matriz_P_I` and `Matriz_P_II` (heavy), in **vehicles per day (AADT, VMDa)**.
@@ -482,7 +508,7 @@ The two layers must be different and carry the assignment-layer fields; otherwis
 ## The result
 
 All layers are saved in the file configured in **Output GeoPackage**:
-the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`** (and, when the skim option is checked, the non-spatial **`<table>_skim`** table), the **`alocacao_odme`** layer, the **`matriz_od_odme`** table (or, in multiclass, the **`matriz_od_odme_classes`** table and the **`calibracao_geh_odme_<field>`** layers, one per count), generated via the *Estimate OD matrix (ODME)* button, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
+the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`** (and, when the skim option is checked, the non-spatial **`<table>_skim`** table), the select-link outputs (**`<base>_sl`**, **`<base>_sl_matriz`**, and **`<base>_sl_desejo`**), the **`alocacao_odme`** layer, the **`matriz_od_odme`** table (or, in multiclass, the **`matriz_od_odme_classes`** table and the **`calibracao_geh_odme_<field>`** layers, one per count), generated via the *Estimate OD matrix (ODME)* button, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
 
 The arc layers are styled by **`vc`** in fixed classes from A to F (green up to
 0.35; thick purple above 1.00). Main assignment fields:
