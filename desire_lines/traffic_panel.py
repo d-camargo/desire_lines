@@ -42,6 +42,7 @@ try:
         complemento,
         odme,
         multiclass,
+        skims,
     )
 except ImportError:
     import aon, scenario_layout, ui_common, od_matrix
@@ -59,6 +60,7 @@ except ImportError:
         complemento,
         odme,
         multiclass,
+        skims,
     )
 
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
@@ -80,6 +82,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         self._build_traffic_params_ui()
         self._build_class_ui()
+        self._build_skim_ui()
         self._build_odme_counts_ui()
         # QGIS 4/Qt6 can emit layerChanged before currentLayer() reflects the
         # new layer (or not at all when the model auto-selects it): the same
@@ -511,6 +514,17 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taClassPnt.clicked.connect(self._apply_pnt_preset)
         self.taImportClassMatrices.clicked.connect(self.import_class_matrices)
         self.taMatrixUnit.currentIndexChanged.connect(self._update_traffic_tab_state)
+
+    def _build_skim_ui(self):
+        """Create the skim-matrix option in the Assignment grid (D3)."""
+        self.taSkimCheck = QtWidgets.QCheckBox(
+            self.tr('Save skim matrix (time and distance)'))
+        self.taSkimCheck.setObjectName('taSkimCheck')
+        self.taSkimCheck.setChecked(False)
+        self.taSkimCheck.setToolTip(self.tr(
+            'Writes the zone × zone skim table (<table>_skim) with congested '
+            'time, free-flow time and distance to the output GeoPackage.'))
+        self.taAssignGrid.addWidget(self.taSkimCheck, 10, 0, 1, 4)
 
     def _class_field_combo(self, field=''):
         """New numeric field combo of a class row, pointed at the matrix layer."""
@@ -2020,6 +2034,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         method = self._traffic_method()
         scenario_name = self.taScenarioName.text().strip()
         ind = None
+        skim_table = None
+        skim_summary = None
 
         # Multiclass (issue #4) and the daily-unit factor K are validated
         # before anything runs: nothing is assumed in silence (D7).
@@ -2044,7 +2060,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             prepared = self._prepare_assignment(class_specs=specs)
             if prepared is None:
                 return
-            g, arcs, _zone_node, od_pairs, unmatched = prepared
+            g, arcs, zone_node, od_pairs, unmatched = prepared
 
             gap_tol = self.taGapTol.value()
             if specs:
@@ -2075,13 +2091,25 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             # Scenario summary (<table>_resumo): indicators of the published
             # arcs, taken from the memory layer, never recomputed by hand.
             mem = self._last_assignment_mem
+            base_table = table or mem.name()
             records, _geoms = outputs.registros_da_camada(mem)
             ind = scenarios.indicadores(records)
             summary = outputs.resumo_to_layer(
-                ind, stats, scenario_name or None, table or mem.name())
+                ind, stats, scenario_name or None, base_table)
             ui_common.write_layer_to_gpkg_file(
-                summary, self._output_path(), f'{table or mem.name()}_resumo',
+                summary, self._output_path(), f'{base_table}_resumo',
                 QgsProject.instance().transformContext())
+            # Skim matrix (<table>_skim): zone × zone times and distances
+            # computed on the final equilibrium (or AoN free-flow) costs (D4).
+            if self.taSkimCheck.isChecked():
+                skim_table = f'{base_table}_skim'
+                custos = skims.custos_equilibrio(
+                    arcs, flows, method=stats.get('metodo', method))
+                skim_rows, skim_summary = skims.calcular_skims(
+                    g, custos, zone_node)
+                skim_mem = outputs.skims_to_layer(
+                    skim_rows, layer_name=skim_table)
+                self._write_layer_to_gpkg(skim_mem, skim_table)
         except Exception as err:
             self._push_message(
                 self.tr('Traffic assignment failed: {}').format(err),
@@ -2119,6 +2147,14 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             notes.append(self.tr('veh·h: {}; veh·km: {}').format(
                 scenario_layout._num(ind['veic_h']),
                 scenario_layout._num(ind['veic_km'])))
+        if skim_summary is not None:
+            if skim_summary['inalcancaveis']:
+                notes.append(self.tr('skim: {} ({} pairs, {} unreachable)').format(
+                    skim_table, skim_summary['pares'],
+                    skim_summary['inalcancaveis']))
+            else:
+                notes.append(self.tr('skim: {} ({} pairs)').format(
+                    skim_table, skim_summary['pares']))
         road_arcs = sum(
             1 for a in arcs
             if getattr(a, 'scope', None) != network.CONNECTOR_LINK_ID

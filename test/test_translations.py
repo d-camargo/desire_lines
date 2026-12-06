@@ -72,6 +72,44 @@ class PtBrTranslationsTest(unittest.TestCase):
                 'DesireLinesTrafficPanel', 'Desire Lines — Macro-simulation (Highway)'),
             'Desire Lines — Macrossimulação (Rodoviário)')
 
+    def test_pt_skim_strings(self):
+        """Strings da matriz de skims (issue #5) estão traduzidas e formatam corretamente."""
+        file_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm')
+        translator = QTranslator()
+        self.assertTrue(translator.load(file_path))
+        QCoreApplication.installTranslator(translator)
+        self.addCleanup(QCoreApplication.removeTranslator, translator)
+
+        casos = {
+            'Save skim matrix (time and distance)':
+                'Exportar skims (tempo e distância entre zonas)',
+            'Writes the zone × zone skim table (<table>_skim) with congested '
+            'time, free-flow time and distance to the output GeoPackage.':
+                'Grava a tabela de skims zona × zona (<tabela>_skim) com tempo '
+                'congestionado, tempo em fluxo livre e distância no GeoPackage de saída.',
+            'skim: {} ({} pairs, {} unreachable)':
+                'skims: {1} pares ({2} inalcançáveis) → {0}',
+            'skim: {} ({} pairs)':
+                'skims: {1} pares → {0}',
+        }
+        for origem, esperado in casos.items():
+            self.assertEqual(
+                QCoreApplication.translate('TrafficAssignmentPanel', origem), esperado)
+
+        # Confere que os marcadores posicionais reordenados formatam com os
+        # argumentos na ordem passada em traffic_panel.run_assignment().
+        nota_inalc = QCoreApplication.translate(
+            'TrafficAssignmentPanel', 'skim: {} ({} pairs, {} unreachable)'
+        ).format('alocacao_bfw_skim', 6, 4)
+        self.assertEqual(nota_inalc, 'skims: 6 pares (4 inalcançáveis) → alocacao_bfw_skim')
+
+        nota_ok = QCoreApplication.translate(
+            'TrafficAssignmentPanel', 'skim: {} ({} pairs)'
+        ).format('alocacao_bfw_skim', 6)
+        self.assertEqual(nota_ok, 'skims: 6 pares → alocacao_bfw_skim')
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(PtBrTranslationsTest)

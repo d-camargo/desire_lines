@@ -22,12 +22,14 @@ except ImportError:
     QMetaType = None
 
 from desire_lines.traffic.network import Arc, CONNECTOR_LINK_ID
+from desire_lines.traffic import outputs as outputs_mod
 from desire_lines.traffic.outputs import (
     flows_to_layer,
     apply_vc_style,
     calibration_to_layer,
     apply_geh_style,
     provenance_summary,
+    skims_to_layer,
 )
 
 
@@ -430,6 +432,147 @@ class TestCamadaMulticlasse(unittest.TestCase):
         self.assertNotIn('fator_k', sem)
         regs, _g = registros_da_camada(flows_to_layer(self.arcs, [500.0, 0.0], stats=self.stats))
         self.assertAlmostEqual(regs[0]['volume'], 400.0)
+
+
+def _expected_field_types(variant_name, meta_name):
+    """Tipos esperados de QgsField compatíveis com Qt5 (QVariant) e Qt6 (QMetaType)."""
+    tipos = []
+    if hasattr(QVariant, variant_name):
+        tipos.append(getattr(QVariant, variant_name))
+    if (
+        QMetaType is not None
+        and hasattr(QMetaType, 'Type')
+        and hasattr(QMetaType.Type, meta_name)
+    ):
+        tipos.append(getattr(QMetaType.Type, meta_name))
+    return tipos
+
+
+class TestSkimsToLayer(unittest.TestCase):
+    """Testes unitários para outputs.skims_to_layer (D2)."""
+
+    def test_exportado_em_all(self):
+        self.assertIn('skims_to_layer', outputs_mod.__all__)
+
+    def test_ids_int_geram_campos_int_e_contagem_confere(self):
+        """Ids int em 32 bits -> origem/destino int, métricas double, alcancavel int."""
+        linhas = [
+            (1, 2, 0.25, 0.20, 18.5, 1),
+            (2, 1, 0.30, 0.20, 18.5, 1),
+            (1, 3, 0.50, 0.45, 42.0, 1),
+        ]
+        layer = skims_to_layer(linhas, layer_name='skims_teste')
+
+        self.assertTrue(layer.isValid())
+        self.assertFalse(layer.isSpatial())
+        self.assertEqual(layer.name(), 'skims_teste')
+        self.assertEqual(layer.featureCount(), len(linhas))
+
+        nomes = [f.name() for f in layer.fields()]
+        self.assertEqual(
+            nomes,
+            ['origem', 'destino', 'tempo_h', 'tempo_livre_h', 'dist_km', 'alcancavel'],
+        )
+
+        int_types = _expected_field_types('Int', 'Int')
+        double_types = _expected_field_types('Double', 'Double')
+        self.assertIn(layer.fields().field('origem').type(), int_types)
+        self.assertIn(layer.fields().field('destino').type(), int_types)
+        self.assertIn(layer.fields().field('tempo_h').type(), double_types)
+        self.assertIn(layer.fields().field('tempo_livre_h').type(), double_types)
+        self.assertIn(layer.fields().field('dist_km').type(), double_types)
+        self.assertIn(layer.fields().field('alcancavel').type(), int_types)
+
+        feats = list(layer.getFeatures())
+        self.assertEqual(len(feats), len(linhas))
+        self.assertEqual(feats[0]['origem'], 1)
+        self.assertEqual(feats[0]['destino'], 2)
+        self.assertAlmostEqual(feats[0]['tempo_h'], 0.25)
+        self.assertAlmostEqual(feats[0]['tempo_livre_h'], 0.20)
+        self.assertAlmostEqual(feats[0]['dist_km'], 18.5)
+        self.assertEqual(feats[0]['alcancavel'], 1)
+
+    def test_ids_str_e_mistos_geram_campos_string(self):
+        """Ids str (ou mistos int/str) -> origem e destino string."""
+        linhas = [
+            ('Z1', 'Z2', 0.4, 0.35, 30.0, 1),
+            ('Z2', 'Z1', 0.45, 0.35, 30.0, 1),
+        ]
+        layer = skims_to_layer(linhas)
+
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.name(), 'skims')
+        self.assertEqual(layer.featureCount(), len(linhas))
+
+        str_types = _expected_field_types('String', 'QString')
+        self.assertIn(layer.fields().field('origem').type(), str_types)
+        self.assertIn(layer.fields().field('destino').type(), str_types)
+
+        feats = list(layer.getFeatures())
+        self.assertEqual(feats[0]['origem'], 'Z1')
+        self.assertEqual(feats[0]['destino'], 'Z2')
+
+        # Mistura int + str também cai para string
+        layer_misto = skims_to_layer([(1, 'Z2', 0.4, 0.35, 30.0, 1)])
+        self.assertIn(layer_misto.fields().field('origem').type(), str_types)
+        self.assertIn(layer_misto.fields().field('destino').type(), str_types)
+        feat_misto = next(layer_misto.getFeatures())
+        self.assertEqual(feat_misto['origem'], '1')
+        self.assertEqual(feat_misto['destino'], 'Z2')
+
+    def test_id_maior_que_2_elevado_31_gera_int64(self):
+        """Id inteiro > 2**31 -> origem e destino int64 sem truncamento."""
+        id_grande = 2 ** 31 + 12345
+        linhas = [
+            (1, id_grande, 0.75, 0.60, 55.0, 1),
+            (id_grande, 1, 0.80, 0.60, 55.0, 1),
+        ]
+        layer = skims_to_layer(linhas)
+
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.featureCount(), len(linhas))
+
+        int64_types = _expected_field_types('LongLong', 'LongLong')
+        self.assertIn(layer.fields().field('origem').type(), int64_types)
+        self.assertIn(layer.fields().field('destino').type(), int64_types)
+
+        feats = list(layer.getFeatures())
+        self.assertEqual(feats[0]['origem'], 1)
+        self.assertEqual(feats[0]['destino'], id_grande)
+        self.assertEqual(feats[1]['origem'], id_grande)
+        self.assertEqual(feats[1]['destino'], 1)
+
+    def test_linha_inalcancavel_grava_null_e_alcancavel_zero(self):
+        """Linha inalcançável grava NULL nos três double e alcancavel = 0."""
+        linhas = [
+            (1, 2, 0.25, 0.20, 15.0, 1),
+            (1, 3, None, None, None, 0),
+            (3, 1, None, None, None, 0),
+        ]
+        layer = skims_to_layer(linhas)
+
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.featureCount(), len(linhas))
+
+        feats = list(layer.getFeatures())
+        self.assertEqual(feats[0]['alcancavel'], 1)
+        self.assertAlmostEqual(feats[0]['tempo_h'], 0.25)
+
+        for feat in feats[1:]:
+            self.assertEqual(feat['tempo_h'], NULL)
+            self.assertEqual(feat['tempo_livre_h'], NULL)
+            self.assertEqual(feat['dist_km'], NULL)
+            self.assertEqual(feat['alcancavel'], 0)
+
+    def test_lista_vazia_gera_camada_valida_com_zero_feicoes(self):
+        """Lista vazia cria tabela válida com 0 feições e os 6 campos."""
+        layer = skims_to_layer([])
+        self.assertTrue(layer.isValid())
+        self.assertEqual(layer.featureCount(), 0)
+        self.assertEqual(
+            [f.name() for f in layer.fields()],
+            ['origem', 'destino', 'tempo_h', 'tempo_livre_h', 'dist_km', 'alcancavel'],
+        )
 
 
 if __name__ == '__main__':

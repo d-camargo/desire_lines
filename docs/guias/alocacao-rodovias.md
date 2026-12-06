@@ -152,6 +152,7 @@ O grupo *Alocação* ("Assignment") pede a matriz e os centroides:
 | *Conector máximo (m)* ("Max connector (m)") | Distância máxima aceita entre um centroide e a malha rodoviária (`max_dist_m`, padrão 5000 m) |
 | *Velocidade do conector (km/h)* ("Connector speed (km/h)") | Velocidade do conector (padrão **999 km/h**) |
 | *Capacidade do conector (veic/h)* ("Connector capacity (veh/h)") | Capacidade do conector (padrão **999999 veic/h**) |
+| *Exportar skims (tempo e distância entre zonas)* ("Save skim matrix (time and distance)") | Caixa opcional (desmarcada por padrão) para gravar a tabela `<tabela>_skim` com tempos e distância zona × zona |
 
 Cada centroide é ligado à malha por um **conector** de ida e volta (os conectores ligam o centroide à malha para o cálculo, mas **não aparecem** na camada de saída), com
 capacidade alta e custo desprezível — ele existe só para injetar a demanda na
@@ -209,6 +210,23 @@ O método selecionado por padrão é o **Equilíbrio Frank-Wolfe biconjugado (BF
 O botão **Alocar** ("Assign"), no rodapé da aba, executa o processo completo de construção do grafo, leitura da matriz OD e alocação de tráfego, publicando a camada **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`** (conforme o método escolhido) no GeoPackage compartilhado.
 
 Ao concluir com sucesso, o plugin preenche e seleciona automaticamente a camada recém-publicada no campo *Camada de alocação* da **Aba Calibração**.
+
+### Matriz de skims (tempo e distância entre zonas)
+
+A opção **Exportar skims (tempo e distância entre zonas)** ("Save skim matrix (time and distance)"), na aba **Alocação** (desmarcada por padrão), calcula a matriz de impedâncias zona × zona ao final da alocação (tanto em classe única quanto em multiclasse) e grava a tabela sem geometria **`<tabela>_skim`** no GeoPackage de saída (por exemplo, `alocacao_bfw_skim`, ou `alocacao_bfw_base_skim` quando há nome de cenário), carregando-a no projeto QGIS.
+
+Cada linha corresponde a um par ordenado (`origem`, `destino`), sem a diagonal (`origem == destino`), contendo o tempo congestionado (`tempo_h`), o tempo em fluxo livre (`tempo_livre_h`), a distância (`dist_km`, incluindo os conectores de centroide) e o indicador `alcancavel` (`1` ou `0`, com `NULL` nas métricas dos pares inalcançáveis). Nos métodos de equilíbrio os custos usam a função BPR aplicada aos fluxos finais (na hora de projeto quando a matriz é `veíc/dia` com fator $K$); no AoN usam o tempo em fluxo livre ($t_0$). A mensagem final informa o nome da tabela, o total de pares e quantos ficaram inalcançáveis. Especificação completa dos campos em [Tabela de skims](../referencia/campos-de-saida.md#9-tabela-de-skims-aba-4).
+
+!!! warning "Tamanho da tabela: $n \cdot (n - 1)$ linhas"
+    Para $n$ zonas conectadas, a tabela de skims gera exatamente **$n \cdot (n - 1)$ linhas** (crescimento quadrático): 100 zonas produzem 9.900 linhas; 500 zonas, 249.500 linhas; já um zoneamento nacional como a PNT (~5.576 zonas) ultrapassa **31 milhões de linhas**, com impacto relevante em tempo de execução, memória e tamanho do GeoPackage. Por isso a opção vem desmarcada por padrão — habilite-a apenas quando precisar das matrizes de tempo e distância.
+
+**Como reler a tabela como Matriz OD.** Como `<tabela>_skim` é uma tabela sem geometria em formato longo com as colunas `origem`, `destino` e as métricas numéricas (`tempo_h`, `tempo_livre_h`, `dist_km`), ela aparece diretamente nos combos de **Matriz** / **Matriz OD** das demais abas do plugin — por exemplo, para visualizar tempos ou distâncias em [Linhas de desejo](linhas-de-desejo.md), fazer uma leitura rápida em [AoN (Delaunay)](aon-delaunay.md) ou reutilizá-la na própria aba **Alocação**:
+
+1. Selecione **`<tabela>_skim`** no combo *Matriz* / *Matriz OD*.
+2. Escolha **`origem`** em *Origem* ("Origin") e **`destino`** em *Destino* ("Destination") — os ids são gravados como inteiro quando numéricos, compatíveis com as abas que exigem campos inteiros.
+3. Escolha a métrica desejada (**`tempo_h`**, **`tempo_livre_h`** ou **`dist_km`**) como campo de valor/demanda.
+
+Pares inalcançáveis trazem `NULL` nas três métricas (`alcancavel = 0`): ao reler a tabela na aba **Alocação**, essas linhas são ignoradas automaticamente e contadas na mensagem final; para visualização em *Linhas de Desejo* ou consultas no QGIS, filtre por `alcancavel = 1` (e, com muitas zonas, por uma origem específica).
 
 ## Matrizes por classe (ex.: PNT)
 
@@ -390,7 +408,7 @@ As duas camadas precisam ser diferentes e conter os campos da camada de alocaç�
 ## O resultado
 
 Todas as camadas são gravadas no arquivo configurado em **GeoPackage de saída**:
-as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`**, a camada **`alocacao_odme`**, a tabela **`matriz_od_odme`** (ou, em multiclasse, a tabela **`matriz_od_odme_classes`** e as camadas **`calibracao_geh_odme_<campo>`**, uma por contagem), geradas pelo botão *Estimar matriz OD (ODME)*, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
+as camadas de alocação **`alocacao_fw`**, **`alocacao_msa`** ou **`alocacao_aon`** (e, quando marcada a opção de skims, a tabela sem geometria **`<tabela>_skim`**), a camada **`alocacao_odme`**, a tabela **`matriz_od_odme`** (ou, em multiclasse, a tabela **`matriz_od_odme_classes`** e as camadas **`calibracao_geh_odme_<campo>`**, uma por contagem), geradas pelo botão *Estimar matriz OD (ODME)*, a camada prévia **`capacidade_hcm`** (gerada pelo botão *Calcular capacidade*) e a camada de pontos **`calibracao_geh`** (gerada pelo botão *Calibrar*).
 
 As camadas de arcos são estilizadas por **`vc`** em classes fixas de A a F (verde até
 0,35; roxo grosso acima de 1,00). Campos principais da alocação:

@@ -1720,5 +1720,25 @@
         <source>ODME ({method}): {n_used} post(s){excluded} in {n_outer} outer iteration(s) — %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · A+B {ab_b:.1f}% → {ab_a:.1f}% · trips {t_b:.1f} → {t_a:.1f}{t_delta} — DNIT criterion: {status}{unmatched}{unit}</source>
         <translation>ODME ({method}): {n_used} posto(s){excluded} em {n_outer} iteração(ões) externa(s) — %RMSE {rmse_b} → {rmse_a} · A {a_b:.1f}% → {a_a:.1f}% · A+B {ab_b:.1f}% → {ab_a:.1f}% · viagens {t_b:.1f} → {t_a:.1f}{t_delta} — critério DNIT: {status}{unmatched}{unit}</translation>
     </message>
+    <message>
+        <location filename="../traffic_panel.py" line="521"/>
+        <source>Save skim matrix (time and distance)</source>
+        <translation>Exportar skims (tempo e distância entre zonas)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="524"/>
+        <source>Writes the zone × zone skim table (&lt;table&gt;_skim) with congested time, free-flow time and distance to the output GeoPackage.</source>
+        <translation>Grava a tabela de skims zona × zona (&lt;tabela&gt;_skim) com tempo congestionado, tempo em fluxo livre e distância no GeoPackage de saída.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2156"/>
+        <source>skim: {} ({} pairs, {} unreachable)</source>
+        <translation>skims: {1} pares ({2} inalcançáveis) → {0}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2160"/>
+        <source>skim: {} ({} pairs)</source>
+        <translation>skims: {1} pares → {0}</translation>
+    </message>
 </context>
 </TS>

@@ -209,6 +209,7 @@ The *Assignment* group asks for the matrix and the centroids:
 | *Max connector (m)* | Maximum accepted distance between a centroid and the road network (`max_dist_m`, default 5000 m) |
 | *Connector speed (km/h)* | Connector speed (default **999 km/h**) |
 | *Connector capacity (veh/h)* | Connector capacity (default **999999 veh/h**) |
+| *Save skim matrix (time and distance)* | Optional checkbox (unchecked by default) to write the `<table>_skim` table with zone × zone travel times and distance |
 
 Each centroid is linked to the network by a two-way **connector** (connectors
 tie the centroid to the network for the computation but **do not appear** in
@@ -281,6 +282,23 @@ The result is written to the shared output GeoPackage as **`alocacao_fw`**,
 
 Upon successful completion, the plugin automatically populates and selects the
 newly published layer in the *Assignment layer* field of the **Calibration tab**.
+
+### Skim matrix (time and distance between zones)
+
+The **Save skim matrix (time and distance)** option on the **Assignment** tab (unchecked by default) computes the zone × zone impedance matrix at the end of assignment (in both single-class and multiclass modes), writes the non-spatial table **`<table>_skim`** to the output GeoPackage (for example, `alocacao_bfw_skim`, or `alocacao_bfw_base_skim` when a scenario name is set), and loads it into the QGIS project.
+
+Each row corresponds to an ordered pair (`origem`, `destino`), without the diagonal (`origem == destino`), carrying congested time (`tempo_h`), free-flow time (`tempo_livre_h`), distance (`dist_km`, including centroid connectors), and the `alcancavel` reachability flag (`1` or `0`, with `NULL` in the three metrics for unreachable pairs). Under equilibrium methods the costs use the BPR function on the final flows (design hour when the matrix is `veh/day` with factor $K$); under AoN they use free-flow time ($t_0$). The final message reports the table name, total pairs, and how many were unreachable. See the full field specification in [Skim table](../referencia/campos-de-saida.en.md#9-skim-table-tab-4).
+
+!!! warning "Table size: $n \cdot (n - 1)$ rows"
+    For $n$ connected zones, the skim table generates exactly **$n \cdot (n - 1)$ rows** (quadratic growth): 100 zones produce 9,900 rows; 500 zones, 249,500 rows; a nationwide zoning such as PNT (~5,576 zones) exceeds **31 million rows**, with substantial impact on runtime, memory, and GeoPackage size. The option is unchecked by default for this reason — enable it only when you need zone-to-zone time and distance matrices.
+
+**How to reread the table as an OD Matrix.** Because `<table>_skim` is a non-spatial long-format table with `origem`, `destino`, and numeric columns (`tempo_h`, `tempo_livre_h`, `dist_km`), it shows up directly in the **Matrix** / **OD matrix** combos of the plugin's other tabs — for example, to inspect times or distances in [Desire lines](linhas-de-desejo.en.md), run a quick check in [AoN (Delaunay)](aon-delaunay.en.md), or reuse it in the **Assignment** tab:
+
+1. Select **`<table>_skim`** in the *Matrix* / *OD matrix* combo.
+2. Choose **`origem`** for *Origin* and **`destino`** for *Destination* — zone ids are written as integers whenever numeric, matching tabs that require integer fields.
+3. Choose the desired metric (**`tempo_h`**, **`tempo_livre_h`**, or **`dist_km`**) as the value/demand field.
+
+Unreachable pairs carry `NULL` in all three metrics (`alcancavel = 0`): when reread in the **Assignment** tab, those rows are automatically skipped and counted as ignored rows in the final message; for plotting in *Desire Lines* or querying in QGIS, filter by `alcancavel = 1` (and, with many zones, by a single origin zone).
 
 ## Matrices by class (e.g. PNT)
 
@@ -464,7 +482,7 @@ The two layers must be different and carry the assignment-layer fields; otherwis
 ## The result
 
 All layers are saved in the file configured in **Output GeoPackage**:
-the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`**, the **`alocacao_odme`** layer, the **`matriz_od_odme`** table (or, in multiclass, the **`matriz_od_odme_classes`** table and the **`calibracao_geh_odme_<field>`** layers, one per count), generated via the *Estimate OD matrix (ODME)* button, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
+the assignment layers **`alocacao_fw`**, **`alocacao_msa`**, or **`alocacao_aon`** (and, when the skim option is checked, the non-spatial **`<table>_skim`** table), the **`alocacao_odme`** layer, the **`matriz_od_odme`** table (or, in multiclass, the **`matriz_od_odme_classes`** table and the **`calibracao_geh_odme_<field>`** layers, one per count), generated via the *Estimate OD matrix (ODME)* button, the preliminary **`capacidade_hcm`** layer (generated via the *Compute capacity* button), and the **`calibracao_geh`** point layer (generated via the *Calibrate* button).
 
 The arc layers are styled by **`vc`** in fixed classes from A to F (green up to
 0.35; thick purple above 1.00). Main assignment fields:
