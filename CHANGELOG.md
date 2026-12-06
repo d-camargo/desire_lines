@@ -7,6 +7,11 @@ Versão em português: [docs/changelog.md](docs/changelog.md).
 
 ## 0.12.0
 
+- Assignment: every run writes a <table>_resumo summary (veh·km, veh·h, delay, mean speed, km with v/c > 1, relative gap), with the scenario name in the table name. New Scenarios tab: compares base × proposed by arc_id, writes a comparison layer and builds a 5-page A4 layout (summary, v/c side by side, Δ volume, LOS change, links with the largest change).
+- Assignment: conjugate (CFW) and biconjugate (BFW) Frank-Wolfe (Mitradjieva & Lindberg, 2013). BFW is the new default (500 iterations, gap 1e-4); gaps down to 1e-6 are accepted and the panel warns when a run stops before reaching the requested gap. On Sioux Falls, BFW reaches gap 1e-4 in 99 iterations (FW: 1093).
+- Assignment: multiclass equilibrium in PCE (AoN, MSA, FW, CFW, BFW), with BPR costs on the total PCE flow and capacity in PCE/h. Per-class OD matrices are imported from XLSX (one sheet per class) or wide CSVs. PNT preset: Matriz_L / Matriz_P_I / Matriz_P_II with PCE 1/2/2 and K = 0.10. Output adds vol_<class>, volume (vehicles), volume_ucp and pct_pesados_mod.
+- Assignment: the OD matrix can be in veh/h or veh/day; a daily matrix is multiplied by the K factor, with a 1/K hint for calibrating against daily counts.
+- The highway panel is renamed "Macrossimulação (Rodoviário)".
 - Calibration tab: multiclass ODME — with demand classes, the "Estimate OD matrix (ODME)" button adjusts every class to per-class counts (one row per count field, with the classes it covers, e.g. heavy = P_I + P_II; a total count is a row with all classes), re-assigning in multiclass PCE equilibrium. Writes table matriz_od_odme_classes, layer alocacao_odme and one GEH layer per count field, reporting %RMSE before and after per count field and in total. ODME now also accepts a veh/day matrix: it runs on K × demand and writes the result back in veh/day.
 
 ## 0.11.0
