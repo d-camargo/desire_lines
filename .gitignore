@@ -44,3 +44,6 @@ site/
 .venv-docs/
 docs/changelog.md
 docs/changelog.en.md
+
+# zips de teste: local; vão para o release nightly (C66)
+dist/

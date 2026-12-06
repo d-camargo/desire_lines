@@ -12,7 +12,7 @@ TARGET = $(QGIS_PLUGINS)/$(PLUGINNAME)
 FLATPAK_TARGET = $(FLATPAK_PLUGINS)/$(PLUGINNAME)
 SRC = $(CURDIR)/$(PLUGINNAME)
 
-.PHONY: deploy deploy-flatpak undeploy undeploy-flatpak clean test package transup transcompile help docs-deps docs-build docs-serve
+.PHONY: deploy deploy-flatpak undeploy undeploy-flatpak clean test package transup transcompile help docs-deps docs-build docs-serve changelog
 
 help:
 	@echo "make deploy          - symlink do plugin no perfil do QGIS do sistema"
@@ -79,6 +79,9 @@ transcompile:
 docs-deps:
 	@python3 -m venv .venv-docs
 	@.venv-docs/bin/pip install -r docs/requirements.txt
+
+changelog:
+	@.venv-docs/bin/python scripts/build_changelog_page.py
 
 docs-build:
 	@.venv-docs/bin/python scripts/build_changelog_page.py
