@@ -8,6 +8,7 @@ import unittest
 from desire_lines.traffic import demand
 from desire_lines.traffic.demand import (
     distribuir,
+    calibrar,
     furness,
     impedancia,
     tempo_medio,
@@ -186,6 +187,77 @@ class TestTempoMedio(unittest.TestCase):
             tempo_medio({(1, 2): 10.0, (1, 3): 99.0}, {(1, 2): 0.5}), 0.5
         )
         self.assertEqual(tempo_medio({}, {}), 0.0)
+
+
+class TestCalibrar(unittest.TestCase):
+    """Calibração de beta pelo tempo médio (D5)."""
+
+    def setUp(self):
+        self.custos = _custos_4z()
+        self.prod = {1: 120.0, 2: 80.0, 3: 150.0, 4: 50.0}
+        self.atr = {1: 90.0, 2: 110.0, 3: 60.0, 4: 140.0}
+
+    def _recupera(self, funcao, beta_real, a=1.0):
+        obs, _ = distribuir(
+            self.prod, self.atr, self.custos, funcao, beta_real, a, tol=1e-12
+        )
+        res = calibrar(obs, self.custos, funcao, a=a, tol=1e-9, max_iter=200)
+        return obs, res
+
+    def test_recupera_beta_exponencial(self):
+        obs, res = self._recupera('exponencial', 3.0)
+        self.assertTrue(res['convergiu'])
+        self.assertAlmostEqual(res['beta'], 3.0, delta=0.02)
+        self.assertAlmostEqual(
+            res['tempo_medio_mod'], res['tempo_medio_obs'],
+            delta=1e-6 * res['tempo_medio_obs'] + 1e-9,
+        )
+        self.assertAlmostEqual(res['tempo_medio_obs'], tempo_medio(obs, self.custos))
+
+    def test_recupera_beta_potencia(self):
+        _obs, res = self._recupera('potencia', 1.5)
+        self.assertTrue(res['convergiu'])
+        self.assertAlmostEqual(res['beta'], 1.5, delta=0.02)
+
+    def test_recupera_beta_gama(self):
+        _obs, res = self._recupera('gama', 2.0, a=0.5)
+        self.assertTrue(res['convergiu'])
+        self.assertAlmostEqual(res['beta'], 2.0, delta=0.05)
+
+    def test_chaves_do_retorno(self):
+        _obs, res = self._recupera('exponencial', 3.0)
+        self.assertEqual(
+            sorted(res),
+            ['beta', 'convergiu', 'iteracoes', 'tempo_medio_mod', 'tempo_medio_obs'],
+        )
+
+    def test_tempo_acima_do_alcance_levanta_value_error(self):
+        """Tempo observado maior que o do modelo sem fricção (beta -> 0) não é alcançável."""
+        # margens uniformes (100 cada); observada só liga zonas distantes
+        obs = {(1, 4): 100.0, (4, 1): 100.0, (2, 3): 100.0, (3, 2): 100.0}
+        # tempo observado 0.45 h; sem fricção o modelo dá ~0.383 h
+        with self.assertRaises(ValueError) as ctx:
+            calibrar(obs, self.custos, 'exponencial')
+        self.assertIn('fora do alcance', str(ctx.exception))
+
+    def test_tempo_medio_modelado_proximo_do_observado_numa_matriz_arbitraria(self):
+        obs = {(1, 2): 40.0, (2, 1): 40.0, (3, 4): 30.0, (4, 3): 30.0,
+               (1, 3): 20.0, (3, 1): 20.0, (2, 4): 10.0, (4, 2): 10.0}
+        res = calibrar(obs, self.custos, 'exponencial', tol=1e-6)
+        self.assertTrue(res['convergiu'])
+        self.assertLess(
+            abs(res['tempo_medio_mod'] - res['tempo_medio_obs'])
+            / res['tempo_medio_obs'], 1e-6,
+        )
+        self.assertGreater(res['beta'], 0)
+
+    def test_matriz_sem_demanda_levanta_value_error(self):
+        with self.assertRaises(ValueError):
+            calibrar({}, self.custos, 'exponencial')
+
+    def test_funcao_invalida(self):
+        with self.assertRaises(ValueError):
+            calibrar({(1, 2): 1.0}, self.custos, 'linear')
 
 
 if __name__ == '__main__':

@@ -216,4 +216,130 @@ def tempo_medio(matriz, custos):
     return soma / total if total > 0 else 0.0
 
 
-__all__ = ['impedancia', 'furness', 'distribuir', 'tempo_medio']
+def _margens(matriz, custos):
+    """Produções e atrações da matriz, só nos pares com custo e fora da diagonal."""
+    prod = {}
+    atr = {}
+    for (o, d), t in matriz.items():
+        if o == d or t is None or t <= 0 or custos.get((o, d)) is None:
+            continue
+        prod[o] = prod.get(o, 0.0) + t
+        atr[d] = atr.get(d, 0.0) + t
+    return prod, atr
+
+
+def calibrar(
+    matriz_obs, custos, funcao, a=1.0, tol=1e-4, max_iter=100,
+    beta_min=1e-6, beta_max=50.0, **furness_kw
+):
+    """Calibra ``beta`` pelo tempo médio de viagem observado (D5, Hyman simplificado).
+
+    Busca ``beta > 0`` tal que o tempo médio ponderado da matriz modelada
+    (distribuída com as margens da matriz observada) iguale o observado, por
+    **bissecção** — o tempo médio é monótono decrescente em ``beta``. O
+    intervalo inicial ``[beta_min, beta_max]`` é expandido (``beta_min``
+    dividido por 10, ``beta_max`` dobrado) enquanto não contiver o alvo. As
+    margens e o tempo médio observado consideram apenas os pares com custo e
+    fora da diagonal.
+
+    Args:
+        matriz_obs (dict): ``{(o, d): demanda}`` observada.
+        custos (dict): ``{(o, d): tempo_h}``.
+        funcao (str): ``'exponencial'``, ``'potencia'`` ou ``'gama'``.
+        a (float): Expoente de forma da gama (padrão 1.0).
+        tol (float): Tolerância relativa do tempo médio (padrão 1e-4).
+        max_iter (int): Máximo de iterações da bissecção (padrão 100).
+        beta_min (float): Limite inferior inicial (padrão 1e-6).
+        beta_max (float): Limite superior inicial (padrão 50).
+        **furness_kw: Repassados a :func:`furness` (``max_iter``, ``tol``).
+
+    Returns:
+        dict: ``{'beta', 'tempo_medio_obs', 'tempo_medio_mod', 'iteracoes',
+        'convergiu'}``.
+
+    Raises:
+        ValueError: Se a função for inválida, se a matriz observada não tiver
+            demanda nos pares com custo, ou se o tempo médio observado estiver
+            fora do alcance da função.
+    """
+    if funcao not in FUNCOES:
+        raise ValueError(
+            f"Função de impedância inválida: {funcao!r}. "
+            f"Use uma de: {', '.join(FUNCOES)}."
+        )
+    prod, atr = _margens(matriz_obs, custos)
+    if not prod:
+        raise ValueError(
+            "A matriz observada não tem demanda nos pares com custo conhecido; "
+            "não há como calibrar o modelo."
+        )
+    obs_validos = {
+        par: t for par, t in matriz_obs.items()
+        if par[0] != par[1] and custos.get(par) is not None
+    }
+    t_obs = tempo_medio(obs_validos, custos)
+
+    def _medio(beta):
+        m, _info = distribuir(prod, atr, custos, funcao, beta, a, **furness_kw)
+        return tempo_medio(m, custos) if m else None
+
+    def _fora_do_alcance(detalhe):
+        return ValueError(
+            f"Tempo médio observado ({t_obs:.4f} h) fora do alcance da função "
+            f"'{funcao}': {detalhe}."
+        )
+
+    lo, hi = float(beta_min), float(beta_max)
+    m_lo = _medio(lo)
+    for _ in range(12):
+        if m_lo is not None and m_lo >= t_obs:
+            break
+        lo /= 10.0
+        m_lo = _medio(lo)
+    if m_lo is None or m_lo < t_obs:
+        raise _fora_do_alcance(
+            f"mesmo com beta={lo:g} o tempo médio modelado é "
+            f"{'indefinido' if m_lo is None else f'{m_lo:.4f} h'} (menor que o observado)"
+        )
+
+    m_hi = _medio(hi)
+    for _ in range(12):
+        if m_hi is None or m_hi <= t_obs:
+            break
+        hi *= 2.0
+        m_hi = _medio(hi)
+    if m_hi is not None and m_hi > t_obs:
+        raise _fora_do_alcance(
+            f"mesmo com beta={hi:g} o tempo médio modelado é {m_hi:.4f} h "
+            "(maior que o observado)"
+        )
+
+    beta = lo
+    m_mod = m_lo
+    iteracoes = 0
+    convergiu = False
+    while iteracoes < max_iter:
+        iteracoes += 1
+        beta = (lo + hi) / 2.0
+        m_mod = _medio(beta)
+        if m_mod is None:
+            hi = beta
+            continue
+        if t_obs <= 0 or abs(m_mod - t_obs) / t_obs < tol:
+            convergiu = True
+            break
+        if m_mod > t_obs:
+            lo = beta
+        else:
+            hi = beta
+
+    return {
+        'beta': beta,
+        'tempo_medio_obs': t_obs,
+        'tempo_medio_mod': m_mod,
+        'iteracoes': iteracoes,
+        'convergiu': convergiu,
+    }
+
+
+__all__ = ['impedancia', 'furness', 'distribuir', 'tempo_medio', 'calibrar']
