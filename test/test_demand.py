@@ -5,12 +5,15 @@ import ast
 import math
 import unittest
 
-from desire_lines.traffic import demand
+from desire_lines.traffic import demand, skims
+from desire_lines.traffic.assignment import assign
+from desire_lines.traffic.graph import build_graph
 from desire_lines.traffic.demand import (
     distribuir,
     calibrar,
     furness,
     impedancia,
+    realimentar,
     tempo_medio,
 )
 
@@ -258,6 +261,129 @@ class TestCalibrar(unittest.TestCase):
     def test_funcao_invalida(self):
         with self.assertRaises(ValueError):
             calibrar({(1, 2): 1.0}, self.custos, 'linear')
+
+
+class TestRealimentar(unittest.TestCase):
+    """Laço de realimentação por MSA (D6)."""
+
+    def setUp(self):
+        self.custos = _custos_4z()
+        self.prod = {1: 120.0, 2: 80.0, 3: 150.0, 4: 50.0}
+        self.atr = {1: 90.0, 2: 110.0, 3: 60.0, 4: 140.0}
+
+    def test_custo_fixo_converge_cedo_para_a_matriz_de_distribuir(self):
+        chamadas = []
+
+        def alocar(matriz):
+            chamadas.append(dict(matriz))
+            return self.custos
+
+        matriz, historico, info = realimentar(
+            self.prod, self.atr, 'exponencial', 3.0, alocar, self.custos,
+            tol=1e-6,
+        )
+        esperada, _ = distribuir(self.prod, self.atr, self.custos, 'exponencial', 3.0)
+
+        self.assertTrue(info['convergiu'])
+        self.assertLessEqual(info['iteracoes'], 2)
+        self.assertEqual(len(historico), info['iteracoes'])
+        self.assertLess(info['diferenca_final'], 1e-6)
+        for par, v in esperada.items():
+            self.assertAlmostEqual(matriz[par], v, 6)
+        self.assertEqual(sorted(info), ['convergiu', 'diferenca_final', 'furness', 'iteracoes'])
+
+    def test_custo_crescente_no_volume_diferenca_cai_e_converge(self):
+        """BPR de brinquedo: custo do par sobe com a demanda total do par."""
+        base = self.custos
+
+        def alocar(matriz):
+            return {
+                par: c * (1.0 + 0.15 * (matriz.get(par, 0.0) / 50.0) ** 2)
+                for par, c in base.items()
+            }
+
+        matriz, historico, info = realimentar(
+            self.prod, self.atr, 'exponencial', 3.0, alocar, base,
+            max_iter=60, tol=0.005,
+        )
+        self.assertTrue(info['convergiu'])
+        difs = [h['diferenca'] for h in historico]
+        self.assertLess(difs[-1], difs[1])
+        self.assertLess(difs[-1], 0.005)
+        self.assertAlmostEqual(sum(matriz.values()), sum(self.prod.values()), 3)
+
+    def test_max_iter_atingido_nao_converge(self):
+        base = self.custos
+
+        def alocar(matriz):
+            return {
+                par: c * (1.0 + 0.5 * (matriz.get(par, 0.0) / 20.0) ** 2)
+                for par, c in base.items()
+            }
+
+        _m, historico, info = realimentar(
+            self.prod, self.atr, 'exponencial', 3.0, alocar, base,
+            max_iter=3, tol=1e-12,
+        )
+        self.assertFalse(info['convergiu'])
+        self.assertEqual(info['iteracoes'], 3)
+        self.assertEqual(len(historico), 3)
+
+    def test_callback_nao_e_chamado_apos_a_ultima_iteracao(self):
+        chamadas = []
+
+        def alocar(matriz):
+            chamadas.append(1)
+            return self.custos
+
+        realimentar(
+            self.prod, self.atr, 'exponencial', 3.0, alocar, self.custos,
+            max_iter=1, tol=1e-12,
+        )
+        self.assertEqual(chamadas, [])
+
+
+class TestRealimentarComAlocacaoReal(unittest.TestCase):
+    """Integração com assignment.assign + skims.calcular_skims reais (rede pequena)."""
+
+    def test_laco_na_rede_pequena(self):
+        from test.test_skims import _build_small_network
+
+        graph, arcs, zone_node = _build_small_network()
+        producoes = {'A': 900.0, 'B': 300.0, 'C': 800.0}
+        atracoes = {'A': 700.0, 'B': 400.0, 'C': 900.0}
+
+        def alocar_e_skim(matriz):
+            od = [(o, d, v) for (o, d), v in matriz.items()]
+            fluxos, _hist, _stats = assign(
+                graph, arcs=arcs, od_pairs=od, method='msa',
+                zone_node=zone_node, max_iter=20, gap_tol=1e-3,
+            )
+            custos_arcos = skims.custos_equilibrio(arcs, fluxos, 'msa')
+            linhas, _resumo = skims.calcular_skims(graph, custos_arcos, zone_node)
+            return {
+                (o, d): th for o, d, th, _tl, _dk, alc in linhas
+                if alc and th is not None
+            }
+
+        semente = {(o, d): 1.0 for o in producoes for d in atracoes if o != d}
+        obs, _ = furness(semente, producoes, atracoes, tol=1e-9)
+        custos0 = alocar_e_skim(obs)
+        cal = calibrar(obs, custos0, 'exponencial')
+        self.assertTrue(cal['convergiu'])
+
+        matriz, historico, info = realimentar(
+            producoes, atracoes, 'exponencial', cal['beta'], alocar_e_skim,
+            custos0, max_iter=15, tol=0.02,
+        )
+        self.assertTrue(info['convergiu'])
+        self.assertLess(info['diferenca_final'], 0.02)
+        self.assertAlmostEqual(sum(matriz.values()), sum(producoes.values()), 2)
+        for z, v in producoes.items():
+            self.assertAlmostEqual(
+                sum(t for (o, _d), t in matriz.items() if o == z), v, delta=0.01 * v
+            )
+        self.assertTrue(all(o != d for (o, d) in matriz))
 
 
 if __name__ == '__main__':

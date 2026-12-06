@@ -292,11 +292,11 @@ def calibrar(
     lo, hi = float(beta_min), float(beta_max)
     m_lo = _medio(lo)
     for _ in range(12):
-        if m_lo is not None and m_lo >= t_obs:
+        if m_lo is not None and m_lo >= t_obs * (1.0 - tol):
             break
         lo /= 10.0
         m_lo = _medio(lo)
-    if m_lo is None or m_lo < t_obs:
+    if m_lo is None or m_lo < t_obs * (1.0 - tol):
         raise _fora_do_alcance(
             f"mesmo com beta={lo:g} o tempo médio modelado é "
             f"{'indefinido' if m_lo is None else f'{m_lo:.4f} h'} (menor que o observado)"
@@ -304,11 +304,11 @@ def calibrar(
 
     m_hi = _medio(hi)
     for _ in range(12):
-        if m_hi is None or m_hi <= t_obs:
+        if m_hi is None or m_hi <= t_obs * (1.0 + tol):
             break
         hi *= 2.0
         m_hi = _medio(hi)
-    if m_hi is not None and m_hi > t_obs:
+    if m_hi is not None and m_hi > t_obs * (1.0 + tol):
         raise _fora_do_alcance(
             f"mesmo com beta={hi:g} o tempo médio modelado é {m_hi:.4f} h "
             "(maior que o observado)"
@@ -342,4 +342,82 @@ def calibrar(
     }
 
 
-__all__ = ['impedancia', 'furness', 'distribuir', 'tempo_medio', 'calibrar']
+def realimentar(
+    producoes, atracoes, funcao, beta, alocar_e_skim, custos0,
+    a=1.0, max_iter=10, tol=0.01, **furness_kw
+):
+    """Laço de realimentação distribuição <-> alocação por MSA sobre matrizes (D6).
+
+    A cada iteração ``n``: ``T_novo = distribuir(custos_n)``;
+    ``T_n = T_{n-1} + (T_novo - T_{n-1}) / n`` (com ``T_0`` vazia, logo
+    ``T_1 = T_novo``); ``custos_{n+1} = alocar_e_skim(T_n)``. Converge quando a
+    diferença relativa entre matrizes sucessivas
+    ``Σ|T_n - T_{n-1}| / ΣT_n`` fica abaixo de ``tol`` (a 1ª iteração compara
+    com a matriz vazia e portanto nunca converge). ``beta`` fica fixo (calibrado
+    uma vez no ano-base). O callback não é chamado após a última iteração.
+
+    Args:
+        producoes (dict): ``{zona: produção}``.
+        atracoes (dict): ``{zona: atração}``.
+        funcao (str): ``'exponencial'``, ``'potencia'`` ou ``'gama'``.
+        beta (float): ``beta`` fixo da função de impedância.
+        alocar_e_skim (callable): ``f(matriz) -> custos``, onde ``matriz`` é
+            ``{(o, d): demanda}`` e ``custos`` é ``{(o, d): tempo_h}``.
+        custos0 (dict): Custos iniciais ``{(o, d): tempo_h}`` (ex.: do skim da
+            matriz observada).
+        a (float): Expoente de forma da gama (padrão 1.0).
+        max_iter (int): Máximo de iterações (padrão 10).
+        tol (float): Tolerância da diferença relativa (padrão 0.01).
+        **furness_kw: Repassados a :func:`furness`.
+
+    Returns:
+        tuple[dict, list[dict], dict]: ``(matriz, historico, info)``.
+        ``historico`` tem um item por iteração (``{'iter', 'diferenca'}``);
+        ``info`` tem ``iteracoes``, ``convergiu``, ``diferenca_final`` e
+        ``furness`` (``info`` do último :func:`distribuir`).
+    """
+    matriz = {}
+    custos = custos0
+    historico = []
+    convergiu = False
+    diferenca = float('inf')
+    info_furness = {}
+    iteracoes = 0
+
+    for n in range(1, max(int(max_iter), 1) + 1):
+        iteracoes = n
+        t_novo, info_furness = distribuir(
+            producoes, atracoes, custos, funcao, beta, a, **furness_kw
+        )
+        anterior = matriz
+        pares = set(anterior) | set(t_novo)
+        matriz = {}
+        for par in pares:
+            t_ant = anterior.get(par, 0.0)
+            v = t_ant + (t_novo.get(par, 0.0) - t_ant) / n
+            if v > 0:
+                matriz[par] = v
+        total = sum(matriz.values())
+        dif_abs = sum(
+            abs(matriz.get(par, 0.0) - anterior.get(par, 0.0)) for par in pares
+        )
+        diferenca = dif_abs / total if total > 0 else 0.0
+        historico.append({'iter': n, 'diferenca': diferenca})
+        if diferenca < tol:
+            convergiu = True
+            break
+        if n < max_iter:
+            custos = alocar_e_skim(matriz)
+
+    info = {
+        'iteracoes': iteracoes,
+        'convergiu': convergiu,
+        'diferenca_final': diferenca,
+        'furness': info_furness,
+    }
+    return matriz, historico, info
+
+
+__all__ = [
+    'impedancia', 'furness', 'distribuir', 'tempo_medio', 'calibrar', 'realimentar',
+]
