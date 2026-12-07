@@ -1197,11 +1197,17 @@ class TestMovimentosOutputs(unittest.TestCase):
                 'no', 'de_link_id', 'para_link_id', 'de_arc_id', 'para_arc_id',
                 'movimento', 'controle', 'penalidade_s', 'volume',
                 'atraso_veic_h', 'src_penalidade_s',
+                'cap_aprox', 'atraso_aprox_s', 'src_cap_aprox',
             ],
         )
         int64_types = _expected_field_types('LongLong', 'LongLong')
+        double_types = _expected_field_types('Double', 'Double')
+        str_types = _expected_field_types('String', 'QString')
         self.assertIn(layer.fields().field('de_link_id').type(), int64_types)
         self.assertIn(layer.fields().field('para_link_id').type(), int64_types)
+        self.assertIn(layer.fields().field('cap_aprox').type(), double_types)
+        self.assertIn(layer.fields().field('atraso_aprox_s').type(), double_types)
+        self.assertIn(layer.fields().field('src_cap_aprox').type(), str_types)
 
         f1, f2 = list(layer.getFeatures())
         pt1 = f1.geometry().asPoint()
@@ -1218,6 +1224,9 @@ class TestMovimentosOutputs(unittest.TestCase):
         self.assertAlmostEqual(f1['volume'], 360.0)
         self.assertAlmostEqual(f1['atraso_veic_h'], 3.0)
         self.assertEqual(f1['src_penalidade_s'], 'padrao')
+        self.assertEqual(f1['cap_aprox'], NULL)
+        self.assertEqual(f1['atraso_aprox_s'], NULL)
+        self.assertEqual(f1['src_cap_aprox'], NULL)
 
         self.assertEqual(f2['de_link_id'], 20)
         self.assertEqual(f2['para_link_id'], 10)
@@ -1227,6 +1236,9 @@ class TestMovimentosOutputs(unittest.TestCase):
         self.assertAlmostEqual(f2['volume'], 720.0)
         self.assertAlmostEqual(f2['atraso_veic_h'], 3.0)
         self.assertEqual(f2['src_penalidade_s'], 'usuario')
+        self.assertEqual(f2['cap_aprox'], NULL)
+        self.assertEqual(f2['atraso_aprox_s'], NULL)
+        self.assertEqual(f2['src_cap_aprox'], NULL)
 
         total_atraso = atraso_intersecoes_veic_h(arcs, fluxos)
         self.assertAlmostEqual(total_atraso, 6.0)
@@ -1234,6 +1246,304 @@ class TestMovimentosOutputs(unittest.TestCase):
             total_atraso,
             sum(f['atraso_veic_h'] for f in (f1, f2)),
         )
+
+    def test_movimentos_com_aproximacao_omite_arco_e_casa_atraso_akcelik(self):
+        """A10.5: exclui movimento=='aproximacao', casa (no, de_arc_id) e soma Akçelik."""
+        from desire_lines.traffic import vdf
+
+        no = (1000.0, 0.0)
+        # Dois movimentos que compartilham a aproximação de (10, 'fw') no mesmo nó:
+        # vol = 360 + 240 = 600 veíc/h, cap_aprox = 500, J = 0.8, T = 1.0 (sobresaturado)
+        arc_aprox_10 = Arc(
+            arc_id=(MOVIMENTO_SCOPE, no, (10, 'fw'), 'aproximacao'),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(1000.0, 0.0, '0_aprox', 0),
+            to_node=(1000.0, 0.0, '2_in', 0),
+            length=0.0,
+            t0=0.0,
+            capacity=500.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'funcao_atraso': 'akcelik',
+                'akcelik_j': 0.8,
+                'akcelik_t': 1.0,
+                'movimento': 'aproximacao',
+                'no': no,
+                'de_arc_id': (10, 'fw'),
+                'de_link_id': 10,
+                'controle': 'semaforo',
+            },
+            sources={'capacidade': 'usuario', 'akcelik_j': 'padrao'},
+            geometry=[no, no],
+            forward=True,
+        )
+        arc_mov1_b = Arc(
+            arc_id=(MOVIMENTO_SCOPE, no, (10, 'fw'), (30, 'fw')),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(1000.0, 0.0, '2_in', 0),
+            to_node=(1000.0, 0.0, '3_out', 2),
+            length=0.0,
+            t0=15.0 / 60.0,
+            capacity=999999.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'funcao_atraso': 'bpr',
+                'bpr_alpha': 0.0,
+                'bpr_beta': 1.0,
+                'no': no,
+                'de_link_id': 10,
+                'para_link_id': 30,
+                'de_arc_id': (10, 'fw'),
+                'para_arc_id': (30, 'fw'),
+                'movimento': 'direita',
+                'controle': 'semaforo',
+                'penalidade_s': 15.0,
+            },
+            sources={'penalidade_s': 'padrao'},
+            geometry=[no, no],
+            forward=True,
+        )
+        # Segunda aproximação no mesmo nó com fluxo zero -> atraso_aprox_s == 0.0 (não NULL)
+        arc_aprox_20 = Arc(
+            arc_id=(MOVIMENTO_SCOPE, no, (20, 'fw'), 'aproximacao'),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(1000.0, 0.0, '0_aprox', 1),
+            to_node=(1000.0, 0.0, '2_in', 1),
+            length=0.0,
+            t0=0.0,
+            capacity=900.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'funcao_atraso': 'akcelik',
+                'akcelik_j': 0.8,
+                'akcelik_t': 1.0,
+                'movimento': 'aproximacao',
+                'no': no,
+                'de_arc_id': (20, 'fw'),
+                'de_link_id': 20,
+                'controle': 'semaforo',
+            },
+            sources={'capacidade': 'padrao', 'akcelik_j': 'padrao'},
+            geometry=[no, no],
+            forward=True,
+        )
+        # Movimento em outro nó sem arco de aproximação (ex.: sem_controle) -> NULL
+        outro_no = (2000.0, 0.0)
+        arc_mov_sem_aprox = Arc(
+            arc_id=(MOVIMENTO_SCOPE, outro_no, (10, 'fw'), (20, 'fw')),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(2000.0, 0.0, '2_in', 0),
+            to_node=(2000.0, 0.0, '3_out', 1),
+            length=0.0,
+            t0=5.0 / 60.0,
+            capacity=999999.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'no': outro_no,
+                'de_link_id': 10,
+                'para_link_id': 20,
+                'de_arc_id': (10, 'fw'),
+                'para_arc_id': (20, 'fw'),
+                'movimento': 'esquerda',
+                'controle': 'sem_controle',
+                'penalidade_s': 5.0,
+            },
+            sources={'penalidade_s': 'padrao'},
+            geometry=[outro_no, outro_no],
+            forward=True,
+        )
+
+        arcs = [
+            self.arc1,
+            arc_aprox_10,
+            arc_aprox_20,
+            self.arc_mov1,       # no, de=(10,'fw') -> (20,'fw'), pen=30 s, vol=360
+            arc_mov1_b,          # no, de=(10,'fw') -> (30,'fw'), pen=15 s, vol=240
+            self.arc_mov2,       # no, de=(20,'fw') -> (10,'fw'), pen=15 s, vol=0
+            arc_mov_sem_aprox,   # outro_no, de=(10,'fw') -> (20,'fw'), pen=5 s, vol=180
+            self.arc_mov_conn,
+        ]
+        fluxos = [600.0, 600.0, 0.0, 360.0, 240.0, 0.0, 180.0, 50.0]
+
+        # _movimentos_publicaveis exclui conectores e aproximações
+        pub = outputs_mod._movimentos_publicaveis(arcs)
+        self.assertEqual([idx for idx, _a in pub], [3, 4, 5, 6])
+
+        layer = movimentos_to_layer(arcs, fluxos, crs=self.crs)
+        self.assertEqual(layer.featureCount(), 4)
+        feats = list(layer.getFeatures())
+        self.assertTrue(all(f['movimento'] != 'aproximacao' for f in feats))
+        self.assertTrue(all(f['movimento'] != CONNECTOR_LINK_ID for f in feats))
+
+        # Valor calculado à mão por vdf.akcelik (minutos -> segundos)
+        atraso_10_s = vdf.akcelik(0.0, 600.0, 500.0, j=0.8, t=1.0) * 60.0
+        self.assertGreater(atraso_10_s, 0.0)
+
+        f_10_20, f_10_30, f_20_10, f_outro = feats
+        self.assertAlmostEqual(f_10_20['cap_aprox'], 500.0)
+        self.assertAlmostEqual(f_10_20['atraso_aprox_s'], atraso_10_s, places=9)
+        self.assertEqual(f_10_20['src_cap_aprox'], 'usuario')
+        self.assertAlmostEqual(
+            f_10_20['atraso_veic_h'],
+            360.0 * (30.0 + atraso_10_s) / 3600.0,
+            places=9,
+        )
+
+        # Segundo movimento do mesmo (no, de_arc_id) recebe o mesmo atraso de aproximação
+        self.assertAlmostEqual(f_10_30['cap_aprox'], 500.0)
+        self.assertAlmostEqual(f_10_30['atraso_aprox_s'], atraso_10_s, places=9)
+        self.assertEqual(f_10_30['src_cap_aprox'], 'usuario')
+        self.assertAlmostEqual(
+            f_10_30['atraso_veic_h'],
+            240.0 * (15.0 + atraso_10_s) / 3600.0,
+            places=9,
+        )
+
+        # Aproximação com fluxo 0 grava cap_aprox e atraso_aprox_s = 0.0 (não NULL)
+        self.assertAlmostEqual(f_20_10['cap_aprox'], 900.0)
+        self.assertAlmostEqual(f_20_10['atraso_aprox_s'], 0.0)
+        self.assertEqual(f_20_10['src_cap_aprox'], 'padrao')
+        self.assertAlmostEqual(f_20_10['atraso_veic_h'], 0.0)
+
+        # Mesmo de_arc_id em outro nó sem aproximação não casa e grava NULL
+        self.assertEqual(f_outro['cap_aprox'], NULL)
+        self.assertEqual(f_outro['atraso_aprox_s'], NULL)
+        self.assertEqual(f_outro['src_cap_aprox'], NULL)
+        self.assertAlmostEqual(f_outro['atraso_veic_h'], 180.0 * 5.0 / 3600.0, places=9)
+
+        esperado_total = (
+            360.0 * (30.0 + atraso_10_s) / 3600.0
+            + 240.0 * (15.0 + atraso_10_s) / 3600.0
+            + 180.0 * 5.0 / 3600.0
+        )
+        total = atraso_intersecoes_veic_h(arcs, fluxos)
+        self.assertAlmostEqual(total, esperado_total, places=9)
+        self.assertAlmostEqual(total, sum(f['atraso_veic_h'] for f in feats), places=9)
+
+        # Integração direta com arcos gerados por movimentos.expandir(..., atraso_fluxo=True)
+        from desire_lines.traffic import movimentos as mov_mod
+
+        exp_arcs, avisos = mov_mod.expandir(
+            [self.arc1, self.arc2],
+            controles={no: {'controle': 'semaforo', 'cap_aprox': 600.0}},
+            atraso_fluxo=True,
+        )
+        self.assertEqual(avisos, [])
+        fluxos_exp = [500.0] * len(exp_arcs)
+        layer_exp = movimentos_to_layer(exp_arcs, fluxos_exp, crs=self.crs)
+        self.assertEqual(layer_exp.featureCount(), 1)
+        f_exp = next(layer_exp.getFeatures())
+        atraso_exp_s = vdf.akcelik(
+            0.0, 500.0, 600.0,
+            j=mov_mod.AKCELIK_J_APROX_PADRAO['semaforo'],
+            t=vdf.AKCELIK_T_DEFAULT,
+        ) * 60.0
+        self.assertEqual(f_exp['movimento'], 'esquerda')
+        self.assertAlmostEqual(f_exp['cap_aprox'], 600.0)
+        self.assertAlmostEqual(f_exp['atraso_aprox_s'], atraso_exp_s, places=9)
+        self.assertEqual(f_exp['src_cap_aprox'], 'usuario')
+        esp_exp_vh = 500.0 * (30.0 + atraso_exp_s) / 3600.0
+        self.assertAlmostEqual(f_exp['atraso_veic_h'], esp_exp_vh, places=9)
+        self.assertAlmostEqual(
+            atraso_intersecoes_veic_h(exp_arcs, fluxos_exp), esp_exp_vh, places=9
+        )
+
+    def test_movimentos_com_aproximacao_multiclasse_convencao_dos_links(self):
+        """A10.5 multiclasse (UCP != veículos): Akçelik usa UCP; atraso_veic_h usa veículos."""
+        from desire_lines.traffic import vdf
+
+        no = (1000.0, 0.0)
+        arc_aprox = Arc(
+            arc_id=(MOVIMENTO_SCOPE, no, (10, 'fw'), 'aproximacao'),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(1000.0, 0.0, '0_aprox', 0),
+            to_node=(1000.0, 0.0, '2_in', 0),
+            length=0.0,
+            t0=0.0,
+            capacity=600.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'funcao_atraso': 'akcelik',
+                'akcelik_j': 0.8,
+                'akcelik_t': 1.0,
+                'movimento': 'aproximacao',
+                'no': no,
+                'de_arc_id': (10, 'fw'),
+                'de_link_id': 10,
+                'controle': 'semaforo',
+            },
+            sources={'capacidade': 'padrao', 'akcelik_j': 'padrao'},
+            geometry=[no, no],
+            forward=True,
+        )
+        arc_mov_b = Arc(
+            arc_id=(MOVIMENTO_SCOPE, no, (10, 'fw'), (30, 'fw')),
+            link_id=MOVIMENTO_SCOPE,
+            from_node=(1000.0, 0.0, '2_in', 0),
+            to_node=(1000.0, 0.0, '3_out', 2),
+            length=0.0,
+            t0=15.0 / 60.0,
+            capacity=999999.0,
+            scope=MOVIMENTO_SCOPE,
+            params={
+                'no': no,
+                'de_link_id': 10,
+                'para_link_id': 30,
+                'de_arc_id': (10, 'fw'),
+                'para_arc_id': (30, 'fw'),
+                'movimento': 'direita',
+                'controle': 'semaforo',
+                'penalidade_s': 15.0,
+            },
+            sources={'penalidade_s': 'padrao'},
+            geometry=[no, no],
+            forward=True,
+        )
+
+        # Classes: Leves (UCP 1.0) e Pesados (UCP 2.5)
+        # Mov 1 (pen 30 s): 200 leves + 100 pesados -> 300 veíc, 450 UCP
+        # Mov 2 (pen 15 s): 100 leves +  60 pesados -> 160 veíc, 250 UCP
+        # Aproximação:      300 leves + 160 pesados -> 460 veíc, 700 UCP (> cap 600!)
+        arcs = [arc_aprox, self.arc_mov1, arc_mov_b]
+        fluxos_ucp = [700.0, 450.0, 250.0]
+        stats = {
+            'classes': [('Leves', 1.0, False), ('Pesados', 2.5, True)],
+            'fluxos_classe': {
+                'Leves': [300.0, 200.0, 100.0],
+                'Pesados': [160.0, 100.0, 60.0],
+            },
+        }
+
+        atraso_ucp_s = vdf.akcelik(0.0, 700.0, 600.0, j=0.8, t=1.0) * 60.0
+        atraso_veic_errado_s = vdf.akcelik(0.0, 460.0, 600.0, j=0.8, t=1.0) * 60.0
+        self.assertGreater(atraso_ucp_s, atraso_veic_errado_s)
+
+        layer = movimentos_to_layer(arcs, fluxos_ucp, stats=stats, crs=self.crs)
+        self.assertEqual(layer.featureCount(), 2)
+        f1, f2 = list(layer.getFeatures())
+
+        self.assertAlmostEqual(f1['volume'], 300.0)
+        self.assertAlmostEqual(f1['volume_ucp'], 450.0)
+        self.assertAlmostEqual(f1['cap_aprox'], 600.0)
+        self.assertAlmostEqual(f1['atraso_aprox_s'], atraso_ucp_s, places=9)
+        self.assertEqual(f1['src_cap_aprox'], 'padrao')
+        esp_f1 = 300.0 * (30.0 + atraso_ucp_s) / 3600.0
+        self.assertAlmostEqual(f1['atraso_veic_h'], esp_f1, places=9)
+
+        self.assertAlmostEqual(f2['volume'], 160.0)
+        self.assertAlmostEqual(f2['volume_ucp'], 250.0)
+        self.assertAlmostEqual(f2['atraso_aprox_s'], atraso_ucp_s, places=9)
+        esp_f2 = 160.0 * (15.0 + atraso_ucp_s) / 3600.0
+        self.assertAlmostEqual(f2['atraso_veic_h'], esp_f2, places=9)
+
+        total = atraso_intersecoes_veic_h(arcs, fluxos_ucp, stats=stats)
+        self.assertAlmostEqual(total, esp_f1 + esp_f2, places=9)
+        # Garante que não multiplicou o atraso pelo volume em UCP
+        errado_ucp = (
+            450.0 * (30.0 + atraso_ucp_s) / 3600.0
+            + 250.0 * (15.0 + atraso_ucp_s) / 3600.0
+        )
+        self.assertNotAlmostEqual(total, errado_ucp, places=3)
 
     def test_movimentos_to_layer_link_id_string_multiclasse_e_vazia(self):
         """Link id textual vira string; multiclasse usa veículos no volume/atraso; vazia é válida."""

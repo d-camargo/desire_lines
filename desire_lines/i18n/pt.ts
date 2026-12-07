@@ -622,6 +622,26 @@
         <source>Equilibrium biconjugate Frank-Wolfe (BFW) + BPR</source>
         <translation>Equilíbrio Frank-Wolfe biconjugado (BFW) + BPR</translation>
     </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="609"/>
+        <source>OSM turn restrictions (.osm / Overpass .json)</source>
+        <translation>Restrições de conversão OSM (.osm / Overpass .json)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="616"/>
+        <source>Optional OSM XML (.osm/.xml) or Overpass JSON (.json) file. Only type=restriction relations with a &apos;via&apos; node are read (multi-arc &apos;via&apos; ways are ignored with a warning). User turn rules take precedence over OSM restrictions.</source>
+        <translation>Arquivo opcional OSM XML (.osm/.xml) ou Overpass JSON (.json). Apenas relações type=restriction com nó &apos;via&apos; são lidas (vias &apos;via&apos; com múltiplos arcos são ignoradas com aviso). As regras de conversão do usuário têm precedência sobre as restrições do OSM.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="623"/>
+        <source>Flow-dependent intersection delay (Akçelik approach)</source>
+        <translation>Atraso dependente do fluxo em interseções (aproximação Akçelik)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="629"/>
+        <source>Adds a flow-dependent Akçelik approach delay arc per arriving link at controlled intersections (in addition to fixed turn penalties). Default approach capacity / J: semaforo 900 veh/h (J=0.8), pare 450 veh/h (J=0.8), preferencial 700 veh/h (J=0.4), rotatoria 1200 veh/h (J=0.4); sem_controle has no approach arc. Override per intersection with columns &apos;cap_aprox&apos; (or &apos;capacidade_aprox&apos;) and &apos;j_aprox&apos; (or &apos;akcelik_j&apos;).</source>
+        <translation>Adiciona um arco de atraso de aproximação Akçelik dependente do fluxo por link de chegada em interseções controladas (além das penalidades fixas de conversão). Capacidade padrão de aproximação / J: semaforo 900 veíc/h (J=0,8), pare 450 veíc/h (J=0,8), preferencial 700 veíc/h (J=0,4), rotatoria 1200 veíc/h (J=0,4); sem_controle não recebe arco de aproximação. Sobrescreva por interseção com as colunas &apos;cap_aprox&apos; (ou &apos;capacidade_aprox&apos;) e &apos;j_aprox&apos; (ou &apos;akcelik_j&apos;).</translation>
+    </message>
 </context>
 <context>
     <name>TrafficAssignmentPanel</name>
@@ -2069,6 +2089,16 @@
         <location filename="../traffic_panel.py" line="2973"/>
         <source>Gravity model ({func}): beta = {beta}; mean travel time observed {obs} min, modelled {mod} min; Furness: {it} iteration(s) — {notes}</source>
         <translation>Modelo gravitacional ({func}): beta = {beta}; tempo médio de viagem observado {obs} min, modelado {mod} min; Furness: {it} iteração(ões) — {notes}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1793"/>
+        <source>{}: could not reproject coordinates from EPSG:4326 to {}: {}</source>
+        <translation>{}: não foi possível reprojetar as coordenadas de EPSG:4326 para {}: {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1839"/>
+        <source>Could not read OSM turn restrictions file &apos;{}&apos;: {}</source>
+        <translation>Não foi possível ler o arquivo de restrições de conversão OSM &apos;{}&apos;: {}</translation>
     </message>
 </context>
 </TS>

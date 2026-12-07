@@ -25,11 +25,14 @@ Below it, the panel is divided into four operational tabs:
     OSM or municipal layers) at a strategic-planning macroscopic level, the panel
     provides default capacity and FFS by **urban functional class**, **per-arc
     delay functions** (BPR, Spiess conical, and Akçelik), **Dial logit SUE**, and
-    **selective intersection expansion** with fixed turn penalties and
-    prohibitions — see [Operational Scope](../referencia/metodos.en.md#4-operational-scope-highway-and-urban).
+    **selective intersection expansion** with turn prohibitions (including OSM
+    `type=restriction` import), fixed penalties, and optional macroscopic
+    flow-dependent Akçelik approach delay — see
+    [Operational Scope](../referencia/metodos.en.md#4-operational-scope-highway-and-urban).
     Explicitly **out of scope**: operational/analytical urban HCM (chs. 16–22:
-    signal timing, effective green $g/C$, flow-dependent intersection delay,
-    roundabouts, and weaving), queue spillback and dynamic traffic assignment
+    signal timing, effective green $g/C$, analytical per-movement capacity and
+    opposing-flow conflict, roundabouts, and weaving), queue spillback and
+    dynamic traffic assignment
     (DTA), public transit / mode split, and microsimulation. Urban crossings
     within highway networks without `classe_funcional` or explicit `capacidade`
     remain **flagged** with `escopo='urbano'` and counted in the final message.
@@ -217,8 +220,10 @@ The *Assignment* group asks for the matrix and the centroids:
 | *Max connector (m)* | Maximum accepted distance between a centroid and the road network (`max_dist_m`, default 5000 m) |
 | *Connector speed (km/h)* | Connector speed (default **999 km/h**) |
 | *Connector capacity (veh/h)* | Connector capacity (default **999999 veh/h**) |
-| *Intersection control (points, field controle)* | Optional point layer with a `controle` field (`sem_controle`, `pare`, `rotatoria`, `semaforo`, `preferencial`) for selective node expansion ([Methods §12](../referencia/metodos.en.md#12-turns-and-intersections)) |
+| *Intersection control (points, field controle)* | Optional point layer with a `controle` field (`sem_controle`, `pare`, `rotatoria`, `semaforo`, `preferencial`) for selective node expansion; accepts optional `cap_aprox` and `j_aprox` columns ([Methods §12](../referencia/metodos.en.md#12-turns-and-intersections)) |
 | *Prohibited/penalized turns (de_link, para_link, penalidade_s)* | Optional table or layer of `de_link` → `para_link` rules with `penalidade_s` in seconds (empty ⇒ prohibited) or the `proibido` boolean ([Methods §12](../referencia/metodos.en.md#12-turns-and-intersections)) |
+| *OSM turn restrictions (.osm / Overpass .json)* | Optional OSM XML (`.osm`/`.xml`) or Overpass JSON (`.json`) file with single-node `type=restriction` relations (`from`/`via`/`to`), geometrically matched to the network; user turn rules take precedence ([Methods §12.6](../referencia/metodos.en.md#126-importing-osm-typerestriction-relations)) |
+| *Flow-dependent intersection delay (Akçelik approach)* | Optional checkbox (unchecked by default) that adds a flow-dependent Akçelik approach arc per arriving link at controlled intersections (`semaforo`, `pare`, `preferencial`, `rotatoria`), in addition to fixed turn penalties; overridable via `cap_aprox` and `j_aprox` ([Methods §12.4](../referencia/metodos.en.md#124-flow-dependent-approach-delay-akcelik)) |
 | *Save skim matrix (time and distance)* | Optional checkbox (unchecked by default) to write the `<table>_skim` table with zone × zone travel times and distance |
 
 Each centroid is linked to the network by a two-way **connector** (connectors

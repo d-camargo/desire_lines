@@ -211,7 +211,7 @@ For urban networks (such as OpenStreetMap extracts or municipal street layers), 
 1. **Capacity and free-flow speed by urban functional class** ([section 13](#13-capacity-by-urban-functional-class)): when an arc carries a recognized `classe_funcional` from the OSM hierarchy (`motorway` through `service`, including `*_link`), default capacity is computed as $C_{\text{lane}} \times \text{lanes}$ (instead of highway HCM) and the arc receives `escopo = 'urbano'`. Table values are always tagged with `padrao` provenance and give way to `capacidade`, `lanes`, or `vel_livre` supplied in the layer, complementary layer, or UI.
 2. **Delay functions suited to urban and saturated networks** ([section 11](#11-delay-functions-vdf)): in addition to BPR, each arc can use the **conical** function (Spiess, 1990) or **Akçelik's** function (1991, with additive queuing delay dependent on the analysis period $T$).
 3. **Stochastic assignment — Dial logit SUE** ([section 1.5](#15-stochastic-user-equilibrium-sue-dial-logit)): spreads flow across competing efficient paths in dense street grids.
-4. **Turns and intersection control** ([section 12](#12-turns-and-intersections)): selective node expansion supporting turn prohibitions (`de_link` → `para_link`) and fixed movement penalties by control type (`semaforo`, `pare`, `rotatoria`, `preferencial`), writing per-movement volumes and delays to `<tabela>_movimentos`.
+4. **Turns and intersection control** ([section 12](#12-turns-and-intersections)): selective node expansion supporting turn prohibitions (`de_link` → `para_link` or direct import of OSM `type=restriction` files), fixed movement penalties by control type (`semaforo`, `pare`, `rotatoria`, `preferencial`), and optional macroscopic flow-dependent approach delay (Akçelik), writing per-movement volumes and delays to `<tabela>_movimentos`.
 
 ### 4.3 Urban Crossings on Highway Networks (Decision D11)
 
@@ -220,13 +220,13 @@ On urban-crossing segments integrated into a highway network (e.g., SNV/DNIT or 
 1. **Connectivity preserved**: the plugin **does not remove** urban crossings from the graph, keeping shortest paths intact.
 2. **Scope flagging**: each urban arc is tagged `escopo = 'urbano'` (while the others get `escopo = 'rodoviario'`).
 3. **Log warning**: after capacity calculation and assignment, the log explicitly reports the number of urban segments processed.
-4. **Analyst action**: the analyst can filter by `escopo` in reports, or enrich those segments with `classe_funcional` (section 13), measured `capacidade`, or an intersection-control layer (section 12).
+4. **Analyst action**: the analyst can filter by `escopo` in reports, or enrich those segments with `classe_funcional` (section 13), measured `capacidade`, or an intersection-control layer — with fixed penalties and, optionally, macroscopic flow-dependent Akçelik approach delay ([section 12](#12-turns-and-intersections)).
 
 ### 4.4 Out of Scope
 
 Even with the macroscopic urban extension, the following remain **explicitly out of scope**:
 
-* **Operational / analytical urban HCM (Chapters 16 to 22)**: signal timing (cycle lengths, effective green ratio $g/C$, phasing, green-wave progression), flow-dependent delay at signalized or unsignalized intersections, analytical roundabout capacity, ramps and weaving segments.
+* **Operational / analytical urban HCM (Chapters 16 to 22)**: signal timing (cycle lengths, effective green ratio $g/C$, phasing, green-wave progression), analytical per-movement capacity or opposing-flow conflict delay at signalized or unsignalized intersections, analytical roundabout capacity, ramps and weaving segments. The **flow-dependent intersection delay** available in [section 12](#12-turns-and-intersections) is **optional and macroscopic** (one Akçelik arc per approach), not an operational HCM analysis.
 * **Queue dynamics and Dynamic Traffic Assignment (DTA)**: time-varying queue buildup, upstream queue spillback across intersections, and sub-hourly demand profiles.
 * **Public transit and modal split**: the engine is strictly road-only (no bus/rail lines, headways, transfers, or mode choice).
 * **Microscopic traffic simulation**: individual driver behaviour, lane changing, and pedestrian/cyclist conflicts.
@@ -247,21 +247,21 @@ To work around the performance limitations of QGIS's native C++ network engine �
 
 ### Intersection expansion performance (benchmark)
 
-Measured by `scripts/bench_movimentos.py` on a synthetic two-way **112×112-node** grid (12,544 intersections, 49,728 directed real arcs — right at the ~50,000-arc envelope), with 16 zones (32 connectors, 240 OD pairs at 200 veh/h each) and `semaforo` control applied to **every node** (worst case for selective expansion).
+Measured by `scripts/bench_movimentos.py` on a synthetic two-way **112×112-node** grid (12,544 intersections, 49,728 directed real arcs — right at the ~50,000-arc envelope), with 16 zones (32 connectors, 240 OD pairs at 200 veh/h each) and `semaforo` control applied to **every node** (worst case for selective expansion), in both modes: fixed penalties only (`atraso_fluxo=False`) and with flow-dependent Akçelik approaches (`atraso_fluxo=True`).
 
-* **Measurement date**: 2026-12-06.
+* **Measurement date**: 2026-12-07.
 * **Machine**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7.8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3.
 
-| Metric | Without expansion | With expansion (`semaforo` at 100% of nodes) | Factor |
-|---|---|---|---|
-| Total arcs (real + connectors + movements) | 49,760 (49,728 + 32 + 0) | 247,464 (49,728 + 32 + 197,704) | 4.97× |
-| Graph nodes | 12,560 | 99,504 | 7.92× |
-| `movimentos.expandir` | — | 2.81 s | — |
-| `build_graph` | 0.04 s | 0.57 s | 13.96× |
-| 1 BFW iteration (it. 4, `bfw` direction) | 1.15 s | 8.35 s | 7.27× |
-| 1 SUE iteration (it. 2, $\theta = 1.0$) | 2.43 s | 20.13 s | 8.28× |
+| Metric | Without expansion | With expansion (`semaforo` at 100% of nodes) | With expansion + Akçelik approaches | Factor vs. baseline (fixed / Akçelik) |
+|---|---|---|---|---|
+| Total arcs (real + connectors + movements + approaches) | 49,760 (49,728 + 32 + 0 + 0) | 247,464 (49,728 + 32 + 197,704 + 0) | 297,192 (49,728 + 32 + 197,704 + 49,728) | 4.97× / 5.97× |
+| Graph nodes | 12,560 | 99,504 | 149,232 | 7.92× / 11.88× |
+| `movimentos.expandir` | — | 1.93 s | 2.29 s | — (1.19× vs. fixed) |
+| `build_graph` | 0.04 s | 0.63 s | 0.40 s | 16.61× / 10.59× |
+| 1 BFW iteration (it. 4, `bfw` direction) | 1.16 s | 8.57 s | 12.76 s | 7.38× / 10.97× |
+| 1 SUE iteration (it. 2, $\theta = 1.0$) | 2.59 s | 18.33 s | 26.47 s | 7.07× / 10.20× |
 
-Expanding 100% of the nodes in a 4-leg grid multiplies arcs by ~5× and nodes by ~8×, raising per-iteration cost by ~7× for BFW and ~8× for SUE (while `expandir` itself takes ~2.8 s). In practice, expansion is **selective**: only nodes with an explicit control or rule are split, keeping the cost proportional to the fraction of modelled intersections.
+Expanding 100% of the nodes in a 4-leg grid multiplies arcs by ~5× (~6× with Akçelik approaches) and nodes by ~8× (~12× with Akçelik approaches), raising per-iteration cost by ~7× for BFW and SUE with fixed penalties — and ~10–11× with Akçelik approaches (while `expandir` itself takes ~1.9–2.3 s). In practice, expansion is **selective**: only nodes with an explicit control or rule are split, keeping the cost proportional to the fraction of modelled intersections.
 
 ---
 
@@ -638,19 +638,26 @@ The function name is read from `funcao_atraso`, `vdf`, or `funcao_vdf` (or fixed
 
 ## 12. Turns and intersections
 
-Turn prohibitions and movement penalties at intersections are implemented in [`traffic/movimentos.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/movimentos.py) (`expandir`), in pure Python, and wired to the panel through two optional layers on the *Assignment* tab: **Intersection control** (points with a `controle` field) and **Prohibited/penalized turns** (table or layer with `de_link` and `para_link`).
+Turn prohibitions, fixed movement penalties, and macroscopic flow-dependent intersection approach delay are implemented in [`traffic/movimentos.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/movimentos.py) (`expandir`), complemented by native OSM `type=restriction` import in [`traffic/restricoes_osm.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/restricoes_osm.py) (`ler_arquivo`, `regras_de_restricoes`), both in pure Python. On the panel (*Assignment* tab), the optional controls are: **Intersection control** (points with a `controle` field), **Prohibited/penalized turns** (table or layer with `de_link` and `para_link`), **OSM turn restrictions** (`.osm`/`.xml` or Overpass `.json` file), and the **Flow-dependent intersection delay (Akçelik approach)** checkbox.
 
 ### 12.1 Selective node expansion
 
-Rather than expanding the entire network, the engine splits **only nodes** that carry an effective control (with at least one real incoming and one real outgoing arc) or a valid explicit turn rule:
+Rather than expanding the entire network, the engine splits **only nodes** that carry an effective control (with at least one real incoming and one real outgoing arc) or a valid explicit turn rule (from the user table or imported from OSM):
 
-* Each real arc arriving at an expanded node $N$ is copied (original arcs are never mutated and **`arc_id` is preserved**) so it ends at a dedicated virtual arrival node $N_{\text{in}}$; each real arc leaving $N$ is copied to start from a dedicated virtual departure node $N_{\text{out}}$.
-* Each permitted movement $(\text{incoming arc} \to \text{outgoing arc})$ becomes a **virtual arc** with `scope = 'movimento'`, `length = 0`, `t0 = penalidade_s / 60` (in minutes), high capacity (`999,999` veh/h), and a fixed delay (`bpr_alpha = 0`) so the penalty does not vary with volume.
+* Each real arc arriving at an expanded node $N$ is copied (original arcs are never mutated and **`arc_id` is preserved**) so it ends at a dedicated virtual arrival node $N_{\text{in}}$ (`'2_in'`); each real arc leaving $N$ is copied to start from a dedicated virtual departure node $N_{\text{out}}$ (`'3_out'`).
+* When **`atraso_fluxo = True`** and the node carries a control other than `sem_controle` ([section 12.4](#124-flow-dependent-approach-delay-akcelik)), each incoming real arc ends at a virtual approach node (`'0_aprox'`), linked to its `'2_in'` node by a **virtual approach arc** (`scope = 'movimento'`, `params['movimento'] = 'aproximacao'`, `length = 0`, `t0 = 0`, `funcao_atraso = 'akcelik'`, `akcelik_t = 1.0` h) whose flow is the sum of all movements arriving along that leg.
+* Each permitted movement $(\text{incoming arc} \to \text{outgoing arc})$ becomes a **virtual arc** (`'2_in' -> '3_out'`) with `scope = 'movimento'`, `length = 0`, `t0 = penalidade_s / 60` (in minutes), high capacity (`999,999` veh/h), and a fixed delay (`bpr_alpha = 0`), so the fixed penalty does not vary with volume and **adds in series** to the approach delay (when enabled).
 * **Prohibited movements** simply receive no virtual arc, making the turn unreachable in routing (Dijkstra and Dial).
-* **Centroid connectors** (`scope = 'conector'`) stay **free**: they connect to every real arc incident to the expanded node with zero penalty and are never subject to controls or turn bans.
+* **Centroid connectors** (`scope = 'conector'`) stay **free**: they connect to every real arc incident to the expanded node with zero penalty, bypassing approach arcs and never subject to controls or turn bans.
 * **Spatial matching of control points**: in the UI, points from the intersection-control layer are reprojected to the network CRS and matched to the corresponding network node (exact coordinate, rounded key, or nearest node within **15 m**).
-* **Precedence per movement**: (1) explicit rule with `proibido = True` → movement omitted; (2) explicit rule with `penalidade_s` → rule penalty (`'usuario'` provenance by default); (3) node control penalty (custom `pen_<mov>_s` column → `'usuario'`; otherwise default table → `'padrao'`); (4) `0.0` s when the node was expanded solely because of a rule on another pair.
-* **Outputs and performance**: virtual `scope = 'movimento'` arcs are excluded from the link output layer (`flows_to_layer`). When at least one node is expanded, the plugin writes a Point layer **`<tabela>_movimentos`** (`no`, `de_link_id`, `para_link_id`, `de_arc_id`, `para_arc_id`, `movimento`, `controle`, `penalidade_s`, `volume`, `atraso_veic_h`, `src_penalidade_s`, plus per-class columns and `volume_ucp` in multiclass mode) and adds `atraso_intersecoes_veic_h` ($\sum v \cdot \text{penalidade\_s} / 3600$) to `_resumo`. Worst-case performance (100% of nodes expanded on ~50,000 arcs) is benchmarked in [section 5](#intersection-expansion-performance-benchmark).
+* **Precedence per movement**: (1) explicit rule with `proibido = True` → movement omitted; (2) explicit rule with `penalidade_s` → rule penalty (`'usuario'` provenance by default); (3) node control penalty (custom `pen_<mov>_s` column → `'usuario'`; otherwise default table → `'padrao'`); (4) `0.0` s when the node was expanded solely because of a rule on another pair. When both an OSM file and a user table are provided, user rules are applied after OSM rules and take precedence.
+* **Outputs and performance**: virtual `scope = 'movimento'` arcs (movements, connector bridges, and approaches) are excluded from the link output layer (`flows_to_layer`). When at least one node is expanded, the plugin writes a Point layer **`<tabela>_movimentos`** — omitting internal arcs (`conector` and `aproximacao`) as standalone rows — with fields `no`, `de_link_id`, `para_link_id`, `de_arc_id`, `para_arc_id`, `movimento`, `controle`, `penalidade_s`, `volume`, `atraso_veic_h`, `src_penalidade_s`, plus the three approach fields (populated when the arriving leg has an approach arc, or `NULL` otherwise):
+    - **`cap_aprox`** (`double`): approach arc capacity in veh/h (or PCE/h in multiclass mode);
+    - **`atraso_aprox_s`** (`double`): flow-dependent approach delay in seconds, evaluated by the Akçelik VDF on the allocated flow on that leg (in PCE in multiclass mode);
+    - **`src_cap_aprox`** (`string`): provenance of `cap_aprox` (`'padrao'` or `'usuario'`);
+    - plus `vol_<class>` columns and `volume_ucp` in multiclass mode.
+
+    Per-movement delay (`atraso_veic_h`) and the `_resumo` total (`atraso_intersecoes_veic_h`) sum the fixed penalty and the approach delay: $\sum v \cdot (\text{penalidade\_s} + \text{atraso\_aprox\_s}) / 3600$ (taking `atraso_aprox_s = 0` when absent). Worst-case performance (100% of nodes expanded on ~50,000 arcs, in both fixed and Akçelik modes) is benchmarked in [section 5](#intersection-expansion-performance-benchmark).
 
 ### 12.2 Movement classification by angle
 
@@ -679,7 +686,28 @@ Macroscopic reference delays by control type and movement (`PENALIDADE_PADRAO_S`
 
 The first four rows are the table from architecture decision A3; `preferencial` is a plugin extension (synonym of OSM `give_way`). Values `nenhum`, `livre`, `none`, or blank do not expand the node. The point layer accepts `controle` (or `tipo`, `control`) and optional per-movement override columns (`pen_frente_s`, `pen_direita_s`, `pen_esquerda_s`, `pen_retorno_s`, or short forms `pen_<mov>` / `<mov>_s`), which override the default table with `'usuario'` provenance. Default penalties reflect macroscopic reference delays for urban intersections (HCM / Ortúzar & Willumsen) and carry `'padrao'` provenance.
 
-### 12.4 From/to rules and equivalence to OSM `type=restriction`
+### 12.4 Flow-dependent approach delay (Akçelik)
+
+When **Flow-dependent intersection delay (Akçelik approach)** (`atraso_fluxo = True`, unchecked by default) is enabled, the engine inserts one **virtual approach arc** ahead of the movement fan of each arriving leg at expanded nodes that have a control other than `sem_controle`:
+
+$$\text{incoming real arc} \longrightarrow N_{\text{aprox}} \xrightarrow[\text{Akçelik }(t_0 = 0,\; C_{\text{aprox}},\; J_{\text{aprox}},\; T = 1\text{ h})]{\text{approach arc}} N_{\text{in}} \xrightarrow[\text{fixed }(\text{penalidade\_s}/60)]{\text{movement arc}} N_{\text{out}}$$
+
+* **Sum with fixed penalty**: the flow on the approach arc is the total of all movements arriving on that link (`v_aprox`, in veh/h or PCE/h in multiclass mode). The approach delay $d_{\text{aprox}}(v_{\text{aprox}})$ is evaluated using the Akçelik function from [section 11.1](#111-formulas-and-derivatives) with $t_0 = 0$ and $T = 1.0\text{ h}$, and **adds** to each movement's fixed penalty (`penalidade_s`): the total intersection impedance for a movement is $d_{\text{aprox}}(v_{\text{aprox}}) + \text{penalidade\_s}/60$ (in minutes).
+* **Integration across all engines**: as a standard VDF arc (`funcao_atraso = 'akcelik'`), it works seamlessly with deterministic equilibrium (MSA, FW, CFW, and BFW — supplying analytical derivative $t'(v)$ to curvature $H_a$), Dial SUE, multiclass assignment, ODME, and skims. Under AoN ($t_0 = 0$), only fixed penalties affect free-flow routing. When disabled (`atraso_fluxo = False`), no approach arc is created and outputs are identical to fixed-penalty mode.
+* **Defaults by control type** (`CAPACIDADE_APROX_PADRAO_VPH` and `AKCELIK_J_APROX_PADRAO`, macroscopic reference values following Akçelik 1991 / HCM):
+
+| Control (`controle`) | Default capacity `cap_aprox` (veh/h) | Default $J$ (`j_aprox`) | Macroscopic reference |
+|---|---:|---:|---|
+| `semaforo` (signal) | 900 | 0.8 | Saturation flow of 1,800 veh/h with $g/C = 0.5$ |
+| `pare` (stop) | 450 | 0.8 | Stop control |
+| `preferencial` (yield) | 700 | 0.4 | Give way / yield control |
+| `rotatoria` (roundabout) | 1,200 | 0.4 | Roundabout entry |
+| `sem_controle` (no device) | — | — | No approach arc (fixed penalties only) |
+
+* **Per-intersection overrides and provenance**: the control point layer accepts optional columns `cap_aprox` (alias `capacidade_aprox`, finite $> 0$, in veh/h or PCE/h in multiclass) and `j_aprox` (alias `akcelik_j`, finite $\ge 0$). Supplied values override the defaults above with `'usuario'` provenance (otherwise `'padrao'`); invalid values emit a log warning and fall back to the control's default.
+* **Macroscopic nature**: this is a strategic-planning approximation per arriving leg, **not** an operational HCM analysis (no signal cycle timing, phasing, explicit effective green, or opposing-flow conflict).
+
+### 12.5 From/to rules (user table)
 
 The turn-rules table specifies directed **`de` → `para`** pairs on network identifiers (`link_id` or `arc_id`):
 
@@ -688,18 +716,29 @@ The turn-rules table specifies directed **`de` → `para`** pairs on network ide
 * **Optional fields**: `no` (`node`) to restrict the rule to a specific intersection node, and `origem` (`proveniencia`, `fonte`, `source`; default `'usuario'`).
 * **Network matching**: when referenced by `link_id`, the plugin finds all `(arc_in, arc_out)` pairs sharing a common node (`arc_in.to_node == arc_out.from_node`). For U-turn rules on the same link (`de == para`), only opposite directions of the same link are matched (avoiding blocking straight continuation across a connector-split link). Invalid rules, rules without a common node, or duplicates emit warnings in the log (on duplicates, the last definition wins).
 
-This tabular **`de`/`para` (+ optional `no`)** format maps directly to OpenStreetMap **`type=restriction`** relations (`from`, `via`, `to`):
+To load OpenStreetMap turn prohibitions directly without manually converting them into this table, see [section 12.6](#126-importing-osm-typerestriction-relations). When both sources are supplied together, rules from this user table take precedence over imported OSM restrictions.
 
-* Negative restrictions (`no_left_turn`, `no_right_turn`, `no_u_turn`, `no_straight_on`) map 1-to-1 to a row with `de_link = from`, `para_link = to`, `proibido = True` (and optionally `no = via`).
-* Exclusive restrictions (`only_straight_on`, `only_left_turn`, `only_right_turn`) correspond to prohibiting (`proibido = True`) every outgoing `para_link` **other than** the allowed movement from that `from` link at the intersection.
-* The plugin reads the **ready tabular layer** (`de_link`/`para_link`); extracting raw `.osm`/Overpass relations into that table is done beforehand outside the plugin.
+### 12.6 Importing OSM `type=restriction` relations
 
-### 12.5 What was left for later
+The [`traffic/restricoes_osm.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/restricoes_osm.py) module (`ler_arquivo` and `regras_de_restricoes`) reads OpenStreetMap **`type=restriction`** relations and converts them into prohibition rules (`proibido = True`, `origem = 'osm'`) for `movimentos.expandir`:
 
-* **Flow-dependent delay and signal timing**: turn penalties are fixed (`bpr_alpha = 0`), with no dependence on conflicting volumes, green-to-cycle ratio ($g/C$), phasing, or queue spillback (HCM Ch. 19–22).
-* **Per-movement capacity and opposing-flow conflict**: movements do not have their own VDF or dynamic left-turn delay from opposing traffic.
-* **Direct import of raw OSM relations**: there is no native parser yet for raw `type=restriction` relations (XML/Overpass, automatic `only_*` expansion) or automatic extraction of `highway=traffic_signals`.
-* **Multi-arc restrictions (`via` as a way)**: only single-node restrictions (`de_arc -> para_arc`) are modelled; bans whose `via` member is an intermediate link cannot be expressed in a single row.
+* **Supported formats**: **OSM XML** (`.osm` / `.xml`, root `<osm>`) and **Overpass JSON** (`.json`, object containing `elements`, including `out geom;` exports with inline member coordinates/geometry). The format is auto-detected from file content.
+* **Tags and accepted types**: reads relations with `type = restriction` or `type = restriction:motorcar`, using the `restriction` tag first and falling back to `restriction:motorcar` when it is absent. Modal-only relations for other modes (e.g. only `restriction:bicycle`) are silently ignored. All 8 single-node types are supported:
+    - **Negative restrictions** (`no_left_turn`, `no_right_turn`, `no_straight_on`, `no_u_turn`): emit **1 prohibition rule** for `arc_in -> arc_out`.
+    - **Exclusive restrictions** (`only_left_turn`, `only_right_turn`, `only_straight_on`, `only_u_turn`): automatically expand into rules **prohibiting every other real outgoing arc** at that node from `arc_in` (other than the allowed `arc_out` and `arc_in` itself).
+* **`except` tag**: the assignment engine does not model per-class turn bans, so `except` is **ignored** for other modes/classes (e.g. `bicycle`, `psv`, `bus`, or `hgv`, keeping the turn prohibited for road traffic); only when a generic `restriction` explicitly lists `motorcar` or `motor_vehicle` in `except` is the relation skipped as inapplicable to cars.
+* **Geometric matching to the network**: in the panel, OSM coordinates (`EPSG:4326`) are reprojected to the network's metric working CRS. `regras_de_restricoes` then (1) snaps `via` to the closest real network node within **`15 m`** (`TOL_VIA_PADRAO_M`), and (2) picks the real arriving and departing arcs at that node whose tangent vectors best match `from` and `to` within **`45°`** (`TOL_ANG_PADRAO_GRAUS`).
+* **Log warnings**: relations are skipped with an explicit warning when `via` is a `way` (multi-arc restriction, unsupported), when a required member (`from`/`via`/`to`) is missing from the relation or the file, when multiple `from`/`via`/`to` members exist, when `via` is not an extremity of `from` or `to`, when the restriction type is unknown, when reprojection fails, when `via` lies beyond `15 m` of any network node, or when `from`/`to` have degenerate geometry or no matching arc within `45°`.
+* **User-rule precedence**: OSM rules are placed **before** the user's *Prohibited/penalized turns* table, so **user rules always take precedence** on any conflicting `(no, arc_in, arc_out)` pair (allowing, for instance, overriding an OSM ban with a custom penalty or lifting it).
+* **GISBR limitation**: the **GISBR plugin does not yet provide OSM `type=restriction` relations** (it supplies only road geometries and attributes). To use OSM turn restrictions, export an `.osm`/`.xml` extract or Overpass `.json` query for the study area and choose that file in the panel.
+
+### 12.7 What was left for later
+
+* **Signal timing and operational HCM (Chapters 19–22)**: approach delay (section 12.4) is optional and macroscopic; cycle lengths, phasing, green-wave progression, explicit effective green ($g/C$), and queue spillback remain out of scope.
+* **Per-movement capacity and opposing-flow conflict**: the approach arc aggregates total arriving leg volume, without per-movement VDFs or dynamic left-turn delay from opposing traffic.
+* **Multi-arc restrictions (`via` as a way)**: only single-node restrictions (`de_arc -> para_arc`) are modelled; OSM relations with a `via` way are ignored with a warning.
+* **Per-class exceptions and time-conditional bans**: OSM restrictions apply uniformly across all vehicle classes (no mode-specific `except` for buses/trucks and no time-of-day restrictions).
+* **Automatic extraction via GISBR**: there is no automatic extraction of `highway=traffic_signals`/`stop`/`give_way` and GISBR does not yet supply `type=restriction` relations.
 * **Left-hand traffic**: the default penalty table assumes right-hand traffic (left turns penalized more heavily than right turns).
 
 ---

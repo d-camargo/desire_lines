@@ -1204,22 +1204,71 @@ def _resolver_classes_fluxo(stats, classes):
     return True, fluxos_classe, classes_nomes, _campos_classes(classes_nomes)
 
 
-def _movimentos_publicaveis(arcs):
-    """Pares ``(idx, arc)`` de movimentos reais em interseções expandidas (A3).
+_MOVIMENTOS_INTERNOS = (CONNECTOR_LINK_ID, 'aproximacao')
 
-    Seleciona arcos com ``scope == MOVIMENTO_SCOPE`` e ignora pontes internas
-    de conector (``params['movimento'] == CONNECTOR_LINK_ID``). Preserva o
-    índice original em ``arcs`` para indexação em ``fluxos``.
+
+def _movimentos_publicaveis(arcs):
+    """Pares ``(idx, arc)`` de movimentos reais em interseções expandidas (A3, A10.5).
+
+    Seleciona arcos com ``scope == MOVIMENTO_SCOPE`` e ignora arcos internos
+    (pontes de conector ``params['movimento'] == CONNECTOR_LINK_ID`` e arcos de
+    aproximação ``params['movimento'] == 'aproximacao'``). Preserva o índice
+    original em ``arcs`` para indexação em ``fluxos``.
     """
     movs = []
     for idx, arc in enumerate(arcs or []):
         if getattr(arc, 'scope', None) != MOVIMENTO_SCOPE:
             continue
         params = getattr(arc, 'params', None) or {}
-        if params.get('movimento') == CONNECTOR_LINK_ID:
+        if params.get('movimento') in _MOVIMENTOS_INTERNOS:
             continue
         movs.append((idx, arc))
     return movs
+
+
+def _aproximacoes_por_chave(arcs, fluxos):
+    """Mapeia ``(no, de_arc_id) -> (cap_aprox, atraso_aprox_s, src_cap_aprox)`` (A10.5).
+
+    Localiza arcos virtuais ``scope == MOVIMENTO_SCOPE`` com
+    ``params['movimento'] == 'aproximacao'``, avalia o atraso dependente do
+    fluxo em segundos pela VDF do arco (tipicamente Akçelik) usando o fluxo
+    total em ``fluxos`` (em UCP no modo multiclasse, seguindo a convenção de
+    :func:`flows_to_layer`) e extrai capacidade e proveniência.
+    """
+    aprox = {}
+    for idx, arc in enumerate(arcs or []):
+        if getattr(arc, 'scope', None) != MOVIMENTO_SCOPE:
+            continue
+        params = getattr(arc, 'params', None) or {}
+        if params.get('movimento') != 'aproximacao':
+            continue
+        no = params.get('no')
+        de_arc_id = params.get('de_arc_id')
+        if no is None or de_arc_id is None:
+            continue
+
+        cap_val = float(arc.capacity) if arc.capacity is not None else None
+        cap_num = cap_val if cap_val is not None else 0.0
+        v_ucp = _valor_fluxo(fluxos, arc, idx)
+        t0_min = float(arc.t0) if arc.t0 is not None else 0.0
+        if v_ucp > 0.0 and cap_num > 0.0:
+            spec = vdf.especificacoes([arc])[0]
+            t_min = vdf.tempo(spec, t0_min, v_ucp, cap_num)
+            atraso_s = max(0.0, float(t_min) - t0_min) * 60.0
+        else:
+            atraso_s = 0.0
+
+        sources = getattr(arc, 'sources', None) or {}
+        src_raw = sources.get('capacidade')
+        if src_raw is None:
+            src_raw = sources.get('cap_aprox')
+        src_cap = (
+            str(src_raw)
+            if src_raw is not None and src_raw != NULL and src_raw != ''
+            else 'padrao'
+        )
+        aprox[(no, de_arc_id)] = (cap_val, atraso_s, src_cap)
+    return aprox
 
 
 def _penalidade_movimento_s(arc):
@@ -1233,17 +1282,22 @@ def _penalidade_movimento_s(arc):
 
 
 def atraso_intersecoes_veic_h(arcs, fluxos, stats=None, classes=None):
-    """Calcula o atraso total nas interseções expandidas em veíc·h (A3).
+    """Calcula o atraso total nas interseções expandidas em veíc·h (A3, A10.5).
 
-    Soma ``volume * (penalidade_s / 3600)`` sobre todos os arcos virtuais de
-    movimento (``scope == MOVIMENTO_SCOPE``, ignorando pontes internas de
-    conector). No modo multiclasse (``stats['fluxos_classe']``), ``volume`` é a
-    soma dos fluxos por classe em veículos, preservando a consistência com
-    ``veic_h`` e ``atraso_veic_h`` dos indicadores por link.
+    Soma ``volume * ((penalidade_s + atraso_aprox_s) / 3600)`` sobre todos os
+    movimentos publicáveis (``scope == MOVIMENTO_SCOPE``, ignorando pontes de
+    conector e arcos de aproximação). Quando existe arco de aproximação
+    correspondente ao ``(no, de_arc_id)`` do movimento, ``atraso_aprox_s`` é o
+    atraso dependente do fluxo em segundos calculado pela VDF do arco de
+    aproximação sobre ``fluxos`` (em UCP no modo multiclasse, mesma convenção
+    dos links em :func:`flows_to_layer`); caso contrário é ``0.0``. No modo
+    multiclasse (``stats['fluxos_classe']``), ``volume`` é a soma dos fluxos
+    por classe em veículos, preservando a consistência com ``veic_h`` e
+    ``atraso_veic_h`` dos indicadores por link.
 
     Args:
-        arcs (list): Lista de arcos da rede (incluindo movimentos).
-        fluxos (list | dict): Fluxos alocados por arco.
+        arcs (list): Lista de arcos da rede (incluindo movimentos e aproximações).
+        fluxos (list | dict): Fluxos alocados por arco (em UCP no multiclasse).
         stats (dict | None): Estatísticas da alocação (opcional).
         classes (iterable | None): Classes de demanda (opcional).
 
@@ -1253,6 +1307,7 @@ def atraso_intersecoes_veic_h(arcs, fluxos, stats=None, classes=None):
     multi, fluxos_classe, classes_nomes, _campos = _resolver_classes_fluxo(
         stats, classes
     )
+    aprox_map = _aproximacoes_por_chave(arcs, fluxos)
     total = 0.0
     for idx, arc in _movimentos_publicaveis(arcs):
         if multi:
@@ -1260,7 +1315,10 @@ def atraso_intersecoes_veic_h(arcs, fluxos, stats=None, classes=None):
         else:
             v = _valor_fluxo(fluxos, arc, idx)
         pen_s = _penalidade_movimento_s(arc)
-        total += v * (pen_s / 3600.0)
+        params = getattr(arc, 'params', None) or {}
+        aprox_info = aprox_map.get((params.get('no'), params.get('de_arc_id')))
+        atraso_aprox_s = aprox_info[1] if aprox_info is not None else 0.0
+        total += v * ((pen_s + atraso_aprox_s) / 3600.0)
     return total
 
 
@@ -1272,23 +1330,32 @@ def movimentos_to_layer(
     layer_name='movimentos',
     classes=None,
 ):
-    """Materializa os movimentos em interseções expandidas numa camada Point (A3).
+    """Materializa os movimentos em interseções expandidas numa camada Point (A3, A10.5).
 
-    Filtra ``scope == MOVIMENTO_SCOPE`` (omitindo pontes internas de conector
-    ``movimento == 'conector'``), preservando o índice original em ``arcs``
-    para consultar ``fluxos`` e ``stats['fluxos_classe']``.
+    Filtra ``scope == MOVIMENTO_SCOPE`` omitindo arcos internos (pontes de
+    conector ``movimento == 'conector'`` e arcos de aproximação
+    ``movimento == 'aproximacao'``), preservando o índice original em ``arcs``
+    para consultar ``fluxos`` e ``stats['fluxos_classe']``. Cada movimento é
+    casado ao arco de aproximação do seu ``de_arc_id`` no mesmo ``no`` (se
+    houver).
 
     Campos: ``no`` (string), ``de_link_id`` e ``para_link_id`` (``int64``
     quando todos os identificadores são inteiros, senão ``string``),
     ``de_arc_id`` (string), ``para_arc_id`` (string), ``movimento`` (string),
     ``controle`` (string; ``NULL`` quando sem controle), ``penalidade_s``
     (double), ``volume`` (double; veículos), ``atraso_veic_h`` (double;
-    ``volume * penalidade_s / 3600``) e ``src_penalidade_s`` (string). No modo
-    multiclasse adiciona ``vol_<slug>`` por classe e ``volume_ucp``.
+    ``volume * (penalidade_s + atraso_aprox_s) / 3600``, tomando
+    ``atraso_aprox_s = 0`` quando ausente), ``src_penalidade_s`` (string),
+    ``cap_aprox`` (double; capacidade da aproximação em veíc/h ou UCP/h,
+    ``NULL`` sem arco de aproximação), ``atraso_aprox_s`` (double; atraso
+    dependente do fluxo em segundos calculado pela VDF da aproximação usando
+    ``fluxos``/UCP, ``NULL`` sem arco de aproximação) e ``src_cap_aprox``
+    (string; proveniência de ``cap_aprox``, ``NULL`` sem arco de aproximação).
+    No modo multiclasse adiciona ``vol_<slug>`` por classe e ``volume_ucp``.
 
     Args:
-        arcs (list): Lista de arcos da rede (incluindo movimentos).
-        fluxos (list | dict): Fluxos alocados por arco.
+        arcs (list): Lista de arcos da rede (incluindo movimentos e aproximações).
+        fluxos (list | dict): Fluxos alocados por arco (em UCP no multiclasse).
         stats (dict | None): Estatísticas da alocação (opcional).
         crs (QgsCoordinateReferenceSystem | str | None): Sistema de referência.
         layer_name (str): Nome da camada (ex.: ``'<tabela>_movimentos'``;
@@ -1306,6 +1373,7 @@ def movimentos_to_layer(
     provider = layer.dataProvider()
 
     movs = _movimentos_publicaveis(arcs)
+    aprox_map = _aproximacoes_por_chave(arcs, fluxos)
     link_ids_mov = [
         val
         for _idx, arc in movs
@@ -1333,6 +1401,9 @@ def movimentos_to_layer(
         _create_field('volume', 'double'),
         _create_field('atraso_veic_h', 'double'),
         _create_field('src_penalidade_s', 'string'),
+        _create_field('cap_aprox', 'double'),
+        _create_field('atraso_aprox_s', 'double'),
+        _create_field('src_cap_aprox', 'string'),
     ]
     if multi:
         for campo in campos_classe:
@@ -1362,7 +1433,12 @@ def movimentos_to_layer(
             v = v_raw
 
         pen_s = _penalidade_movimento_s(arc)
-        atraso_vh = v * (pen_s / 3600.0)
+        aprox_info = aprox_map.get((params.get('no'), params.get('de_arc_id')))
+        if aprox_info is not None:
+            cap_aprox, atraso_aprox_s, src_cap_aprox = aprox_info
+        else:
+            cap_aprox, atraso_aprox_s, src_cap_aprox = None, None, None
+        atraso_vh = v * ((pen_s + (atraso_aprox_s or 0.0)) / 3600.0)
 
         no_raw = params.get('no')
         pt_raw = no_raw
@@ -1398,6 +1474,9 @@ def movimentos_to_layer(
             v,
             atraso_vh,
             str(sources.get('penalidade_s', 'padrao')),
+            cap_aprox,
+            atraso_aprox_s,
+            src_cap_aprox,
         ]
         if multi:
             attrs.extend(vols_classe)

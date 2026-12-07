@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 # coding=utf-8
-"""Benchmark da expansão seletiva de interseções (`traffic/movimentos.py`, A3).
+"""Benchmark da expansão seletiva de interseções (`traffic/movimentos.py`, A3/A10).
 
 Gera uma grade bidirecional sintética no tamanho documentado em `metodos.md` §5
 (~50 mil arcos direcionados; padrão 112x112 nós = 49.728 arcos reais), aplica
-controle `semaforo` a **todos** os nós da grade (pior caso da expansão) e mede:
+controle `semaforo` a **todos** os nós da grade (pior caso da expansão) nos dois
+modos — penalidade fixa (`atraso_fluxo=False`) e com aproximações Akçelik
+(`atraso_fluxo=True`) — e mede:
 
-- o tempo de `movimentos.expandir` e a contagem de arcos/nós antes e depois;
-- o tempo de `build_graph` antes e depois;
+- o tempo de `movimentos.expandir` e a contagem de arcos/nós nos três cenários;
+- o tempo de `build_graph` nos três cenários;
 - o tempo de **uma iteração completa** de BFW (iteração 4, direção `'bfw'`, com
   VDF + AoN + derivada + coeficientes BFW + busca linear) e de SUE (iteração 2,
-  com VDF + Dial + atualização MSA, `theta = 1,0`) na rede expandida contra a
-  rede sem expansão.
+  com VDF + Dial + atualização MSA, `theta = 1,0`) na rede expandida (penalidade
+  fixa e com aproximações Akçelik) contra a rede sem expansão.
 
-Imprime os dados da máquina, a data e tabelas Markdown para registro em
+Imprime os dados da máquina, a data e tabela Markdown para registro em
 `docs/referencia/metodos.md` §5.
 
 Uso (da raiz do repo, com o Python do QGIS):
@@ -193,7 +195,7 @@ def _memoria_gb():
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Benchmark da expansão de interseções (A3).')
+    parser = argparse.ArgumentParser(description='Benchmark da expansão de interseções (A3/A10).')
     parser.add_argument('--lado', type=int, default=LADO_PADRAO,
                         help='Número de nós por lado da grade (padrão: 112 -> 49.728 arcos reais).')
     parser.add_argument('--zonas-lado', type=int, default=ZONAS_LADO_PADRAO,
@@ -215,7 +217,23 @@ def main():
     if avisos:
         raise RuntimeError(f"Avisos inesperados em expandir: {avisos[:3]}")
 
+    t0 = time.perf_counter()
+    arcs_akc, avisos_akc = expandir(arcs_base, controles=controles, atraso_fluxo=True)
+    t_expandir_akc = time.perf_counter() - t0
+    if avisos_akc:
+        raise RuntimeError(
+            f"Avisos inesperados em expandir (atraso_fluxo=True): {avisos_akc[:3]}"
+        )
+
     n_movs = sum(1 for a in arcs_exp if a.scope == MOVIMENTO_SCOPE)
+    n_aprox_akc = sum(
+        1 for a in arcs_akc
+        if a.scope == MOVIMENTO_SCOPE and a.params.get('movimento') == 'aproximacao'
+    )
+    n_movs_akc = sum(
+        1 for a in arcs_akc
+        if a.scope == MOVIMENTO_SCOPE and a.params.get('movimento') != 'aproximacao'
+    )
 
     t0 = time.perf_counter()
     g_base = build_graph(arcs_base)
@@ -225,15 +243,23 @@ def main():
     g_exp = build_graph(arcs_exp)
     t_grafo_exp = time.perf_counter() - t0
 
+    t0 = time.perf_counter()
+    g_akc = build_graph(arcs_akc)
+    t_grafo_akc = time.perf_counter() - t0
+
     # BFW: iteração 4 executa a direção biconjugada ('bfw');
     # SUE: iteração 2 executa uma iteração completa (VDF + Dial + MSA).
     bfw_base = medir_iteracao(g_base, arcs_base, od_pairs, zone_node, 'bfw', max_iter=4)
     bfw_exp = medir_iteracao(g_exp, arcs_exp, od_pairs, zone_node, 'bfw', max_iter=4)
+    bfw_akc = medir_iteracao(g_akc, arcs_akc, od_pairs, zone_node, 'bfw', max_iter=4)
     sue_base = medir_iteracao(
         g_base, arcs_base, od_pairs, zone_node, 'sue', max_iter=2, theta=args.theta,
     )
     sue_exp = medir_iteracao(
         g_exp, arcs_exp, od_pairs, zone_node, 'sue', max_iter=2, theta=args.theta,
+    )
+    sue_akc = medir_iteracao(
+        g_akc, arcs_akc, od_pairs, zone_node, 'sue', max_iter=2, theta=args.theta,
     )
 
     hoje = datetime.date.today().isoformat()
@@ -251,40 +277,55 @@ def main():
         f'{n_reais} arcos reais, {len(zone_node)} zonas ({n_conn} conectores, {len(od_pairs)} pares OD)'
     )
     print()
-    print('| Grandeza | Sem expansão | Com expansão (`semaforo` em 100% dos nós) | Fator |')
-    print('|---|---|---|---|')
     print(
-        f'| Arcos totais (reais + conectores + movimentos) '
-        f'| {len(arcs_base)} ({n_reais} + {n_conn} + 0) '
-        f'| {len(arcs_exp)} ({n_reais} + {n_conn} + {n_movs}) '
-        f'| {len(arcs_exp) / len(arcs_base):.2f}x |'
+        '| Grandeza | Sem expansão | Com expansão (`semaforo` em 100% dos nós) '
+        '| Com expansão + aproximações Akçelik | Fator vs. base (fixa / Akçelik) |'
+    )
+    print('|---|---|---|---|---|')
+    print(
+        f'| Arcos totais (reais + conectores + movimentos + aproximações) '
+        f'| {len(arcs_base)} ({n_reais} + {n_conn} + 0 + 0) '
+        f'| {len(arcs_exp)} ({n_reais} + {n_conn} + {n_movs} + 0) '
+        f'| {len(arcs_akc)} ({n_reais} + {n_conn} + {n_movs_akc} + {n_aprox_akc}) '
+        f'| {len(arcs_exp) / len(arcs_base):.2f}x / {len(arcs_akc) / len(arcs_base):.2f}x |'
     )
     print(
         f'| Nós no grafo | {len(g_base.adjacency)} | {len(g_exp.adjacency)} '
-        f'| {len(g_exp.adjacency) / len(g_base.adjacency):.2f}x |'
-    )
-    print(f'| `movimentos.expandir` | — | {t_expandir:.2f} s | — |')
-    print(
-        f'| `build_graph` | {t_grafo_base:.2f} s | {t_grafo_exp:.2f} s '
-        f'| {t_grafo_exp / t_grafo_base:.2f}x |'
+        f'| {len(g_akc.adjacency)} '
+        f'| {len(g_exp.adjacency) / len(g_base.adjacency):.2f}x / '
+        f'{len(g_akc.adjacency) / len(g_base.adjacency):.2f}x |'
     )
     print(
-        f'| 1 iteração BFW (it. 4, dir. `{bfw_base["direcao"]}`/`{bfw_exp["direcao"]}`) '
+        f'| `movimentos.expandir` | — | {t_expandir:.2f} s | {t_expandir_akc:.2f} s '
+        f'| — ({t_expandir_akc / t_expandir:.2f}x vs. fixa) |'
+    )
+    print(
+        f'| `build_graph` | {t_grafo_base:.2f} s | {t_grafo_exp:.2f} s | {t_grafo_akc:.2f} s '
+        f'| {t_grafo_exp / t_grafo_base:.2f}x / {t_grafo_akc / t_grafo_base:.2f}x |'
+    )
+    print(
+        f'| 1 iteração BFW (it. 4, dir. `{bfw_base["direcao"]}`/`{bfw_exp["direcao"]}`/`{bfw_akc["direcao"]}`) '
         f'| {bfw_base["tempo_iter_s"]:.2f} s | {bfw_exp["tempo_iter_s"]:.2f} s '
-        f'| {bfw_exp["tempo_iter_s"] / bfw_base["tempo_iter_s"]:.2f}x |'
+        f'| {bfw_akc["tempo_iter_s"]:.2f} s '
+        f'| {bfw_exp["tempo_iter_s"] / bfw_base["tempo_iter_s"]:.2f}x / '
+        f'{bfw_akc["tempo_iter_s"] / bfw_base["tempo_iter_s"]:.2f}x |'
     )
     print(
         f'| 1 iteração SUE (it. 2, theta={args.theta:g}) '
         f'| {sue_base["tempo_iter_s"]:.2f} s | {sue_exp["tempo_iter_s"]:.2f} s '
-        f'| {sue_exp["tempo_iter_s"] / sue_base["tempo_iter_s"]:.2f}x |'
+        f'| {sue_akc["tempo_iter_s"]:.2f} s '
+        f'| {sue_exp["tempo_iter_s"] / sue_base["tempo_iter_s"]:.2f}x / '
+        f'{sue_akc["tempo_iter_s"] / sue_base["tempo_iter_s"]:.2f}x |'
     )
     print()
     print(
         'Tempos por iteração (s) — '
         f'BFW base: {[round(t, 3) for t in bfw_base["tempos_s"]]}, '
         f'BFW exp: {[round(t, 3) for t in bfw_exp["tempos_s"]]}, '
+        f'BFW akc: {[round(t, 3) for t in bfw_akc["tempos_s"]]}, '
         f'SUE base: {[round(t, 3) for t in sue_base["tempos_s"]]}, '
-        f'SUE exp: {[round(t, 3) for t in sue_exp["tempos_s"]]}'
+        f'SUE exp: {[round(t, 3) for t in sue_exp["tempos_s"]]}, '
+        f'SUE akc: {[round(t, 3) for t in sue_akc["tempos_s"]]}'
     )
 
 

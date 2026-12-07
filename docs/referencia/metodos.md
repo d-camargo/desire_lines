@@ -211,7 +211,7 @@ Para redes urbanas (como malhas extraídas do OpenStreetMap ou cadastros municip
 1. **Capacidade e velocidade livre por classe funcional urbana** ([seção 13](#13-capacidade-por-classe-funcional-urbana)): quando o arco possui `classe_funcional` reconhecida na hierarquia OSM (`motorway` a `service`, incluindo `*_link`), a capacidade padrão é calculada por $C_{\text{faixa}} \times \text{lanes}$ (em vez do HCM rodoviário) e o arco recebe `escopo = 'urbano'`. Valores da tabela entram sempre com proveniência `padrao` e cedem lugar a `capacidade`, `lanes` ou `vel_livre` informados na camada, no complemento ou pelo usuário.
 2. **Funções de atraso para redes urbanas e saturadas** ([seção 11](#11-funcoes-de-atraso-vdf)): além da BPR, cada arco pode usar a função **cônica** (Spiess, 1990) ou a função de **Akçelik** (1991, com atraso aditivo dependente do período de análise $T$).
 3. **Alocação estocástica — SUE logit de Dial** ([seção 1.5](#15-equilibrio-estocastico-do-usuario-sue-logit-de-dial)): distribui fluxos entre rotas eficientes concorrentes em malhas densas.
-4. **Conversões e controle de interseções** ([seção 12](#12-conversoes-e-intersecoes)): expansão seletiva de nós com proibições de conversão (`de_link` → `para_link`) e penalidades fixas por tipo de controle (`semaforo`, `pare`, `rotatoria`, `preferencial`), publicando volumes e atrasos por movimento em `<tabela>_movimentos`.
+4. **Conversões e controle de interseções** ([seção 12](#12-conversoes-e-intersecoes)): expansão seletiva de nós com proibições de conversão (`de_link` → `para_link` ou importação direta de `type=restriction` do OSM), penalidades fixas por tipo de controle (`semaforo`, `pare`, `rotatoria`, `preferencial`) e atraso dependente do fluxo opcional e macroscópico por aproximação (Akçelik), publicando volumes e atrasos por movimento em `<tabela>_movimentos`.
 
 ### 4.3 Travessias Urbanas em Malhas Rodoviárias (Decisão D11)
 
@@ -220,13 +220,13 @@ Em trechos de travessia urbana integrados a uma malha rodoviária (ex.: SNV/DNIT
 1. **Conectividade mantida**: o plugin **não remove** as travessias urbanas do grafo, preservando a integridade dos caminhos mínimos.
 2. **Marcação de escopo**: cada arco urbano recebe `escopo = 'urbano'` (enquanto os demais recebem `escopo = 'rodoviario'`).
 3. **Alerta no log**: ao finalizar o cálculo de capacidade e a alocação, o log reporta explicitamente a quantidade de trechos urbanos processados.
-4. **Tratamento pelo analista**: o analista pode filtrar por `escopo` em relatórios, ou enriquecer esses trechos com `classe_funcional` (seção 13), `capacidade` medida ou camada de controles de interseção (seção 12).
+4. **Tratamento pelo analista**: o analista pode filtrar por `escopo` em relatórios, ou enriquecer esses trechos com `classe_funcional` (seção 13), `capacidade` medida ou camada de controles de interseção — com penalidades fixas e, opcionalmente, atraso de interseção macroscópico dependente do fluxo por aproximação Akçelik ([seção 12](#12-conversoes-e-intersecoes)).
 
 ### 4.4 Fora de Escopo
 
 Mesmo com a extensão urbana macroscópica, continuam **explicitamente fora de escopo**:
 
-* **HCM urbano operacional / analítico (Capítulos 16 a 22)**: programação semafórica (tempos de ciclo, verde efetivo $g/C$, faseamento, coordenação de onda verde), atraso dependente de fluxo em interseções semaforizadas ou não semaforizadas, capacidade analítica de rotatórias, rampas de acesso e trechos de *weaving*.
+* **HCM urbano operacional / analítico (Capítulos 16 a 22)**: programação semafórica (tempos de ciclo, verde efetivo $g/C$, faseamento, coordenação de onda verde), capacidade analítica por movimento ou conflito com fluxo oposto em interseções semaforizadas ou não semaforizadas, capacidade analítica de rotatórias, rampas de acesso e trechos de *weaving*. O **atraso dependente do fluxo em interseções** disponível na [seção 12](#12-conversoes-e-intersecoes) é **opcional e macroscópico** (um arco Akçelik por aproximação), não uma análise operacional do HCM.
 * **Dinâmica de filas e alocação dinâmica (DTA)**: formação temporal de filas, propagação de bloqueio entre cruzamentos a montante (*queue spillback*) e perfis de demanda sub-horários.
 * **Transporte coletivo e divisão modal**: o modelo é exclusivamente viário (sem linhas de ônibus/trilhos, frequência, transbordo ou escolha modal).
 * **Microssimulação veicular**: comportamento individual de motoristas, mudança de faixa e conflitos com pedestres ou ciclistas.
@@ -247,21 +247,21 @@ Para contornar as limitações de desempenho do motor de redes C++ nativo do QGI
 
 ### Desempenho da expansão de interseções (benchmark)
 
-Medido por `scripts/bench_movimentos.py` sobre uma grade bidirecional sintética de **112×112 nós** (12.544 interseções, 49.728 arcos reais direcionados — tamanho do envelope de ~50.000 arcos), com 16 zonas (32 conectores, 240 pares OD com demanda de 200 veíc/h por par) e controle `semaforo` aplicado a **todos os nós** (pior caso da expansão seletiva).
+Medido por `scripts/bench_movimentos.py` sobre uma grade bidirecional sintética de **112×112 nós** (12.544 interseções, 49.728 arcos reais direcionados — tamanho do envelope de ~50.000 arcos), com 16 zonas (32 conectores, 240 pares OD com demanda de 200 veíc/h por par) e controle `semaforo` aplicado a **todos os nós** (pior caso da expansão seletiva), nos dois modos: apenas penalidades fixas (`atraso_fluxo=False`) e com aproximações Akçelik dependentes do fluxo (`atraso_fluxo=True`).
 
-* **Data da medição**: 2026-12-06.
+* **Data da medição**: 2026-12-07.
 * **Máquina**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7,8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3.
 
-| Grandeza | Sem expansão | Com expansão (`semaforo` em 100% dos nós) | Fator |
-|---|---|---|---|
-| Arcos totais (reais + conectores + movimentos) | 49.760 (49.728 + 32 + 0) | 247.464 (49.728 + 32 + 197.704) | 4,97× |
-| Nós no grafo | 12.560 | 99.504 | 7,92× |
-| `movimentos.expandir` | — | 2,81 s | — |
-| `build_graph` | 0,04 s | 0,57 s | 13,96× |
-| 1 iteração BFW (it. 4, direção `bfw`) | 1,15 s | 8,35 s | 7,27× |
-| 1 iteração SUE (it. 2, $\theta = 1{,}0$) | 2,43 s | 20,13 s | 8,28× |
+| Grandeza | Sem expansão | Com expansão (`semaforo` em 100% dos nós) | Com expansão + aproximações Akçelik | Fator vs. base (fixa / Akçelik) |
+|---|---|---|---|---|
+| Arcos totais (reais + conectores + movimentos + aproximações) | 49.760 (49.728 + 32 + 0 + 0) | 247.464 (49.728 + 32 + 197.704 + 0) | 297.192 (49.728 + 32 + 197.704 + 49.728) | 4,97× / 5,97× |
+| Nós no grafo | 12.560 | 99.504 | 149.232 | 7,92× / 11,88× |
+| `movimentos.expandir` | — | 1,93 s | 2,29 s | — (1,19× vs. fixa) |
+| `build_graph` | 0,04 s | 0,63 s | 0,40 s | 16,61× / 10,59× |
+| 1 iteração BFW (it. 4, direção `bfw`) | 1,16 s | 8,57 s | 12,76 s | 7,38× / 10,97× |
+| 1 iteração SUE (it. 2, $\theta = 1{,}0$) | 2,59 s | 18,33 s | 26,47 s | 7,07× / 10,20× |
 
-Expandir 100% dos nós de uma grade de 4 ramos multiplica o número de arcos por ~5× e o de nós por ~8×, elevando o custo por iteração em ~7× no BFW e ~8× no SUE (enquanto `expandir` em si leva ~2,8 s). Na prática, a expansão é **seletiva**: apenas os nós com controle ou regra explícita são divididos, mantendo o custo proporcional à fração de interseções modeladas.
+Expandir 100% dos nós de uma grade de 4 ramos multiplica o número de arcos por ~5× (~6× com aproximações Akçelik) e o de nós por ~8× (~12× com aproximações Akçelik), elevando o custo por iteração em ~7× no BFW e no SUE com penalidade fixa — e ~10–11× com aproximações Akçelik (enquanto `expandir` leva ~1,9–2,3 s). Na prática, a expansão é **seletiva**: apenas os nós com controle ou regra explícita são divididos, mantendo o custo proporcional à fração de interseções modeladas.
 
 ---
 
@@ -638,19 +638,26 @@ O identificador da função é lido de `funcao_atraso`, `vdf` ou `funcao_vdf` (o
 
 ## 12. Conversões e interseções
 
-A modelagem de proibições de conversão e penalidades de movimento em interseções é implementada em [`traffic/movimentos.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/movimentos.py) (`expandir`), em Python puro, e integrada ao painel via duas camadas opcionais na aba *Alocação*: **Controle de interseção** (pontos com campo `controle`) e **Conversões proibidas/penalizadas** (tabela ou camada com `de_link` e `para_link`).
+A modelagem de proibições de conversão, penalidades fixas de movimento e atraso macroscópico dependente do fluxo em interseções é implementada em [`traffic/movimentos.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/movimentos.py) (`expandir`), complementada pela importação nativa de relações OSM `type=restriction` em [`traffic/restricoes_osm.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/restricoes_osm.py) (`ler_arquivo`, `regras_de_restricoes`), ambos em Python puro. No painel (aba *Alocação*), os controles opcionais são: **Controle de interseção** (pontos com campo `controle`), **Conversões proibidas/penalizadas** (tabela ou camada com `de_link` e `para_link`), **Restrições de conversão OSM** (arquivo `.osm`/`.xml` ou Overpass `.json`) e a caixa **Atraso dependente do fluxo em interseções (aproximação Akçelik)**.
 
 ### 12.1 Expansão seletiva de nó
 
-Em vez de expandir toda a malha, o motor divide **somente os nós** que possuem controle efetivo (com ao menos um arco real de chegada e um de saída) ou regra explícita válida:
+Em vez de expandir toda a malha, o motor divide **somente os nós** que possuem controle efetivo (com ao menos um arco real de chegada e um de saída) ou regra explícita válida (da tabela do usuário ou importada do OSM):
 
-* Cada arco real que chega a um nó expandido $N$ é copiado (sem mutar os arcos originais e **preservando `arc_id`**) para terminar em um nó virtual de chegada $N_{\text{in}}$; cada arco real que sai de $N$ passa a partir de um nó virtual de saída $N_{\text{out}}$.
-* Cada movimento permitido $(\text{arco de chegada} \to \text{arco de saída})$ vira um **arco virtual** com `scope = 'movimento'`, `length = 0`, `t0 = penalidade_s / 60` (em minutos), capacidade alta (`999 999` veíc/h) e função de atraso fixa (`bpr_alpha = 0`), de modo que a penalidade não varia com o volume.
+* Cada arco real que chega a um nó expandido $N$ é copiado (sem mutar os arcos originais e **preservando `arc_id`**) para terminar em um nó virtual de chegada $N_{\text{in}}$ (`'2_in'`); cada arco real que sai de $N$ passa a partir de um nó virtual de saída $N_{\text{out}}$ (`'3_out'`).
+* Quando **`atraso_fluxo = True`** e o nó possui controle diferente de `sem_controle` ([seção 12.4](#124-atraso-dependente-do-fluxo-por-aproximacao-akcelik)), cada arco real de chegada passa a terminar num nó virtual de aproximação (`'0_aprox'`), ligado ao respectivo nó `'2_in'` por um **arco virtual de aproximação** (`scope = 'movimento'`, `params['movimento'] = 'aproximacao'`, `length = 0`, `t0 = 0`, `funcao_atraso = 'akcelik'`, `akcelik_t = 1,0` h) cujo fluxo é a soma de todos os movimentos que chegam por aquele braço.
+* Cada movimento permitido $(\text{arco de chegada} \to \text{arco de saída})$ vira um **arco virtual** (`'2_in' -> '3_out'`) com `scope = 'movimento'`, `length = 0`, `t0 = penalidade_s / 60` (em minutos), capacidade alta (`999 999` veíc/h) e função de atraso fixa (`bpr_alpha = 0`), de modo que a penalidade fixa não varia com o volume e **soma-se em série** ao atraso de aproximação (quando ativo).
 * **Movimentos proibidos** simplesmente não recebem arco virtual, tornando a conversão inalcançável no roteamento (Dijkstra e Dial).
-* **Conectores de centróide** (`scope = 'conector'`) permanecem **livres**: ligam-se a todos os arcos reais incidentes ao nó expandido com penalidade zero e sem sujeição a controles nem proibições.
+* **Conectores de centróide** (`scope = 'conector'`) permanecem **livres**: ligam-se a todos os arcos reais incidentes ao nó expandido com penalidade zero, sem passar pelo arco de aproximação e sem sujeição a controles nem proibições.
 * **Casamento espacial de pontos de controle**: na interface, pontos da camada de controles são reprojetados para o CRS da rede e associados ao nó de malha correspondente (coordenada exata, chave arredondada ou nó mais próximo em até **15 m**).
-* **Precedência no movimento**: (1) regra explícita com `proibido = True` → movimento omitido; (2) regra explícita com `penalidade_s` → penalidade da regra (proveniência `'usuario'` por padrão); (3) penalidade do controle no nó (coluna customizada `pen_<mov>_s` → `'usuario'`; caso contrário, tabela padrão → `'padrao'`); (4) `0,0` s quando o nó só foi expandido por uma regra em outro par.
-* **Saídas e desempenho**: arcos virtuais `scope = 'movimento'` não entram na camada de links (`flows_to_layer`). Quando há pelo menos um nó expandido, o plugin grava a camada de pontos **`<tabela>_movimentos`** (`no`, `de_link_id`, `para_link_id`, `de_arc_id`, `para_arc_id`, `movimento`, `controle`, `penalidade_s`, `volume`, `atraso_veic_h`, `src_penalidade_s`, além das colunas por classe e `volume_ucp` no modo multiclasse) e inclui `atraso_intersecoes_veic_h` ($\sum v \cdot \text{penalidade\_s} / 3600$) na tabela `_resumo`. O impacto de desempenho no pior caso (100 % dos nós expandidos em ~50 000 arcos) está medido na [seção 5](#desempenho-da-expansao-de-intersecoes-benchmark).
+* **Precedência no movimento**: (1) regra explícita com `proibido = True` → movimento omitido; (2) regra explícita com `penalidade_s` → penalidade da regra (proveniência `'usuario'` por padrão); (3) penalidade do controle no nó (coluna customizada `pen_<mov>_s` → `'usuario'`; caso contrário, tabela padrão → `'padrao'`); (4) `0,0` s quando o nó só foi expandido por uma regra em outro par. Quando há arquivo OSM e tabela do usuário ao mesmo tempo, as regras do usuário entram depois e prevalecem sobre as do OSM.
+* **Saídas e desempenho**: arcos virtuais `scope = 'movimento'` (movimentos, pontes de conector e aproximações) não entram na camada de links (`flows_to_layer`). Quando há pelo menos um nó expandido, o plugin grava a camada de pontos **`<tabela>_movimentos`** — omitindo como linhas próprias os arcos internos (`conector` e `aproximacao`) — com os campos `no`, `de_link_id`, `para_link_id`, `de_arc_id`, `para_arc_id`, `movimento`, `controle`, `penalidade_s`, `volume`, `atraso_veic_h`, `src_penalidade_s` e os três campos de aproximação (preenchidos quando o braço tem arco de aproximação, ou `NULL` caso contrário):
+    - **`cap_aprox`** (`double`): capacidade do arco de aproximação em veíc/h (ou UCP/h no modo multiclasse);
+    - **`atraso_aprox_s`** (`double`): atraso dependente do fluxo da aproximação em segundos, avaliado pela VDF Akçelik sobre o fluxo alocado no braço (em UCP no modo multiclasse);
+    - **`src_cap_aprox`** (`string`): proveniência de `cap_aprox` (`'padrao'` ou `'usuario'`);
+    - além das colunas `vol_<classe>` e `volume_ucp` no modo multiclasse.
+
+    O atraso por movimento (`atraso_veic_h`) e o total na tabela `_resumo` (`atraso_intersecoes_veic_h`) somam a penalidade fixa e o atraso de aproximação: $\sum v \cdot (\text{penalidade\_s} + \text{atraso\_aprox\_s}) / 3600$ (tomando `atraso_aprox_s = 0` quando ausente). O impacto de desempenho no pior caso (100 % dos nós expandidos em ~50 000 arcos, nos modos fixo e Akçelik) está medido na [seção 5](#desempenho-da-expansao-de-intersecoes-benchmark).
 
 ### 12.2 Classificação dos movimentos por ângulo
 
@@ -679,7 +686,28 @@ Valores macroscópicos de referência por tipo de controle e movimento (`PENALID
 
 As quatro primeiras linhas são a tabela da decisão de arquitetura A3; `preferencial` é extensão própria (sinônimo do `give_way` do OSM). Valores `nenhum`, `livre`, `none` ou vazio não expandem o nó. A camada de pontos aceita o campo `controle` (ou `tipo`, `control`) e colunas opcionais por movimento (`pen_frente_s`, `pen_direita_s`, `pen_esquerda_s`, `pen_retorno_s`, ou formas curtas `pen_<mov>` / `<mov>_s`), que sobrescrevem a tabela padrão com proveniência `'usuario'`. As penalidades padrão refletem atrasos médios macroscópicos de referência para interseções urbanas (HCM / Ortúzar & Willumsen) e recebem proveniência `'padrao'`.
 
-### 12.4 Regras de/para e equivalência com `type=restriction` (OSM)
+### 12.4 Atraso dependente do fluxo por aproximação (Akçelik)
+
+Quando a opção **Atraso dependente do fluxo em interseções (aproximação Akçelik)** (`atraso_fluxo = True`, desmarcada por padrão) está ativa, o motor insere um **arco virtual de aproximação** antes do leque de movimentos de cada braço de chegada nos nós expandidos que tenham controle diferente de `sem_controle`:
+
+$$\text{arco real de chegada} \longrightarrow N_{\text{aprox}} \xrightarrow[\text{Akçelik }(t_0 = 0,\; C_{\text{aprox}},\; J_{\text{aprox}},\; T = 1\text{ h})]{\text{arco de aproximação}} N_{\text{in}} \xrightarrow[\text{fixo }(\text{penalidade\_s}/60)]{\text{arco de movimento}} N_{\text{out}}$$
+
+* **Soma com a penalidade fixa**: o fluxo no arco de aproximação é a soma de todos os movimentos que chegam por aquele link (`v_aprox`, em veíc/h ou em UCP/h no modo multiclasse). O atraso de aproximação $d_{\text{aprox}}(v_{\text{aprox}})$ é calculado pela função de Akçelik da [seção 11.1](#111-formulas-e-derivadas) com $t_0 = 0$ e $T = 1{,}0\text{ h}$, e **soma-se** à penalidade fixa do movimento (`penalidade_s`): o tempo total na interseção para um movimento é $d_{\text{aprox}}(v_{\text{aprox}}) + \text{penalidade\_s}/60$ (em minutos).
+* **Integração com todos os motores**: por ser um arco VDF padrão (`funcao_atraso = 'akcelik'`), entra automaticamente no equilíbrio determinístico (MSA, FW, CFW e BFW — com derivada analítica $t'(v)$ na curvatura $H_a$), no SUE (Dial), no modo multiclasse, no ODME e nos skims. No AoN ($t_0 = 0$), apenas as penalidades fixas influenciam o caminho em fluxo livre. Com a opção desmarcada (`atraso_fluxo = False`), nenhum arco de aproximação é criado e os resultados são idênticos ao modo de penalidade fixa.
+* **Padrões por tipo de controle** (`CAPACIDADE_APROX_PADRAO_VPH` e `AKCELIK_J_APROX_PADRAO`, valores macroscópicos de referência segundo Akçelik 1991 / HCM):
+
+| Controle (`controle`) | Capacidade padrão `cap_aprox` (veíc/h) | Parâmetro $J$ padrão (`j_aprox`) | Referência macroscópica |
+|---|---:|---:|---|
+| `semaforo` | 900 | 0,8 | Fluxo de saturação de 1 800 veíc/h com $g/C = 0{,}5$ |
+| `pare` | 450 | 0,8 | Parada obrigatória |
+| `preferencial` | 700 | 0,4 | Dê a preferência (*give way*) |
+| `rotatoria` | 1 200 | 0,4 | Entrada de rotatória |
+| `sem_controle` | — | — | Não recebe arco de aproximação (apenas penalidades fixas) |
+
+* **Sobrescrita por interseção e proveniência**: a camada de pontos de controle aceita as colunas opcionais `cap_aprox` (alias `capacidade_aprox`, número finito $> 0$, em veíc/h ou UCP/h no multiclasse) e `j_aprox` (alias `akcelik_j`, número finito $\ge 0$). Quando informados, sobrescrevem os padrões acima com proveniência `'usuario'` (caso contrário, `'padrao'`); valores inválidos geram aviso no log e recaem no padrão do controle.
+* **Natureza macroscópica**: trata-se de uma aproximação de planejamento estratégico por braço de chegada, **não** de análise operacional do HCM (sem tempos de ciclo, faseamento, verde efetivo explícito nem conflito com fluxo oposto).
+
+### 12.5 Regras de/para (tabela do usuário)
 
 A tabela de regras de conversão usa pares dirigidos **`de` → `para`** sobre os identificadores da rede (`link_id` ou `arc_id`):
 
@@ -688,18 +716,29 @@ A tabela de regras de conversão usa pares dirigidos **`de` → `para`** sobre o
 * **Campos opcionais**: `no` (`node`) para restringir a um nó específico, e `origem` (`proveniencia`, `fonte`, `source`; padrão `'usuario'`).
 * **Casamento na rede**: quando informados por `link_id`, o plugin encontra todos os pares `(arc_in, arc_out)` que compartilham um nó comum (`arc_in.to_node == arc_out.from_node`). Em regras de retorno no mesmo link (`de == para`), só são casados sentidos opostos do mesmo link (evitando bloquear a continuação reta de um link dividido por conector). Regras inválidas, sem nó comum ou duplicadas geram avisos no log (na duplicidade prevalece a última definição).
 
-Esse formato tabular **`de`/`para` (+ `no` opcional)** corresponde diretamente às relações **`type=restriction`** do OpenStreetMap (`from`, `via`, `to`):
+Para proibições vindas diretamente do OpenStreetMap sem converter manualmente para esta tabela, veja a [seção 12.6](#126-importacao-de-restricoes-typerestriction-do-osm). Quando as duas fontes são informadas juntas, as regras desta tabela prevalecem sobre as restrições importadas do OSM.
 
-* Restrições negativas (`no_left_turn`, `no_right_turn`, `no_u_turn`, `no_straight_on`) mapeiam 1-para-1 em uma linha com `de_link = from`, `para_link = to`, `proibido = True` (e `no = via`, quando desejado).
-* Restrições exclusivas (`only_straight_on`, `only_left_turn`, `only_right_turn`) equivalem a proibir (`proibido = True`) todos os `para_link` de saída **exceto** o movimento permitido a partir daquele `from` na interseção.
-* O plugin consome a **tabela pronta** (`de_link`/`para_link`); a extração de relações `.osm`/Overpass para essa tabela é feita previamente fora do plugin.
+### 12.6 Importação de restrições `type=restriction` do OSM
 
-### 12.5 O que ficou para depois
+O módulo [`traffic/restricoes_osm.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/restricoes_osm.py) (`ler_arquivo` e `regras_de_restricoes`) lê relações **`type=restriction`** do OpenStreetMap e as converte em regras de proibição (`proibido = True`, `origem = 'osm'`) para `movimentos.expandir`:
 
-* **Atraso dependente de fluxo e programação semafórica**: as penalidades de conversão são fixas (`bpr_alpha = 0`), sem dependência do volume conflitante, da razão verde/ciclo ($g/C$), do faseamento nem de filas/*spillback* (HCM Cap. 19–22).
-* **Capacidade própria por movimento e conflito com fluxo oposto**: movimentos não têm VDF própria nem penalização dinâmica por volume oposto em conversões à esquerda.
-* **Importação direta de relações OSM**: ainda não há leitura nativa de relações `type=restriction` (XML/Overpass, expansão automática de `only_*`) nem extração automática de `highway=traffic_signals`.
-* **Restrições multi-arco (`via` como *way*)**: o modelo trata restrições locais em um nó (`de_arc -> para_arc`); proibições com segmento intermediário (`via` como linha) não são representadas por uma única linha.
+* **Formatos aceitos**: arquivos **OSM XML** (`.osm` / `.xml`, raiz `<osm>`) e exportações **Overpass JSON** (`.json`, objeto com `elements`, incluindo saídas `out geom;` com coordenadas embutidas nos membros). O formato é detectado automaticamente pelo conteúdo.
+* **Tags e tipos suportados**: lê relações com `type = restriction` ou `type = restriction:motorcar`, usando a tag `restriction`, senão `restriction:motorcar`. Relações restritas a outros modos (ex.: apenas `restriction:bicycle`) são ignoradas silenciosamente. São aceitos os 8 tipos de nó único:
+    - **Proibições negativas** (`no_left_turn`, `no_right_turn`, `no_straight_on`, `no_u_turn`): geram **1 regra proibindo** `arc_in -> arc_out`.
+    - **Restrições exclusivas** (`only_left_turn`, `only_right_turn`, `only_straight_on`, `only_u_turn`): expandem-se automaticamente em regras **proibindo todos os demais arcos reais de saída** daquele nó a partir de `arc_in` (exceto o arco permitido `arc_out` e o próprio `arc_in`).
+* **Tag `except`**: o motor de alocação não diferencia proibições de conversão por classe de veículo, portanto a tag `except` é **ignorada** para exceções de outros modos/classes (como `bicycle`, `psv`, `bus` ou `hgv`, mantendo a proibição para a malha viária); apenas quando uma `restriction` genérica traz `motorcar` ou `motor_vehicle` em `except` a relação é descartada por não se aplicar a automóveis.
+* **Casamento geométrico à malha**: no painel, as coordenadas OSM (`EPSG:4326`) são reprojetadas para o CRS métrico de trabalho da malha. Em seguida, `regras_de_restricoes` (1) encaixa `via` no nó real mais próximo dentro de **`15 m`** (`TOL_VIA_PADRAO_M`), e (2) seleciona o arco real de chegada e o arco real de saída mais alinhados às tangentes de `from` e `to` no nó `via` dentro de **`45°`** (`TOL_ANG_PADRAO_GRAUS`).
+* **Avisos no log**: são ignoradas com aviso explícito relações cujo membro `via` seja uma `way` (restrição multi-arco, não suportada), que tenham membro obrigatório ausente na relação ou no arquivo, múltiplos membros `from`/`via`/`to`, nó `via` fora da extremidade da *way* `from` ou `to`, tipo de restrição desconhecido, falha de reprojeção, nó `via` fora da tolerância de `15 m`, geometria degenerada ou falta de arco de chegada/saída dentro de `45°`.
+* **Precedência das regras do usuário**: as regras importadas do OSM são inseridas **antes** da tabela *Conversões proibidas/penalizadas* do usuário; em caso de conflito no mesmo `(no, arc_in, arc_out)`, **as regras do usuário prevalecem** (permitindo, por exemplo, liberar ou trocar por penalidade uma conversão proibida no OSM).
+* **Limitação com o GISBR**: o plugin **GISBR ainda não fornece relações `type=restriction` do OSM** (entrega apenas a geometria e atributos das vias). Para usar esta funcionalidade, exporte um recorte `.osm`/`.xml` ou consulta Overpass `.json` da área de estudo e selecione o arquivo no painel.
+
+### 12.7 O que ficou para depois
+
+* **Programação semafórica e HCM operacional (Capítulos 19–22)**: o atraso por aproximação (seção 12.4) é macroscópico e opcional; continuam fora de escopo tempos de ciclo, faseamento, coordenação de onda verde, razão verde/ciclo ($g/C$) explícita e formação/propagação de filas (*spillback*).
+* **Capacidade própria por movimento e conflito com fluxo oposto**: o arco de aproximação agrega o volume total que chega pelo braço, sem VDF individual por movimento nem penalização dinâmica de conversão à esquerda em função do fluxo oposto.
+* **Restrições multi-arco (`via` como *way*)**: o modelo trata restrições locais em um único nó (`de_arc -> para_arc`); relações OSM com `via` *way* são ignoradas com aviso.
+* **Exceções por classe de veículo e restrições temporais**: proibições importadas do OSM aplicam-se uniformemente a todas as classes do modelo (sem `except` por modo/classe como ônibus ou caminhões, nem restrições condicionais por horário).
+* **Extração automática via GISBR**: ainda não há extração automática de `highway=traffic_signals`/`stop`/`give_way` nem fornecimento de relações `type=restriction` pelo GISBR.
 * **Mão inglesa**: as penalidades padrão assumem tráfego pela direita (conversão à esquerda mais penalizada que à direita).
 
 ---
