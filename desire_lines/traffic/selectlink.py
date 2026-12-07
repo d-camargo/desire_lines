@@ -16,7 +16,7 @@ Módulo em Python puro, sem dependências de bibliotecas de SIG.
 
 import math
 
-from . import multiclass
+from . import multiclass, network
 
 
 def _resolver_no(zone_node, z):
@@ -171,6 +171,17 @@ def _agrupar_demandas_multiclasse(graph, classes, zone_node):
     return por_origem
 
 
+def _agregar_por_zona_mapa(mapa, conectores_por_zona):
+    """Reagrega um mapa ``{(o, d): val}`` de sub-zonas por zona (soma, D6-8).
+
+    Devolve o mapa ``{(zona_o, zona_d): soma}`` com os rótulos de zona de
+    ``conectores_por_zona``; sub-zonas fora do mapa passam como rótulo.
+    """
+    linhas = network.agregar_por_zona(
+        _ordenar_submatriz(mapa), conectores_por_zona)
+    return {(o, d): val for o, d, val in linhas}
+
+
 def analisar(
     graph,
     registro,
@@ -178,6 +189,7 @@ def analisar(
     od_pairs=None,
     classes=None,
     zone_node=None,
+    conectores_por_zona=None,
     progress=None,
 ):
     """Executa análise de arco selecionado (select-link) sobre o registro D2 (D3).
@@ -211,6 +223,13 @@ def analisar(
             ``multiclass.Classe``). Mutuamente exclusivo com ``od_pairs``.
         zone_node (dict | callable | None): Mapeamento ``zona -> nó`` (ver
             ``assignment.aon_load``).
+        conectores_por_zona (dict | None): ``{zona: [sub-zonas]}`` — o mapa
+            ``report['conectores_por_zona']`` de
+            ``network.anchor_centroids`` (decisão 6). Quando informado,
+            ``od_pairs``/``classes`` já devem estar expandidos nas sub-zonas
+            (``network.expandir_od_conectores``) e a submatriz — total e por
+            classe — volta reagregada por zona (soma), rotulada pelas chaves
+            do mapa.
         progress (callable | None): Callback opcional ``progress(passo, total)``.
 
     Returns:
@@ -323,7 +342,12 @@ def analisar(
             mapa_c = demanda_sel_classe[nome]
             for par, val in mapa_c.items():
                 demanda_sel_ucp[par] = demanda_sel_ucp.get(par, 0.0) + ucp * val
+            if conectores_por_zona:
+                mapa_c = _agregar_por_zona_mapa(mapa_c, conectores_por_zona)
             submatriz_classe[nome] = _ordenar_submatriz(mapa_c)
+        if conectores_por_zona:
+            demanda_sel_ucp = _agregar_por_zona_mapa(
+                demanda_sel_ucp, conectores_por_zona)
         submatriz = _ordenar_submatriz(demanda_sel_ucp)
         stats = {
             'arcos_sel': sel_ordenados,
@@ -335,6 +359,9 @@ def analisar(
             'classes': [(c.nome, float(c.ucp), bool(c.pesado)) for c in classes_list],
         }
     else:
+        if conectores_por_zona:
+            demanda_sel = _agregar_por_zona_mapa(
+                demanda_sel, conectores_por_zona)
         submatriz = _ordenar_submatriz(demanda_sel)
         stats = {
             'arcos_sel': sel_ordenados,

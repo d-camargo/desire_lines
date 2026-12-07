@@ -265,6 +265,24 @@ Medido por `scripts/bench_movimentos.py` sobre uma grade bidirecional sintética
 
 Expandir 100% dos nós de uma grade de 4 ramos multiplica o número de arcos por ~5× (~6× com aproximações Akçelik) e o de nós por ~8× (~12× com aproximações Akçelik), elevando o custo por iteração em ~7× no BFW e no SUE com penalidade fixa — e ~10–11× com aproximações Akçelik (enquanto `expandir` leva ~1,9–2,3 s). Na prática, a expansão é **seletiva**: apenas os nós com controle ou regra explícita são divididos, mantendo o custo proporcional à fração de interseções modeladas.
 
+### Desempenho em rede grande — perfil OSM (benchmark)
+
+Medido por `scripts/bench_rede_grande.py` (sem internet e sem QGIS) sobre uma grade bidirecional sintética com cadeias de nós de grau 2 entre interseções (perfil OSM urbano), comparando a linha de base **"antes"** com a etapa **"depois do grafo"** (`traffic/graph.py` com nós mapeados para inteiros, adjacência em listas planas CSR e buffers reutilizados no Dijkstra, somado ao índice em grade espacial em `anchor_centroids`). O tempo de parede é medido sem `tracemalloc` (evitando distorção por instrumentação) e o pico de memória é medido via `tracemalloc` em passe dedicado por etapa (no BFW, com `reset_peak` antes da iteração 4).
+
+* **Data da medição**: 2026-12-07.
+* **Máquina**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7,8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3.
+* **Tamanho da rede**: grade **123×123 interseções** (15.129 interseções), **5 segmentos por corredor** (4 nós intermediários de grau 2 entre interseções adjacentes; **120.048 nós de grau 2**, ou 88,8% dos 135.177 nós da grade), **150.060 feições** (`secondary` a cada 4 corredores e `tertiary` nos demais, mão dupla) → **300.120 arcos dirigidos** brutos; **16 zonas** em grade 4×4 (240 pares OD a 200 veíc/h por par), resultando após `anchor_centroids` em **300.184 arcos** (300.152 reais + 32 conectores) e **135.209 nós** no grafo.
+
+| Etapa | Tempo — antes (s) | Tempo — depois do grafo (s) | Pico de memória — antes (`tracemalloc`, MiB) | Pico de memória — depois do grafo (`tracemalloc`, MiB) |
+|---|---:|---:|---:|---:|
+| `build_network` | 15,43 | 15,49 | 381,4 | 381,4 |
+| `anchor_centroids` | 4,72 | 1,48 | 107,7 | 38,4 |
+| `build_graph` | 0,46 | 0,41 | 39,1 | 41,5 |
+| 1 Dijkstra (`shortest_paths`) | 0,55 | 0,27 | 18,5 | 15,6 |
+| 1 iteração BFW (it. 4, direção `bfw`) | 10,65 | 8,06 | 93,7 | 97,0 |
+
+Na passagem **"depois do grafo"**, 1 Dijkstra completo cai para metade do tempo (**0,55 s → 0,27 s**, −16% de pico de memória), `anchor_centroids` com índice em grade espacial fica **3,2× mais rápido** (**4,72 s → 1,48 s**) e usa **64% menos memória** (**107,7 → 38,4 MiB**), e 1 iteração BFW cai de **10,65 s para 8,06 s** (−24%).
+
 ---
 
 ## 6. Validação com Sioux Falls

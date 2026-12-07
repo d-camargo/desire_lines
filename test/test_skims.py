@@ -328,6 +328,113 @@ class TestSkimsRedePequena(unittest.TestCase):
         self.assertAlmostEqual(graph.costs[6], custos[6], delta=1e-9)
 
 
+def _build_small_network_subzonas():
+    """Rede de 2 zonas em que a zona A tem duas sub-zonas de conector (decisão 6).
+
+    Conectores de comprimentos distintos (500 m / 0,6 min e 1000 m / 1,2 min)
+    ancoram as sub-zonas A0 e A1 no mesmo nó da malha; B tem uma sub-zona só.
+    Tempo subA0→B = 0,6 + 10 + 0,6 = 11,2 min; subA1→B = 1,2 + 10 + 0,6 =
+    11,8 min; distâncias 11,0 km e 11,5 km.
+    """
+    nA = (0.0, 0.0)
+    nB = (100.0, 0.0)
+    subA0 = (CONNECTOR_LINK_ID, 'A', 0)
+    subA1 = (CONNECTOR_LINK_ID, 'A', 1)
+    subB = (CONNECTOR_LINK_ID, 'B', 0)
+
+    arcs = [
+        _make_arc('cA0_out', CONNECTOR_LINK_ID, subA0, nA, 500.0, 0.6, CONNECTOR_CAPACITY_VPH, CONNECTOR_LINK_ID),
+        _make_arc('cA0_in', CONNECTOR_LINK_ID, nA, subA0, 500.0, 0.6, CONNECTOR_CAPACITY_VPH, CONNECTOR_LINK_ID, forward=False),
+        _make_arc('cA1_out', CONNECTOR_LINK_ID, subA1, nA, 1000.0, 1.2, CONNECTOR_CAPACITY_VPH, CONNECTOR_LINK_ID),
+        _make_arc('cA1_in', CONNECTOR_LINK_ID, nA, subA1, 1000.0, 1.2, CONNECTOR_CAPACITY_VPH, CONNECTOR_LINK_ID, forward=False),
+        _make_arc('cB_out', CONNECTOR_LINK_ID, subB, nB, 500.0, 0.6, CONNECTOR_CAPACITY_VPH, CONNECTOR_LINK_ID),
+        _make_arc('cB_in', CONNECTOR_LINK_ID, nB, subB, 500.0, 0.6, CONNECTOR_CAPACITY_VPH, CONNECTOR_LINK_ID, forward=False),
+        _make_arc('AB', 'L_AB', nA, nB, 10000.0, 10.0, 1000.0),
+        _make_arc('BA', 'L_AB', nB, nA, 10000.0, 10.0, 1000.0, forward=False),
+    ]
+    conectores_por_zona = {'A': [subA0, subA1], 'B': [subB]}
+    zone_node = {'A': subA0, 'B': subB}
+    return build_graph(arcs), arcs, zone_node, conectores_por_zona
+
+
+class TestSkimsConectoresPorZona(unittest.TestCase):
+    """Skims com várias sub-zonas de conector por zona (decisão 6)."""
+
+    def test_k1_mapa_unitario_e_identico_ao_atual(self):
+        """Mapa com uma sub-zona por zona (k=1) devolve as mesmas linhas e resumo."""
+        graph, arcs, zone_node, _mapa = _build_small_network_subzonas()
+        identidade = {z: [n] for z, n in zone_node.items()}
+        custos = custos_equilibrio(arcs, [0.0] * len(arcs), method='aon')
+
+        linhas_sem_mapa, resumo_sem = calcular_skims(graph, custos, zone_node)
+        linhas_mapa, resumo_mapa = calcular_skims(
+            graph, custos, zone_node, conectores_por_zona=identidade)
+
+        self.assertEqual(linhas_mapa, linhas_sem_mapa)
+        self.assertEqual(resumo_mapa, resumo_sem)
+
+    def test_k2_media_igualitaria_sem_diagonal_por_zona(self):
+        """k=2: linhas reagregadas por zona com média das sub-zonas, sem diagonal."""
+        graph, arcs, zone_node, mapa = _build_small_network_subzonas()
+        custos = custos_equilibrio(arcs, [0.0] * len(arcs), method='aon')
+
+        linhas, resumo = calcular_skims(
+            graph, custos, zone_node, conectores_por_zona=mapa)
+
+        # 2 zonas -> 2 linhas (A→B e B→A), nenhuma diagonal nem rótulo de sub-zona
+        self.assertEqual(
+            [(o, d) for o, d, *_ in linhas], [('A', 'B'), ('B', 'A')])
+        self.assertEqual(resumo, {'pares': 2, 'inalcancaveis': 0})
+
+        por_par = {(o, d): (th, tlh, dk, alc) for o, d, th, tlh, dk, alc in linhas}
+        for par in (('A', 'B'), ('B', 'A')):
+            th, tlh, dk, alc = por_par[par]
+            self.assertEqual(alc, 1)
+            # média de 11,2 e 11,8 min = 11,5 min; média de 11,0 e 11,5 km
+            self.assertAlmostEqual(th, 11.5 / 60.0, delta=1e-9)
+            self.assertAlmostEqual(tlh, 11.5 / 60.0, delta=1e-9)
+            self.assertAlmostEqual(dk, 11.25, delta=1e-9)
+
+    def test_k2_media_ponderada_por_pesos(self):
+        """k=2: pesos por sub-par mudam a média do grupo; pares sem peso ficam iguais."""
+        graph, arcs, zone_node, mapa = _build_small_network_subzonas()
+        custos = custos_equilibrio(arcs, [0.0] * len(arcs), method='aon')
+        subA0, subA1, subB = mapa['A'][0], mapa['A'][1], mapa['B'][0]
+        pesos = {(subA0, subB): 3.0, (subA1, subB): 1.0}
+
+        linhas, _resumo = calcular_skims(
+            graph, custos, zone_node, conectores_por_zona=mapa, pesos=pesos)
+
+        por_par = {(o, d): th for o, d, th, _tl, _dk, _alc in linhas}
+        # A→B: (3 * 11,2 + 1 * 11,8) / 4 = 11,35 min; B→A sem pesos: média igualitária
+        self.assertAlmostEqual(por_par[('A', 'B')], 11.35 / 60.0, delta=1e-9)
+        self.assertAlmostEqual(por_par[('B', 'A')], 11.5 / 60.0, delta=1e-9)
+
+    def test_k2_zona_sem_no_no_grafo_fica_inalcancavel(self):
+        """k=2: zona cuja sub-zona não está no grafo vira linha None reagregada."""
+        graph, arcs, zone_node, mapa = _build_small_network_subzonas()
+        subD = (CONNECTOR_LINK_ID, 'D', 0)
+        zone_node = dict(zone_node)
+        zone_node['D'] = subD
+        mapa = dict(mapa)
+        mapa['D'] = [subD]
+        custos = custos_equilibrio(arcs, [0.0] * len(arcs), method='aon')
+
+        linhas, resumo = calcular_skims(
+            graph, custos, zone_node, conectores_por_zona=mapa)
+
+        self.assertEqual(resumo, {'pares': 6, 'inalcancaveis': 4})
+        for o, d, th, tlh, dk, alc in linhas:
+            if 'D' in (o, d):
+                self.assertEqual(alc, 0)
+                self.assertIsNone(th)
+                self.assertIsNone(tlh)
+                self.assertIsNone(dk)
+            else:
+                self.assertEqual(alc, 1)
+                self.assertAlmostEqual(th, 11.5 / 60.0, delta=1e-9)
+
+
 def _bellman_ford(arcs, costs, origin):
     """Caminho mínimo de ``origin`` por Bellman-Ford sobre ``arcs`` e ``costs``.
 

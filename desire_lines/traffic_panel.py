@@ -1,5 +1,7 @@
+import csv
 import math
 import os
+import re
 from qgis.PyQt import uic, QtWidgets
 from qgis.PyQt.QtCore import Qt, QLocale
 from qgis.PyQt.QtGui import QDoubleValidator
@@ -92,6 +94,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.last_scenario_layout = None
         self._has_expanded_intersections = False
         self.traffic_movimentos_avisos = []
+        # Decision 6: {zone key: [sub-zones]} when the zones have more than
+        # one connector; None with a single connector per zone.
+        self.traffic_conectores_zona = None
 
         self._build_traffic_params_ui()
         self._build_class_ui()
@@ -123,6 +128,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taDownloadNetwork.clicked.connect(self.run_download)
         for radio in (self.taNetFromLayer, self.taNetFromGisbr):
             radio.toggled.connect(self._update_traffic_tab_state)
+        self.taMalhaTipo.currentIndexChanged.connect(self._update_traffic_tab_state)
         self.taUf.textChanged.connect(self._reload_sources)
         self.taUf.textChanged.connect(self._reload_recortes)
         self.taUf.textChanged.connect(self._update_traffic_tab_state)
@@ -140,6 +146,12 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                       self.taZoneIdField, self.taCountField):
             combo.fieldChanged.connect(self._update_traffic_tab_state)
         
+        for text, data in (
+            (self.tr('Official highway (SNV/DER)'), 'oficial'),
+            (self.tr('Urban OSM (Overpass)'), 'osm'),
+        ):
+            self.taMalhaTipo.addItem(text, data)
+
         for text, data in (
             (self.tr('Centroid extent (+ radius)'), 'centroides'),
             (self.tr('Whole state'), 'uf'),
@@ -215,6 +227,12 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taOsmRestrictionsFile.setFilter(
             'OSM / Overpass (*.osm *.xml *.json);;All files (*)'
         )
+        self.taClassTableFile.setStorageMode(
+            QgsFileWidget.StorageMode.GetFile
+            if hasattr(QgsFileWidget, 'StorageMode')
+            else QgsFileWidget.GetFile
+        )
+        self.taClassTableFile.setFilter('CSV (*.csv);;All files (*)')
 
         self._traffic_network_changed()
         self._traffic_matrix_changed()
@@ -467,6 +485,34 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             if field_combo.currentField()
         }
 
+    def _class_table_path(self):
+        """Return the user-chosen class-table CSV path, or None when empty."""
+        if not hasattr(self, 'taClassTableFile'):
+            return None
+        path = (self.taClassTableFile.filePath() or '').strip()
+        return path or None
+
+    def _read_class_table(self):
+        """Read the optional CSV class table via ``params.ler_tabela_classes``.
+
+        Returns:
+            tuple: ``(ok, tabela_classes)`` where ``tabela_classes`` is a dict
+                when a valid CSV is selected, ``None`` when the field is empty,
+                or ``(False, None)`` after pushing a critical message on read
+                or validation failure.
+        """
+        path = self._class_table_path()
+        if path is None:
+            return True, None
+        try:
+            return True, params.ler_tabela_classes(path)
+        except (OSError, ValueError, csv.Error) as err:
+            self._push_message(
+                self.tr("Could not read class table '{}': {}").format(path, err),
+                level='critical',
+            )
+            return False, None
+
     def _traffic_method(self):
         """Return the selected assignment method id ('aon', 'msa', 'fw', 'cfw', 'bfw' or 'sue')."""
         return self.TRAFFIC_METHODS[self.taMethod.currentIndex()]
@@ -581,15 +627,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             'Directional factor D (0.5 ≤ D ≤ 1). Required when the matrix is '
             'two-way; 0 means "not informed" and blocks the run.'))
 
-        self.taAssignGrid.addWidget(self.taLabelMatrixUnit, 14, 0)
-        self.taAssignGrid.addWidget(self.taMatrixUnit, 14, 1)
-        self.taAssignGrid.addWidget(self.taLabelPeakFactorK, 14, 2)
-        self.taAssignGrid.addWidget(self.taPeakFactorK, 14, 3)
-        self.taAssignGrid.addWidget(self.taLabelPeriodHours, 15, 0)
-        self.taAssignGrid.addWidget(self.taPeriodHours, 15, 1)
-        self.taAssignGrid.addWidget(self.taTwoWayCheck, 16, 0, 1, 2)
-        self.taAssignGrid.addWidget(self.taLabelDirSplit, 16, 2)
-        self.taAssignGrid.addWidget(self.taDirSplit, 16, 3)
+        self.taAssignGrid.addWidget(self.taLabelMatrixUnit, 15, 0)
+        self.taAssignGrid.addWidget(self.taMatrixUnit, 15, 1)
+        self.taAssignGrid.addWidget(self.taLabelPeakFactorK, 15, 2)
+        self.taAssignGrid.addWidget(self.taPeakFactorK, 15, 3)
+        self.taAssignGrid.addWidget(self.taLabelPeriodHours, 16, 0)
+        self.taAssignGrid.addWidget(self.taPeriodHours, 16, 1)
+        self.taAssignGrid.addWidget(self.taTwoWayCheck, 17, 0, 1, 2)
+        self.taAssignGrid.addWidget(self.taLabelDirSplit, 17, 2)
+        self.taAssignGrid.addWidget(self.taDirSplit, 17, 3)
 
         # Explicit helper button in the Calibration group to fill 1/f (D5).
         self.taApplyCalibFactor = QtWidgets.QPushButton(
@@ -719,7 +765,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taSkimCheck.setToolTip(self.tr(
             'Writes the zone × zone skim table (<table>_skim) with congested '
             'time, free-flow time and distance to the output GeoPackage.'))
-        self.taAssignGrid.addWidget(self.taSkimCheck, 17, 0, 1, 4)
+        self.taAssignGrid.addWidget(self.taSkimCheck, 18, 0, 1, 4)
 
     def _build_select_link_ui(self):
         """Create the Select link analysis button in the Assignment tab (D4)."""
@@ -1435,6 +1481,25 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 self.taSources.addItem(item)
         self.taSources.blockSignals(False)
 
+    def _malha_tipo(self):
+        """Return the selected download network type ('oficial' or 'osm')."""
+        return self.taMalhaTipo.currentData() or 'oficial'
+
+    def _download_table_name(self, tipo_malha, uf, tipo_recorte):
+        """Return the GPKG table name (`malha_gisbr_<uf>` or `malha_osm_<uf ou recorte>`)."""
+        if tipo_malha != 'osm':
+            return 'malha_gisbr_{}'.format(uf.lower())
+        if tipo_recorte in gisbr_bridge.TIPOS_RECORTE:
+            rec_slug = (
+                scenarios.slug(self.taRecorte.currentData())
+                or scenarios.slug(self.taRecorte.currentText())
+                or uf.lower()
+                or 'recorte'
+            )
+            return 'malha_osm_{}_{}'.format(tipo_recorte, rec_slug)
+        sufixo = uf.lower() if uf else 'centroides'
+        return 'malha_osm_{}'.format(sufixo)
+
     def _checked_source_ids(self):
         """Ids of the sources checked in taSources, in list order (D2)."""
         ids = []
@@ -1452,26 +1517,45 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         stays visible while GisBR is missing so the reason is never hidden
         in a tooltip. Iterations and gap tolerance only apply to
         equilibrium methods (MSA and FW), so AoN greys them out (D5, D10).
-        The source list follows the UF widgets; the download button further
-        needs a resolved UF, recorte and at least one checked source (D2).
+        In official mode, the source list follows the UF widgets and the
+        download button needs a resolved UF, recorte and at least one checked
+        source (D2). In OSM mode, ``taSources`` is disabled and the download
+        button additionally requires ``gisbr_bridge.osm_disponivel()``.
         """
         available = gisbr_bridge.is_available()
-        self.taGisbrWarning.setVisible(not available)
-        self.taGisbrWarning.setText(gisbr_bridge.missing_message())
         self.taNetFromGisbr.setEnabled(available)
         if not available and self.taNetFromGisbr.isChecked():
             self.taNetFromLayer.setChecked(True)
 
         from_gisbr = self.taNetFromGisbr.isChecked()
+        is_osm = self._malha_tipo() == 'osm'
+        osm_available = gisbr_bridge.osm_disponivel() if is_osm else False
+
+        if not available:
+            self.taGisbrWarning.setVisible(True)
+            self.taGisbrWarning.setText(gisbr_bridge.missing_message())
+        elif from_gisbr and is_osm and not osm_available:
+            self.taGisbrWarning.setVisible(True)
+            self.taGisbrWarning.setText(self.tr(
+                'The installed GisBR version does not support urban OSM '
+                'download. Update the GisBR plugin.'
+            ))
+        else:
+            self.taGisbrWarning.setVisible(False)
+            self.taGisbrWarning.setText(gisbr_bridge.missing_message())
+
         for widget in (self.taNetworkCombo, self.taIdField, self.taLabelNetwork,
                        self.taLabelIdField):
             widget.setEnabled(not from_gisbr)
-        for widget in (self.taUf, self.taLabelUf, self.taRecorteTipo,
-                       self.taLabelRecorteTipo, self.taLabelSources,
-                       self.taSources):
+        for widget in (self.taMalhaTipo, self.taLabelMalhaTipo,
+                       self.taUf, self.taLabelUf, self.taRecorteTipo,
+                       self.taLabelRecorteTipo):
             widget.setEnabled(from_gisbr)
+        for widget in (self.taLabelSources, self.taSources):
+            widget.setEnabled(from_gisbr and not is_osm)
 
-        is_regional = self.taRecorteTipo.currentData() in gisbr_bridge.TIPOS_RECORTE
+        tipo_recorte = self.taRecorteTipo.currentData()
+        is_regional = tipo_recorte in gisbr_bridge.TIPOS_RECORTE
         for widget in (self.taRecorte, self.taLabelRecorte):
             widget.setEnabled(from_gisbr and is_regional)
 
@@ -1485,10 +1569,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             widget.setEnabled(is_sue)
 
         uf_ok = len(self.taUf.text().strip()) == 2
+        area_ok = uf_ok or (
+            is_osm and tipo_recorte == 'centroides'
+            and bool(self.taCentroidsCombo.currentLayer())
+        )
         regional_ok = (not is_regional) or bool(self.taRecorte.currentData())
+        source_ok = osm_available if is_osm else bool(self._checked_source_ids())
         self.taDownloadNetwork.setEnabled(
-            from_gisbr and available and uf_ok and regional_ok
-            and bool(self._checked_source_ids())
+            from_gisbr and available and area_ok and regional_ok
+            and source_ok
             and self._download_task is None)
 
         # D1: the runs work on the selected layer only — no layer, no run.
@@ -1913,11 +2002,14 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         compl_max_dist_m=None,
         connector_ffs_kmh=None,
         connector_capacity_vph=None,
+        n_conectores=1,
+        classes_proibidas=None,
         capacidade_em_ucp=False,
         controles_layer=None,
         regras_layer=None,
         osm_path=None,
         atraso_fluxo=False,
+        tabela_classes=None,
     ):
         """Turn a highway layer into directed arcs plus a routable graph (steps 18-19).
 
@@ -1933,7 +2025,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         Connector arcs link each centroid from its virtual zone node
         ``(CONNECTOR_LINK_ID, zone_id)`` to its anchor on the highway network.
         The coordinate of each anchor is stored in ``self.traffic_anchors``
-        (mapping zone id -> ``(x, y)``).
+        (mapping zone id -> ``(x, y)``). With ``n_conectores > 1`` (decision 6)
+        each zone anchors at up to that many distinct points, the sub-zones
+        ``(CONNECTOR_LINK_ID, zone_id, i)`` land in
+        ``self.traffic_conectores_zona`` (mapping zone key -> list of
+        sub-zones) and the demand is split evenly across them.
 
         A layer with a ``crs()`` is first moved to a metric working CRS (D1):
         ``aon.pick_metric_crs`` keeps a projected CRS as is, and turns a
@@ -1976,8 +2072,18 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             connector_capacity_vph (float | None): Directional capacity of
                 centroid connectors, in veh/h (D4). When None, defaults to
                 ``network.CONNECTOR_CAPACITY_VPH``.
+            n_conectores (int): Connectors per zone (decision 6, default 1).
+                With more than one, each zone anchors at up to that many
+                distinct points and its demand splits evenly across the
+                sub-zones.
+            classes_proibidas (iterable | None): Functional classes that
+                cannot receive a centroid connector (decision 6). None/empty
+                keeps every link eligible.
             capacidade_em_ucp (bool): Multiclass mode (issue #4): HCM capacity
                 without f_HV, in PCE/h (see ``network.build_directed_arcs``).
+            tabela_classes (dict | None): Optional urban functional class table
+                (see ``params.ler_tabela_classes``). When None, reads the
+                panel's ``taClassTableFile`` if set.
 
         Returns:
             tuple: ``(graph, arcs, zone_node, unconnected)``. ``graph`` is None
@@ -1989,6 +2095,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.traffic_complementos = {}
         self.traffic_movimentos_avisos = []
         self._has_expanded_intersections = False
+        if tabela_classes is None:
+            ok_cls, tabela_classes = self._read_class_table()
+            if not ok_cls:
+                return None, [], {}, []
         if compl_layer is None and hasattr(self, 'taComplCombo'):
             compl_layer = self.taComplCombo.currentLayer()
         if compl_max_dist_m is None and hasattr(self, 'taComplMaxDist'):
@@ -2131,7 +2241,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             features, overrides=overrides, precision=precision,
             id_field=id_field, field_map=field_map,
             complementos=complementos, defaults=defaults,
-            capacidade_em_ucp=capacidade_em_ucp) if features else []
+            capacidade_em_ucp=capacidade_em_ucp,
+            tabela_classes=tabela_classes) if features else []
 
         if not arcs:
             self._push_message(
@@ -2177,12 +2288,21 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 max_dist_m=max_dist_m,
                 connector_ffs_kmh=connector_ffs_kmh,
                 connector_capacity_vph=connector_capacity_vph,
+                n_conectores=n_conectores,
+                classes_proibidas=classes_proibidas or (),
             ))
         all_arcs = net_arcs + connectors
         zone_node = {keys[i]: node for i, node in node_by_index.items()}
         unconnected = [keys[i] for i, _dist in anchor_report['unconnected']]
         self.traffic_anchors = {
             keys[i]: anchor_xy for i, anchor_xy in anchor_report['anchors'].items()}
+        # Decision 6: sub-zones per zone key, kept only with more than one
+        # connector per zone (a single connector keeps the current contract).
+        conectores_por_zona = anchor_report.get('conectores_por_zona') or {}
+        self.traffic_conectores_zona = (
+            {keys[i]: subs for i, subs in conectores_por_zona.items()}
+            if int(n_conectores) > 1 else None
+        )
 
         if unconnected and not zone_node:
             self._push_message(
@@ -2379,15 +2499,16 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         return note
 
     def run_download(self):
-        """Download the official highway mesh via GisBR in a QgsTask (D1, D2).
+        """Download the official or OSM network via GisBR in a QgsTask (D1, D2).
 
         Everything that touches the project or the UI is resolved here, on
         the main thread: boundary polygon (D2) — or the bbox/CRS when there
-        is none (centroid mode) —, transform context, output path and source
-        ids. The download and the GPKG write run in
+        is none (centroid mode) —, transform context, output path, network
+        type and source ids. The download and the GPKG write run in
         ``download_task.MalhaDownloadTask``; progress and cancel are the QGIS
         task manager's. ``_on_download_concluido`` publishes the result.
         """
+        tipo_malha = self._malha_tipo()
         uf = self.taUf.text().strip().upper()
         tipo = self.taRecorteTipo.currentData()
         centroids, centroids_crs = None, None
@@ -2398,8 +2519,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             centroids_crs = cent_layer.crs()
 
         # D2: com limite (UF ou recorte regional) o bbox do pedido sai do
-        # próprio limite em `baixar_malha`; a extensão regional não é
-        # resolvida (nem baixada) uma segunda vez só para ser ignorada.
+        # próprio limite em `baixar_malha` / `baixar_malha_osm`; a extensão
+        # regional não é resolvida (nem baixada) uma segunda vez só para ser
+        # ignorada.
         try:
             if tipo == 'uf':
                 limite = gisbr_bridge.limite_uf(uf)
@@ -2426,24 +2548,44 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     level='critical')
                 return
 
+        tabela = self._download_table_name(tipo_malha, uf, tipo)
+        if tipo_malha == 'osm':
+            rotulo = (
+                self.taRecorte.currentText()
+                if tipo in gisbr_bridge.TIPOS_RECORTE and self.taRecorte.currentText()
+                else (uf or self.tr('centroids'))
+            )
+            descricao = self.tr(
+                'Desire Lines — downloading the OSM urban network ({})'
+            ).format(rotulo)
+            ids_fontes = []
+            start_msg = self.tr(
+                'Downloading the OSM urban network in the background…'
+            )
+        else:
+            descricao = self.tr(
+                'Desire Lines — downloading the highway network ({})'
+            ).format(uf)
+            ids_fontes = self._checked_source_ids()
+            start_msg = self.tr(
+                'Downloading the highway network in the background…'
+            )
+
         task = download_task.MalhaDownloadTask(
-            self.tr('Desire Lines — downloading the highway network ({})')
-            .format(uf),
-            uf, bbox, bbox_crs, self._checked_source_ids(), limite,
+            descricao,
+            uf, bbox, bbox_crs, ids_fontes, limite,
             QgsProject.instance().transformContext(), self._output_path(),
-            'malha_gisbr_{}'.format(uf.lower()))
+            tabela, tipo_malha=tipo_malha)
         task.concluida.connect(self._on_download_concluido)
         self._download_task = task
         self._update_traffic_tab_state()
         QgsApplication.taskManager().addTask(task)
-        self._push_message(
-            self.tr('Downloading the highway network in the background…'),
-            level='info')
+        self._push_message(start_msg, level='info')
 
     def _on_download_concluido(self, task):
         """Publish the finished download task on the main thread (D1).
 
-        Success: load ``malha_gisbr_<uf>`` from the GPKG, select it in
+        Success: load ``task.tabela`` from the GPKG, select it in
         ``taNetworkCombo``, mark ``taNetFromLayer`` and report. Error is a
         critical message with its text; cancel is an info, nothing published.
         """
@@ -2453,9 +2595,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             self._push_message(self.tr('Download cancelled'), level='info')
             return
         if task.erro is not None or not task.uri:
-            self._push_message(
-                self.tr('Could not download the highway network: {}')
-                .format(task.erro), level='critical')
+            if getattr(task, 'tipo_malha', 'oficial') == 'osm':
+                err_tpl = self.tr('Could not download the OSM urban network: {}')
+            else:
+                err_tpl = self.tr('Could not download the highway network: {}')
+            self._push_message(err_tpl.format(task.erro), level='critical')
             return
 
         out_layer = (iface.addVectorLayer(task.uri, task.tabela, 'ogr')
@@ -2469,8 +2613,75 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taNetFromLayer.setChecked(True)
         self._report_download(task.relatorio, task.tabela)
 
+    def _report_download_osm(self, relatorio, table):
+        """Push the OSM download report: message bar + consolidation, attribute and timing logs."""
+        cons = relatorio.get('consolidacao') or {}
+        atrib = relatorio.get('atributos') or {}
+        nos_antes = cons.get('nos_antes', 0)
+        nos_depois = cons.get('nos_depois', 0)
+        arcos_antes = cons.get('arcos_antes', 0)
+        arcos_depois = cons.get('arcos_depois', 0)
+        sem_lanes = atrib.get('sem_lanes', 0)
+        sem_maxspeed = atrib.get('sem_maxspeed', 0)
+        feicoes = relatorio.get('feicoes', 0)
+
+        note = self.tr(
+            'OSM urban network downloaded: {feicoes} segment(s) into {table} — '
+            'consolidation: nodes {nos_antes} → {nos_depois}, arcs {arcos_antes} → {arcos_depois}; '
+            'missing attributes: {sem_lanes} without lanes, {sem_maxspeed} without maxspeed'
+        ).format(
+            feicoes=feicoes,
+            table=table,
+            nos_antes=nos_antes,
+            nos_depois=nos_depois,
+            arcos_antes=arcos_antes,
+            arcos_depois=arcos_depois,
+            sem_lanes=sem_lanes,
+            sem_maxspeed=sem_maxspeed,
+        )
+        self._push_message(
+            note, level='warning' if (sem_lanes or sem_maxspeed) else 'success')
+
+        QgsMessageLog.logMessage(
+            self.tr(
+                'OSM consolidation (radius {:.0f} m): nodes {} → {}, arcs {} → {} ({} cluster(s))'
+            ).format(
+                cons.get('raio_m', 0.0),
+                nos_antes, nos_depois,
+                arcos_antes, arcos_depois,
+                cons.get('grupos', 0),
+            ),
+            'Desire Lines', Qgis.MessageLevel.Info)
+
+        QgsMessageLog.logMessage(
+            self.tr(
+                'OSM attributes: {} segment(s), {} without lanes, {} without maxspeed'
+            ).format(atrib.get('total', feicoes), sem_lanes, sem_maxspeed),
+            'Desire Lines', Qgis.MessageLevel.Info)
+
+        if relatorio.get('tempos_s'):
+            tempos = relatorio['tempos_s']
+            QgsMessageLog.logMessage(
+                self.tr(
+                    'OSM phase times: download {:.1f}s, topology {:.1f}s, '
+                    'filter {:.1f}s, consolidation {:.1f}s, layer {:.1f}s '
+                    '(total {:.1f}s)'
+                ).format(
+                    tempos.get('download', 0.0),
+                    tempos.get('topologia', 0.0),
+                    tempos.get('filtro', 0.0),
+                    tempos.get('consolidacao', 0.0),
+                    tempos.get('camada', 0.0),
+                    tempos.get('total', 0.0),
+                ),
+                'Desire Lines', Qgis.MessageLevel.Info)
+
     def _report_download(self, relatorio, table):
         """Push the D5 download report: message bar + per-source, stitching and timing log lines."""
+        if (relatorio or {}).get('fonte') == 'osm':
+            self._report_download_osm(relatorio, table)
+            return
+
         fontes = relatorio.get('fontes') or []
         removidas = sum(f.get('removidas_inteiras', 0) for f in fontes)
         aparadas = sum(f.get('aparadas', 0) for f in fontes)
@@ -2547,6 +2758,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         download is a separate, explicit action.
         """
         road_layer = self.taNetworkCombo.currentLayer()
+        ok_cls, tabela_classes = self._read_class_table()
+        if not ok_cls:
+            return
 
         progress = self._push_progress(self.tr('Computing HCM capacity…'))
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
@@ -2560,6 +2774,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 crs=road_layer.crs() if road_layer is not None else None,
                 compl_layer=self.taComplCombo.currentLayer(),
                 compl_max_dist_m=self.taComplMaxDist.value(),
+                tabela_classes=tabela_classes,
             )
             if not arcs:
                 return
@@ -2575,6 +2790,47 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             self.tr('Capacity computed for {} directed arcs — {}').format(
                 len(arcs), self._provenance_note(arcs)),
             level='success')
+
+    def _conector_classes_proibidas(self):
+        """Read 'Classes forbidden for connector' into a tuple of class names.
+
+        Comma, semicolon or whitespace separated (decision 6); empty field
+        keeps every link eligible.
+        """
+        texto = (self.taClassesProibidasConector.text() or '').strip()
+        if not texto:
+            return ()
+        return tuple(
+            parte for parte in re.split(r'[\s,;]+', texto) if parte)
+
+    def _conectores_expansao(self):
+        """Return {primary zone node: [sub-zones]} for demand expansion.
+
+        Empty when no zone has more than one connector (decision 6): the
+        pairs pass through unchanged.
+        """
+        conectores = getattr(self, 'traffic_conectores_zona', None) or {}
+        return {subs[0]: subs for subs in conectores.values() if len(subs) > 1}
+
+    def _expandir_od_conectores(self, od_pairs):
+        """Split node-keyed OD pairs across the zone sub-zones (decision 6)."""
+        mapa = self._conectores_expansao()
+        if not mapa or not od_pairs:
+            return od_pairs
+        return network.expandir_od_conectores(od_pairs, mapa)
+
+    def _expandir_classes_conectores(self, classes):
+        """Split each class's OD pairs across the zone sub-zones (decision 6)."""
+        mapa = self._conectores_expansao()
+        if not mapa or not classes:
+            return classes
+        return [
+            multiclass.Classe(
+                classe.nome,
+                network.expandir_od_conectores(classe.od_pairs, mapa),
+                classe.ucp, classe.pesado)
+            for classe in classes
+        ]
 
     def _prepare_assignment(self, with_ids=False, class_specs=None):
         """Build the traffic network and read OD pairs from the Assignment tab (D5).
@@ -2599,6 +2855,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             ``(graph, arcs, zone_node, od_pairs, unmatched, od_ids)`` when
             ``with_ids`` is True; ``None`` if preparation aborted early.
         """
+        ok_cls, tabela_classes = self._read_class_table()
+        if not ok_cls:
+            return None
+
         road_layer = self.taNetworkCombo.currentLayer()
         cent_layer = self.taCentroidsCombo.currentLayer()
         max_dist_m = self.taMaxDist.value()
@@ -2635,11 +2895,14 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             compl_max_dist_m=self.taComplMaxDist.value(),
             connector_ffs_kmh=self.taConnSpeed.value(),
             connector_capacity_vph=self.taConnCapacity.value(),
+            n_conectores=self.taConectoresPorZona.value(),
+            classes_proibidas=self._conector_classes_proibidas(),
             capacidade_em_ucp=bool(class_specs),
             controles_layer=self.taIntersectionsCombo.currentLayer(),
             regras_layer=self.taTurnsCombo.currentLayer(),
             osm_path=self._osm_restrictions_path(),
             atraso_fluxo=self.taIntersectionFlowDelayCheck.isChecked(),
+            tabela_classes=tabela_classes,
         )
         if g is None or not zone_node:
             return None
@@ -2751,6 +3014,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 classes = od_pairs
                 if f is not None:
                     classes = multiclass.aplicar_fator_k(classes, f)
+                classes = self._expandir_classes_conectores(classes)
                 flows, _history, stats = multiclass.assign_multiclasse(
                     g, arcs=arcs, classes=classes, method=method,
                     max_iter=self.taMaxIter.value(),
@@ -2760,6 +3024,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     od_pairs = multiclass.aplicar_fator_k(
                         [multiclass.Classe('demanda', od_pairs, 1.0, False)], f
                     )[0].od_pairs
+                od_pairs = self._expandir_od_conectores(od_pairs)
                 assign_kwargs = {
                     'max_iter': self.taMaxIter.value(),
                     'gap_tol': gap_tol,
@@ -2814,7 +3079,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 custos = skims.custos_equilibrio(
                     arcs, flows, method=stats.get('metodo', method))
                 skim_rows, skim_summary = skims.calcular_skims(
-                    g, custos, zone_node)
+                    g, custos, zone_node,
+                    conectores_por_zona=getattr(
+                        self, 'traffic_conectores_zona', None))
                 skim_mem = outputs.skims_to_layer(
                     skim_rows, layer_name=skim_table)
                 self._write_layer_to_gpkg(skim_mem, skim_table)
@@ -2967,6 +3234,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     multiclass.aplicar_fator_k(od_pairs, f)
                     if f is not None else od_pairs
                 )
+                classes_work = self._expandir_classes_conectores(classes_work)
                 flows, _history, stats = multiclass.assign_multiclasse(
                     g,
                     arcs=arcs,
@@ -2983,6 +3251,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     )[0].od_pairs
                     if f is not None else od_pairs
                 )
+                od_pairs_work = self._expandir_od_conectores(od_pairs_work)
                 flows, _history, stats = assignment.assign(
                     g,
                     arcs,
@@ -3082,11 +3351,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
             if specs:
                 fluxos_sl, submatriz_nodes, sl_stats = selectlink.analisar(
-                    g, registro, arcos_sel, classes=classes_work
+                    g, registro, arcos_sel, classes=classes_work,
+                    conectores_por_zona=getattr(
+                        self, 'traffic_conectores_zona', None),
                 )
             else:
                 fluxos_sl, submatriz_nodes, sl_stats = selectlink.analisar(
-                    g, registro, arcos_sel, od_pairs=od_pairs_work
+                    g, registro, arcos_sel, od_pairs=od_pairs_work,
+                    conectores_por_zona=getattr(
+                        self, 'traffic_conectores_zona', None),
                 )
 
             node_to_zone = {node: z for z, node in zone_node.items()}
@@ -3283,6 +3556,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     pares = multiclass.aplicar_fator_k(
                         [multiclass.Classe('demanda', pares, 1.0, False)], f
                     )[0].od_pairs
+                pares = self._expandir_od_conectores(pares)
                 assign_kwargs = {'max_iter': max_iter, 'gap_tol': gap_tol}
                 if method == 'sue':
                     assign_kwargs['theta'] = theta
@@ -3290,7 +3564,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     g, arcs, pares, method=method, **assign_kwargs)
                 custos = skims.custos_equilibrio(
                     arcs, flows, method=stats.get('metodo', method))
-                linhas, _resumo = skims.calcular_skims(g, custos, zone_node)
+                linhas, _resumo = skims.calcular_skims(
+                    g, custos, zone_node,
+                    conectores_por_zona=getattr(
+                        self, 'traffic_conectores_zona', None))
                 return {
                     (o, d): t_h for o, d, t_h, _tl, _km, alc in linhas
                     if alc and t_h is not None
@@ -4207,6 +4484,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 self.tr(
                     'ODME does not support SUE (logit, Dial): choose AoN, '
                     'MSA, FW, CFW or BFW on the Assignment tab.'
+                ),
+                level='warning',
+            )
+            return
+        if self.taConectoresPorZona.value() > 1:
+            self._push_message(
+                self.tr(
+                    'ODME does not support multiple connectors per zone: set '
+                    '"Connectors per zone" back to 1 on the Assignment tab.'
                 ),
                 level='warning',
             )

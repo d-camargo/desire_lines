@@ -265,6 +265,24 @@ Measured by `scripts/bench_movimentos.py` on a synthetic two-way **112×112-node
 
 Expanding 100% of the nodes in a 4-leg grid multiplies arcs by ~5× (~6× with Akçelik approaches) and nodes by ~8× (~12× with Akçelik approaches), raising per-iteration cost by ~7× for BFW and SUE with fixed penalties — and ~10–11× with Akçelik approaches (while `expandir` itself takes ~1.9–2.3 s). In practice, expansion is **selective**: only nodes with an explicit control or rule are split, keeping the cost proportional to the fraction of modelled intersections.
 
+### Large-network performance — OSM profile (benchmark)
+
+Measured by `scripts/bench_rede_grande.py` (offline, no QGIS) on a synthetic two-way grid with degree-2 node chains between intersections (urban OSM profile), comparing the **"before"** baseline against **"after graph"** (`traffic/graph.py` with integer node indices, flat CSR adjacency lists, and reused Dijkstra buffers, plus a spatial grid index in `anchor_centroids`). Wall-clock time is measured without `tracemalloc` (avoiding instrumentation overhead) and peak memory is measured with `tracemalloc` in a dedicated pass per stage (for BFW, with `reset_peak` right before iteration 4).
+
+* **Measurement date**: 2026-12-07.
+* **Machine**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7.8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3.
+* **Network size**: **123×123-intersection** grid (15,129 intersections), **5 segments per corridor** (4 intermediate degree-2 nodes between adjacent intersections; **120,048 degree-2 nodes**, or 88.8% of the 135,177 grid nodes), **150,060 features** (`secondary` every 4th corridor and `tertiary` elsewhere, two-way) → **300,120 raw directed arcs**; **16 zones** on a 4×4 grid (240 OD pairs at 200 veh/h each), yielding **300,184 arcs** (300,152 real + 32 connectors) and **135,209 nodes** in the graph after `anchor_centroids`.
+
+| Stage | Time — before (s) | Time — after graph (s) | Peak memory — before (`tracemalloc`, MiB) | Peak memory — after graph (`tracemalloc`, MiB) |
+|---|---:|---:|---:|---:|
+| `build_network` | 15.43 | 15.49 | 381.4 | 381.4 |
+| `anchor_centroids` | 4.72 | 1.48 | 107.7 | 38.4 |
+| `build_graph` | 0.46 | 0.41 | 39.1 | 41.5 |
+| 1 Dijkstra (`shortest_paths`) | 0.55 | 0.27 | 18.5 | 15.6 |
+| 1 BFW iteration (it. 4, `bfw` direction) | 10.65 | 8.06 | 93.7 | 97.0 |
+
+In the **"after graph"** pass, 1 full Dijkstra takes half the time (**0.55 s → 0.27 s**, −16% peak memory), `anchor_centroids` with the spatial grid index runs **3.2× faster** (**4.72 s → 1.48 s**) with **64% less memory** (**107.7 → 38.4 MiB**), and 1 BFW iteration drops from **10.65 s to 8.06 s** (−24%).
+
 ---
 
 ## 6. Validation on Sioux Falls

@@ -22,11 +22,57 @@ from qgis.core import (
     QgsVectorLayer,
 )
 
-from desire_lines.traffic import malha_gisbr, oficiais
+from desire_lines.traffic import malha_gisbr, malha_osm, oficiais
 from desire_lines.traffic.download_task import MalhaDownloadTask
 from desire_lines.traffic.outputs import _create_field
 
 RELATORIO = {'uf': 'MG', 'fontes': [], 'costura': {}, 'feicoes': 2}
+RELATORIO_OSM = {
+    'fonte': 'osm',
+    'crs': 'EPSG:31983',
+    'consolidacao': {
+        'raio_m': 20.0,
+        'nos_antes': 6,
+        'nos_depois': 4,
+        'arcos_antes': 4,
+        'arcos_depois': 2,
+        'grupos': 1,
+    },
+    'atributos': {
+        'total': 2,
+        'sem_lanes': 1,
+        'sem_maxspeed': 2,
+        'por_classe': {},
+    },
+    'feicoes': 2,
+}
+
+
+def _osm_line_layer():
+    layer = QgsVectorLayer('LineString?crs=EPSG:31983', 'malha_osm', 'memory')
+    _tipo_qgis = {'Integer': 'int', 'Integer64': 'int64', 'Real': 'double'}
+    fields = [_create_field(n, _tipo_qgis.get(t, 'string'))
+              for n, t in malha_osm.ESQUEMA_OSM.items()]
+    layer.dataProvider().addAttributes(fields)
+    layer.updateFields()
+
+    feats = []
+    for idx, pts in enumerate(([(0, 0), (100, 0)], [(100, 0), (100, 100)]), start=1):
+        feat = QgsFeature(layer.fields())
+        feat.setGeometry(QgsGeometry.fromPolylineXY(
+            [QgsPointXY(x, y) for x, y in pts]))
+        feat['link_id'] = idx
+        feat['osm_way_id'] = 1000 + idx
+        feat['fonte'] = 'osm'
+        feat['name'] = f'Rua {idx}'
+        feat['classe_funcional'] = 'primary'
+        feat['lanes'] = 2 if idx == 1 else None
+        feat['vel_livre'] = None
+        feat['mao_unica'] = 1
+        feats.append(feat)
+    layer.dataProvider().addFeatures(feats)
+    layer.updateExtents()
+    return layer
 
 
 def _line_layer():
@@ -153,6 +199,69 @@ class MalhaDownloadTaskTest(unittest.TestCase):
         self.task.finished(False)
         self.assertEqual(len(received), 1)
         self.assertIs(received[0], self.task)
+
+    def test_run_osm_mode_calls_baixar_malha_osm_and_writes_gpkg(self):
+        """Modo 'osm': chama malha_osm.baixar_malha_osm e grava malha_osm_* no GPKG."""
+        task = MalhaDownloadTask(
+            'download OSM MG', 'MG', None, None, [], self.limite,
+            self.ctx, self.out_path, 'malha_osm_mg',
+            tipo_malha='osm', raio_consolidacao_m=15.0)
+        with patch('desire_lines.traffic.malha_osm.baixar_malha_osm',
+                   return_value=(_osm_line_layer(), dict(RELATORIO_OSM))) as mock_osm, \
+             patch('desire_lines.traffic.malha_gisbr.baixar_malha') as mock_oficial:
+            self.assertTrue(task.run())
+
+        mock_oficial.assert_not_called()
+        mock_osm.assert_called_once()
+        kwargs = mock_osm.call_args.kwargs
+        self.assertIs(kwargs['limite'], self.limite)
+        self.assertIsNone(kwargs['bbox'])
+        self.assertIsNone(kwargs['bbox_crs'])
+        self.assertEqual(kwargs['raio_consolidacao_m'], 15.0)
+        self.assertIs(kwargs['transform_context'], self.ctx)
+        self.assertIsNotNone(kwargs['feedback'])
+
+        self.assertEqual(task.tipo_malha, 'osm')
+        self.assertEqual(task.tabela, 'malha_osm_mg')
+        self.assertEqual(task.uri, self.out_path + '|layername=malha_osm_mg')
+        self.assertEqual(task.relatorio, RELATORIO_OSM)
+        self.assertIsNone(task.erro)
+        self.assertFalse(task.cancelado)
+
+        written = QgsVectorLayer(task.uri, 'w', 'ogr')
+        self.assertTrue(written.isValid())
+        self.assertEqual(written.featureCount(), 2)
+        names = [n for n in written.fields().names() if n != 'fid']
+        self.assertEqual(names, list(malha_osm.ESQUEMA_OSM.keys()))
+        self.assertFalse(any(isinstance(v, QgsVectorLayer)
+                             for v in vars(task).values()))
+
+    def test_run_osm_mode_cancel_and_error(self):
+        """No modo 'osm', DownloadCancelado marca cancelado e exceção preenche erro."""
+        task_cancel = MalhaDownloadTask(
+            'download OSM', 'MG', None, None, [], self.limite,
+            self.ctx, self.out_path, 'malha_osm_mg', tipo_malha='osm')
+        with patch('desire_lines.traffic.malha_osm.baixar_malha_osm',
+                   side_effect=malha_osm.DownloadCancelado('cancelado')):
+            self.assertFalse(task_cancel.run())
+        self.assertTrue(task_cancel.cancelado)
+        self.assertIsNone(task_cancel.erro)
+
+        task_err = MalhaDownloadTask(
+            'download OSM', 'MG', None, None, [], self.limite,
+            self.ctx, self.out_path, 'malha_osm_mg', tipo_malha='osm')
+        with patch('desire_lines.traffic.malha_osm.baixar_malha_osm',
+                   side_effect=RuntimeError('OSM/Overpass: timeout')):
+            self.assertFalse(task_err.run())
+        self.assertFalse(task_err.cancelado)
+        self.assertEqual(task_err.erro, 'OSM/Overpass: timeout')
+
+    def test_invalid_tipo_malha_raises_value_error(self):
+        """tipo_malha fora de ('oficial', 'osm') levanta ValueError."""
+        with self.assertRaises(ValueError):
+            MalhaDownloadTask(
+                'download', 'MG', None, None, [], self.limite,
+                self.ctx, self.out_path, 'malha_x', tipo_malha='desconhecido')
 
 
 if __name__ == '__main__':

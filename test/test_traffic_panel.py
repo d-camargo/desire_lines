@@ -869,6 +869,315 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         mock_baixar.assert_not_called()
         self.assertEqual(self.dialog.last_message[0], 'critical')
 
+    # --- Issue #12: urban OSM download mode ---------------------------------
+
+    RELATORIO_OSM = {
+        'fonte': 'osm',
+        'bbox_4674': (-44.0, -20.0, -43.9, -19.9),
+        'crs': 'EPSG:31983',
+        'consolidacao': {
+            'raio_m': 20.0,
+            'nos_antes': 120,
+            'nos_depois': 95,
+            'arcos_antes': 180,
+            'arcos_depois': 160,
+            'grupos': 12,
+        },
+        'atributos': {
+            'total': 160,
+            'sem_lanes': 14,
+            'sem_maxspeed': 22,
+            'por_classe': {},
+        },
+        'feicoes': 160,
+        'tempos_s': {
+            'download': 1.2,
+            'topologia': 0.3,
+            'filtro': 0.1,
+            'consolidacao': 0.4,
+            'camada': 0.2,
+            'total': 2.2,
+        },
+    }
+
+    def test_malha_tipo_has_oficial_and_osm(self):
+        """taMalhaTipo exposes 'oficial' (default) and 'osm' (decisão 3)."""
+        combo = self.dialog.taMalhaTipo
+        self.assertEqual(combo.count(), 2)
+        datas = [combo.itemData(i) for i in range(combo.count())]
+        self.assertEqual(datas, ['oficial', 'osm'])
+        self.assertEqual(self.dialog._malha_tipo(), 'oficial')
+
+    @patch('desire_lines.traffic_panel.gisbr_bridge.fontes_rodoviarias')
+    def test_osm_mode_disables_sources_and_gates_download_on_osm_disponivel(
+            self, mock_fontes):
+        """With 'osm', taSources is disabled and download requires gisbr_bridge.osm_disponivel()."""
+        from qgis.core import QgsProject
+        mock_fontes.return_value = [{'id': 'dnit_snv', 'nome': 'Malha DNIT'}]
+        with patch('desire_lines.traffic.gisbr_bridge.is_available',
+                   return_value=True), \
+             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel',
+                   return_value=False):
+            self.dialog.taNetFromGisbr.setChecked(True)
+            self.dialog.taUf.setText('MG')
+            self.dialog.taMalhaTipo.setCurrentIndex(
+                self.dialog.taMalhaTipo.findData('oficial'))
+            self.assertTrue(self.dialog.taSources.isEnabled())
+            self.assertTrue(self.dialog.taLabelSources.isEnabled())
+            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
+
+            # Switch to OSM with osm_disponivel() == False
+            self.dialog.taMalhaTipo.setCurrentIndex(
+                self.dialog.taMalhaTipo.findData('osm'))
+            self.assertFalse(self.dialog.taSources.isEnabled())
+            self.assertFalse(self.dialog.taLabelSources.isEnabled())
+            self.assertFalse(self.dialog.taDownloadNetwork.isEnabled())
+            self.assertIn('OSM', self.dialog.taGisbrWarning.text())
+
+        # With osm_disponivel() == True, download works even with no checked sources
+        with patch('desire_lines.traffic.gisbr_bridge.is_available',
+                   return_value=True), \
+             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel',
+                   return_value=True):
+            self.dialog.taSources.clear()
+            self.dialog._update_traffic_tab_state()
+            self.assertFalse(self.dialog.taSources.isEnabled())
+            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
+
+            # Regional recorte without selection disables download
+            self.dialog.taRecorte.clear()
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('rm'))
+            self.dialog._update_traffic_tab_state()
+            self.assertFalse(self.dialog.taDownloadNetwork.isEnabled())
+            self.dialog.taRecorte.addItem('Grande BH', '04501')
+            self.dialog.taRecorte.setCurrentIndex(0)
+            self.dialog._update_traffic_tab_state()
+            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
+
+            # Centroid mode without UF: disabled until a centroids layer is chosen
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('centroides'))
+            self.dialog.taUf.setText('')
+            self.dialog.taCentroidsCombo.setLayer(None)
+            self.dialog._update_traffic_tab_state()
+            self.assertFalse(self.dialog.taDownloadNetwork.isEnabled())
+
+            cent = self._point_layer('EPSG:31983', [(1, 0.0, 0.0), (2, 100.0, 100.0)])
+            QgsProject.instance().addMapLayers([cent])
+            self.addCleanup(lambda: QgsProject.instance().removeMapLayers([cent.id()]))
+            self.dialog.taCentroidsCombo.setLayer(cent)
+            self.dialog._update_traffic_tab_state()
+            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
+
+    @patch('desire_lines.traffic_panel.gisbr_bridge.limite_recorte')
+    @patch('desire_lines.traffic_panel.gisbr_bridge.limite_uf')
+    def test_run_download_osm_mode_table_names_for_uf_recorte_and_centroids(
+            self, mock_limite_uf, mock_limite_recorte):
+        """OSM run_download sets tipo_malha='osm' and table malha_osm_<uf ou recorte>."""
+        from qgis.core import QgsGeometry, QgsProject
+        pol_uf = QgsGeometry.fromWkt('POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))')
+        pol_rm = QgsGeometry.fromWkt('POLYGON((0 0, 0.5 0, 0.5 0.5, 0 0.5, 0 0))')
+        mock_limite_uf.return_value = pol_uf
+        mock_limite_recorte.return_value = pol_rm
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic.gisbr_bridge.is_available', return_value=True), \
+             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel', return_value=True), \
+             patch('desire_lines.traffic_panel.QgsApplication') as mock_app:
+            self.dialog.taNetFromGisbr.setChecked(True)
+            self.dialog.taMalhaTipo.setCurrentIndex(
+                self.dialog.taMalhaTipo.findData('osm'))
+            self.dialog.taUf.setText('MG')
+
+            # 1) Whole state (uf) -> malha_osm_mg
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('uf'))
+            self.dialog.run_download()
+            task_uf = mock_app.taskManager.return_value.addTask.call_args[0][0]
+            self.assertEqual(task_uf.tipo_malha, 'osm')
+            self.assertEqual(task_uf.tabela, 'malha_osm_mg')
+            self.assertIs(task_uf.limite, pol_uf)
+            self.assertEqual(task_uf.ids_fontes, [])
+
+            # 2) Regional recorte (rm) -> malha_osm_rm_04501
+            self.dialog._download_task = None
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('rm'))
+            self.dialog.taRecorte.clear()
+            self.dialog.taRecorte.addItem('Grande BH', '04501')
+            self.dialog.taRecorte.setCurrentIndex(0)
+            self.dialog.run_download()
+            task_rm = mock_app.taskManager.return_value.addTask.call_args[0][0]
+            self.assertEqual(task_rm.tipo_malha, 'osm')
+            self.assertEqual(task_rm.tabela, 'malha_osm_rm_04501')
+            self.assertIs(task_rm.limite, pol_rm)
+
+            # 3) Centroids without UF -> malha_osm_centroides
+            self.dialog._download_task = None
+            cent = self._point_layer('EPSG:31983', [(1, 0.0, 0.0), (2, 100.0, 100.0)])
+            QgsProject.instance().addMapLayers([cent])
+            self.addCleanup(lambda: QgsProject.instance().removeMapLayers([cent.id()]))
+            self.dialog.taCentroidsCombo.setLayer(cent)
+            self.dialog.taZoneIdField.setField('id')
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('centroides'))
+            self.dialog.taUf.setText('')
+            self.dialog.run_download()
+            task_cent = mock_app.taskManager.return_value.addTask.call_args[0][0]
+            self.assertEqual(task_cent.tipo_malha, 'osm')
+            self.assertEqual(task_cent.tabela, 'malha_osm_centroides')
+            self.assertIsNone(task_cent.limite)
+            self.assertIsNotNone(task_cent.bbox)
+
+    @patch('desire_lines.traffic_panel.gisbr_bridge.limite_uf')
+    def test_run_download_osm_end_to_end_and_error(self, mock_limite_uf):
+        """OSM run_download -> task.run -> concluida loads malha_osm_mg and reports consolidation/attrs."""
+        import os
+        import tempfile
+        from qgis.core import QgsGeometry, QgsProject, QgsVectorLayer
+        from desire_lines.traffic import malha_osm
+        from desire_lines.traffic.outputs import _create_field
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out_path = os.path.join(tmp.name, 'out.gpkg')
+        self.dialog.taOutputFile.setFilePath(out_path)
+        mock_limite_uf.return_value = QgsGeometry.fromWkt(
+            'POLYGON((-44 -20, -43.9 -20, -43.9 -19.9, -44 -19.9, -44 -20))')
+
+        layer = self._line_layer('EPSG:31983', self.GEO_LINES)
+        _tipo_qgis = {'Integer': 'int', 'Integer64': 'int64', 'Real': 'double'}
+        layer.dataProvider().addAttributes([
+            _create_field(n, _tipo_qgis.get(t, 'string'))
+            for n, t in malha_osm.ESQUEMA_OSM.items()
+        ])
+        layer.updateFields()
+
+        loaded = []
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            QgsProject.instance().addMapLayers([lyr])
+            self.addCleanup(
+                lambda: QgsProject.instance().removeMapLayers([lyr.id()]))
+            loaded.append(lyr)
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic.gisbr_bridge.is_available', return_value=True), \
+             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel', return_value=True), \
+             patch('desire_lines.traffic_panel.QgsApplication') as mock_app:
+            self.dialog.taNetFromGisbr.setChecked(True)
+            self.dialog.taMalhaTipo.setCurrentIndex(
+                self.dialog.taMalhaTipo.findData('osm'))
+            self.dialog.taUf.setText('MG')
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('uf'))
+            self.dialog.run_download()
+            task = mock_app.taskManager.return_value.addTask.call_args[0][0]
+
+            with patch('desire_lines.traffic.malha_osm.baixar_malha_osm',
+                       return_value=(layer, dict(self.RELATORIO_OSM))) as mock_osm:
+                ok = task.run()
+                task.finished(ok)
+
+        self.assertTrue(ok)
+        mock_osm.assert_called_once()
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(task.uri, out_path + '|layername=malha_osm_mg')
+        self.assertIs(self.dialog.taNetworkCombo.currentLayer(), loaded[0])
+        self.assertTrue(self.dialog.taNetFromLayer.isChecked())
+        self.assertIsNone(self.dialog._download_task)
+        level, msg = self.dialog.last_message
+        self.assertEqual(level, 'warning')
+        self.assertIn('malha_osm_mg', msg)
+        self.assertIn('120 → 95', msg)
+        self.assertIn('180 → 160', msg)
+        self.assertIn('14 without lanes', msg)
+        self.assertIn('22 without maxspeed', msg)
+
+        # Failure in OSM task becomes a critical message with error text
+        self.dialog._download_task = object()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog._on_download_concluido(self._done_task(
+                erro='OSM/Overpass: 429',
+                tabela='malha_osm_mg',
+                tipo_malha='osm',
+            ))
+        self.assertEqual(self.dialog.last_message[0], 'critical')
+        self.assertIn('OSM/Overpass: 429', self.dialog.last_message[1])
+
+    @patch('desire_lines.traffic_panel.QgsMessageLog.logMessage')
+    def test_report_download_osm_logs_consolidation_attrs_and_times(self, mock_log):
+        """_report_download with fonte='osm' reports nodes/arcs before/after, missing lanes/maxspeed, and logs phases."""
+        self.dialog._report_download(dict(self.RELATORIO_OSM), 'malha_osm_mg')
+        level, text = self.dialog.last_message
+        self.assertEqual(level, 'warning')
+        self.assertIn('160 segment(s)', text)
+        self.assertIn('malha_osm_mg', text)
+        self.assertIn('nodes 120 → 95', text)
+        self.assertIn('arcs 180 → 160', text)
+        self.assertIn('14 without lanes', text)
+        self.assertIn('22 without maxspeed', text)
+
+        logged = [call[0][0] for call in mock_log.call_args_list]
+        self.assertEqual(len(logged), 3)
+        self.assertIn('radius 20 m', logged[0])
+        self.assertIn('12 cluster(s)', logged[0])
+        self.assertIn('14 without lanes, 22 without maxspeed', logged[1])
+        self.assertIn('total 2.2s', logged[2])
+
+        # With zero missing attributes, message bar level is 'success'
+        rel_ok = dict(self.RELATORIO_OSM)
+        rel_ok['atributos'] = {'total': 160, 'sem_lanes': 0, 'sem_maxspeed': 0, 'por_classe': {}}
+        self.dialog._report_download(rel_ok, 'malha_osm_mg')
+        self.assertEqual(self.dialog.last_message[0], 'success')
+
+    def test_pt_osm_download_translations_compiled(self):
+        """New OSM download strings exist in DesireLines_pt.qm and format cleanly."""
+        import os
+        from qgis.PyQt.QtCore import QCoreApplication, QTranslator
+
+        qm_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm')
+        translator = QTranslator()
+        self.assertTrue(translator.load(qm_path))
+        QCoreApplication.installTranslator(translator)
+        self.addCleanup(QCoreApplication.removeTranslator, translator)
+
+        self.assertEqual(
+            QCoreApplication.translate('DesireLinesTrafficPanel', 'Network type'),
+            'Tipo de malha')
+        self.assertEqual(
+            QCoreApplication.translate('TrafficAssignmentPanel', 'Official highway (SNV/DER)'),
+            'Rodoviária oficial (SNV/DER)')
+        self.assertEqual(
+            QCoreApplication.translate('TrafficAssignmentPanel', 'Urban OSM (Overpass)'),
+            'Urbana OSM (Overpass)')
+        msg = QCoreApplication.translate(
+            'TrafficAssignmentPanel',
+            'OSM urban network downloaded: {feicoes} segment(s) into {table} — '
+            'consolidation: nodes {nos_antes} → {nos_depois}, arcs {arcos_antes} → {arcos_depois}; '
+            'missing attributes: {sem_lanes} without lanes, {sem_maxspeed} without maxspeed'
+        ).format(
+            feicoes=160, table='malha_osm_mg',
+            nos_antes=120, nos_depois=95,
+            arcos_antes=180, arcos_depois=160,
+            sem_lanes=14, sem_maxspeed=22,
+        )
+        self.assertIn('Malha urbana OSM baixada: 160 trecho(s) em malha_osm_mg', msg)
+        self.assertIn('nós 120 → 95', msg)
+        self.assertIn('arcos 180 → 160', msg)
+        self.assertIn('14 sem lanes, 22 sem maxspeed', msg)
+
     # --- D1/D4: metric working CRS ------------------------------------------
 
     # Sioux Falls area (UTM zone 14N): an L of two links and a centroid near
@@ -878,6 +1187,22 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         [(-96.760, 43.610), (-96.760, 43.620)],
     ]
     GEO_CENTROIDS = [(-96.7701, 43.6101), (-96.7601, 43.6199)]
+
+    @staticmethod
+    def _point_layer(authid, points):
+        """Memory Point layer in ``authid`` with integer field ``id``."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
+        layer = QgsVectorLayer(
+            'Point?crs={}&field=id:integer'.format(authid), 'centroids', 'memory')
+        feats = []
+        for zid, x, y in points:
+            feat = QgsFeature(layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat['id'] = zid
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        layer.updateExtents()
+        return layer
 
     @staticmethod
     def _line_layer(authid, lines):
@@ -1913,6 +2238,111 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             expected_t0 = network.calculate_free_flow_time(arc.length, 50)
             self.assertAlmostEqual(arc.t0, expected_t0)
             self.assertEqual(arc.capacity, 1234.0)
+
+    # --- D6 (decisão 6): connectors per zone and forbidden classes ----------
+
+    def test_d6_conector_widgets_in_assignment_tab_with_defaults(self):
+        """taConectoresPorZona (padrão 1) e taClassesProibidasConector (vazio) na aba Alocação."""
+        tabs = self.dialog.taTabs
+        assignment_page = tabs.widget(2)
+        for widget in (self.dialog.taConectoresPorZona,
+                       self.dialog.taClassesProibidasConector):
+            self.assertTrue(assignment_page.isAncestorOf(widget))
+            self.assertTrue(self.dialog.taAssignGroup.isAncestorOf(widget))
+            for idx in (0, 1, 3):
+                self.assertFalse(tabs.widget(idx).isAncestorOf(widget))
+        self.assertEqual(self.dialog.taConectoresPorZona.value(), 1)
+        self.assertEqual(self.dialog.taConectoresPorZona.minimum(), 1)
+        self.assertEqual(self.dialog.taClassesProibidasConector.text(), '')
+
+    def test_d6_classes_proibidas_parsing_do_campo(self):
+        """_conector_classes_proibidas separa por vírgula, ponto e vírgula ou espaço."""
+        d = self.dialog
+        self.assertEqual(d._conector_classes_proibidas(), ())
+        d.taClassesProibidasConector.setText('motorway, motorway_link')
+        self.assertEqual(
+            d._conector_classes_proibidas(), ('motorway', 'motorway_link'))
+        d.taClassesProibidasConector.setText(' motorway;trunk\tprimary ')
+        self.assertEqual(
+            d._conector_classes_proibidas(), ('motorway', 'trunk', 'primary'))
+
+    def test_d6_build_traffic_network_n_conectores_e_subzonas(self):
+        """build_traffic_network com n_conectores=2: sub-zonas e mapa por zona; k=1 mantém o contrato."""
+        roads = [
+            {'id': 1, 'geometry': [(0, 0), (100, 0)]},
+            {'id': 2, 'geometry': [(100, 0), (100, 100)]},
+        ]
+        # Z0 no cotovelo projeta nos dois links; Z1 só no link 1 (max 50 m)
+        centroids = [(95.0, 5.0), (0.0, -10.0)]
+        kwargs = dict(
+            road_layer=roads,
+            centroids=centroids,
+            zone_keys=['Z0', 'Z1'],
+            max_dist_m=50.0,
+        )
+
+        _g, arcs_k1, zone_node_k1, _unc = self.dialog.build_traffic_network(
+            **kwargs)
+        # Contrato de sempre: nó virtual 2-tupla e traffic_conectores_zona None
+        self.assertEqual(
+            zone_node_k1,
+            {'Z0': (network.CONNECTOR_LINK_ID, 0),
+             'Z1': (network.CONNECTOR_LINK_ID, 1)})
+        self.assertIsNone(self.dialog.traffic_conectores_zona)
+        self.assertEqual(
+            sorted(str(a.arc_id) for a in arcs_k1
+                   if a.scope == network.CONNECTOR_LINK_ID),
+            sorted(["('conector-0', 'fw')", "('conector-0', 'bw')",
+                    "('conector-1', 'fw')", "('conector-1', 'bw')"]))
+
+        _g, arcs_k2, zone_node_k2, _unc2 = self.dialog.build_traffic_network(
+            n_conectores=2, **kwargs)
+        self.assertEqual(
+            zone_node_k2,
+            {'Z0': (network.CONNECTOR_LINK_ID, 0, 0),
+             'Z1': (network.CONNECTOR_LINK_ID, 1, 0)})
+        self.assertEqual(
+            self.dialog.traffic_conectores_zona,
+            {'Z0': [(network.CONNECTOR_LINK_ID, 0, 0),
+                    (network.CONNECTOR_LINK_ID, 0, 1)],
+             'Z1': [(network.CONNECTOR_LINK_ID, 1, 0)]})
+        self.assertEqual(
+            sorted(str(a.arc_id) for a in arcs_k2
+                   if a.scope == network.CONNECTOR_LINK_ID),
+            sorted(["('conector-0-0', 'fw')", "('conector-0-0', 'bw')",
+                    "('conector-0-1', 'fw')", "('conector-0-1', 'bw')",
+                    "('conector-1-0', 'fw')", "('conector-1-0', 'bw')"]))
+
+        # Nova rodada com o padrão k=1 reseta o mapa de sub-zonas
+        _g, _arcs, _zn, _unc3 = self.dialog.build_traffic_network(**kwargs)
+        self.assertIsNone(self.dialog.traffic_conectores_zona)
+
+    def test_d6_build_traffic_network_repassa_classes_proibidas(self):
+        """classes_proibidas desvia a âncora do link proibido para a via local."""
+        roads = [
+            {'id': 'mw', 'geometry': [(0, 0), (100, 0)],
+             'highway': 'motorway'},
+            {'id': 'local', 'geometry': [(0, 30), (100, 30)],
+             'highway': 'residential'},
+        ]
+        _g, arcs, _zn, _unc = self.dialog.build_traffic_network(
+            road_layer=roads, centroids=[(50.0, 5.0)],
+            zone_keys=['Z'], max_dist_m=50.0,
+            classes_proibidas=('motorway',),
+        )
+        conn_fw = next(a for a in arcs
+                       if a.scope == network.CONNECTOR_LINK_ID and a.forward)
+        self.assertEqual(conn_fw.to_node, (50.0, 30.0))
+
+    def test_d6_run_odme_bloqueada_com_k_maior_que_um(self):
+        """run_odme com Conectores por zona > 1 só avisa e não prepara a rede."""
+        d = self.dialog
+        d.taConectoresPorZona.setValue(2)
+        d._prepare_assignment = MagicMock()
+        d.run_odme()
+        d._prepare_assignment.assert_not_called()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('multiple connectors per zone', d.last_message[1])
 
     # --- D5: export calibrated OD matrix button in calibration tab ----------
 
@@ -5717,12 +6147,17 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             )
         ]
         self.assertEqual(len(rows), len(set(rows)))
+        # Conectores por zona / classes proibidas (decisão 6) logo abaixo dos
+        # parâmetros do conector, antes do método (linha 6).
         self.assertEqual(
-            grid.getItemPosition(grid.indexOf(d.taOsmRestrictionsFile))[0], 12
+            grid.getItemPosition(grid.indexOf(d.taConectoresPorZona))[0], 6
+        )
+        self.assertEqual(
+            grid.getItemPosition(grid.indexOf(d.taOsmRestrictionsFile))[0], 13
         )
         self.assertEqual(
             grid.getItemPosition(grid.indexOf(d.taIntersectionFlowDelayCheck))[0],
-            13,
+            14,
         )
 
         # Filtros: pontos para interseções; vetorial (inclui NoGeometry) para conversões
@@ -6290,6 +6725,251 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             any('77' in msg and 'via' in msg for msg in logged_warnings),
             logged_warnings,
         )
+
+    # --- Tabela de classes (CSV) no grupo de parâmetros (issue #12) ---
+
+    def test_class_table_widget_in_params_group_and_pt_translations(self):
+        """Campo Tabela de classes (CSV) fica em taParamsGroup com filtro CSV e tradução PT-BR."""
+        from qgis.PyQt.QtCore import QCoreApplication, QTranslator
+        from qgis.gui import QgsFileWidget
+
+        d = self.dialog
+        self.assertIsInstance(d.taClassTableFile, QgsFileWidget)
+        self.assertTrue(d.taParamsGroup.isAncestorOf(d.taClassTableFile))
+        self.assertTrue(d.taParamsGroup.isAncestorOf(d.taLabelClassTable))
+        self.assertEqual(d.taLabelClassTable.text(), 'Class table (CSV)')
+        self.assertEqual(d.taClassTableFile.filePath(), '')
+        expected_mode = (
+            QgsFileWidget.StorageMode.GetFile
+            if hasattr(QgsFileWidget, 'StorageMode')
+            else QgsFileWidget.GetFile
+        )
+        self.assertEqual(d.taClassTableFile.storageMode(), expected_mode)
+        self.assertIn('*.csv', d.taClassTableFile.filter())
+        for idx in range(d.taTabs.count()):
+            page = d.taTabs.widget(idx)
+            if idx == 1:
+                self.assertTrue(page.isAncestorOf(d.taClassTableFile))
+            else:
+                self.assertFalse(page.isAncestorOf(d.taClassTableFile))
+
+        qm_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm',
+        )
+        translator = QTranslator()
+        self.assertTrue(translator.load(qm_path))
+        QCoreApplication.installTranslator(translator)
+        self.addCleanup(QCoreApplication.removeTranslator, translator)
+
+        self.assertEqual(
+            QCoreApplication.translate('DesireLinesTrafficPanel', 'Class table (CSV)'),
+            'Tabela de classes (CSV)',
+        )
+        self.assertEqual(
+            QCoreApplication.translate(
+                'TrafficAssignmentPanel', "Could not read class table '{}': {}"
+            ).format('/tmp/classes.csv', 'Linha 2: erro'),
+            "Não foi possível ler a tabela de classes '/tmp/classes.csv': Linha 2: erro",
+        )
+
+    def _class_table_urban_setup(self):
+        """Prepara rede urbana (1 link secondary de 1000 m), centróides, matriz OD e posto."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
+
+        d = self.dialog
+        project = QgsProject.instance()
+
+        road = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=link_id:string&field=classe_funcional:string',
+            'malha_urb_cls', 'memory',
+        )
+        rf = QgsFeature(road.fields())
+        rf.setGeometry(QgsGeometry.fromPolylineXY([
+            QgsPointXY(300000.0, 7400000.0),
+            QgsPointXY(301000.0, 7400000.0),
+        ]))
+        rf.setAttributes(['L1', 'secondary'])
+        road.dataProvider().addFeatures([rf])
+        road.updateExtents()
+
+        cents = QgsVectorLayer(
+            'Point?crs=EPSG:31983&field=zone_id:int', 'cents_cls', 'memory',
+        )
+        c_feats = []
+        for zid, x in ((1, 300000.0), (2, 301000.0)):
+            cf = QgsFeature(cents.fields())
+            cf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, 7400000.0)))
+            cf.setAttributes([zid])
+            c_feats.append(cf)
+        cents.dataProvider().addFeatures(c_feats)
+        cents.updateExtents()
+
+        matrix = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double',
+            'od_cls', 'memory',
+        )
+        mf = QgsFeature(matrix.fields())
+        mf.setAttributes([1, 2, 500.0])
+        matrix.dataProvider().addFeatures([mf])
+
+        posts = QgsVectorLayer(
+            'Point?crs=EPSG:31983&field=posto:string&field=vmd:double',
+            'postos_cls', 'memory',
+        )
+        pf = QgsFeature(posts.fields())
+        pf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(300500.0, 7400000.0)))
+        pf.setAttributes(['P1', 500.0])
+        posts.dataProvider().addFeatures([pf])
+        posts.updateExtents()
+
+        layers = [road, cents, matrix, posts]
+        project.addMapLayers(layers)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in layers]))
+
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road)
+        d.taIdField.setField('link_id')
+        d.taCentroidsCombo.setLayer(cents)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('fluxo')
+        d.taCountsCombo.setLayer(posts)
+        d.taCountField.setField('vmd')
+        d.taPostIdField.setField('posto')
+        d.taMethod.setCurrentIndex(4)  # BFW
+        d.taMaxIter.setValue(20)
+        d.taOdmeOuterIter.setValue(2)
+        d.taOdmeInnerIter.setValue(5)
+
+        published = []
+
+        def _fake_write(mem, tbl):
+            project.addMapLayer(mem)
+            self.addCleanup(lambda lid=mem.id(): project.removeMapLayers([lid]))
+            published.append((tbl, mem))
+            return mem
+
+        d._write_layer_to_gpkg = _fake_write
+        return published
+
+    def test_class_table_csv_passed_to_capacity_assignment_skims_odme_and_select_link(self):
+        """Tabela de classes CSV é lida e repassada a build_network em capacidade, alocação+skims, ODME e select-link."""
+        d = self.dialog
+        published = self._class_table_urban_setup()
+
+        tmpdir = tempfile.mkdtemp(prefix='desire_cls_csv_')
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        csv_path = os.path.join(tmpdir, 'classes.csv')
+        with open(csv_path, 'w', encoding='utf-8') as fh:
+            fh.write('classe,lanes,vel_livre,cap_faixa\n')
+            fh.write('secondary,3,50,1000\n')
+        d.taClassTableFile.setFilePath(csv_path)
+
+        esperado = {'secondary': {'lanes': 3, 'vel_livre': 50.0, 'cap_faixa': 1000.0}}
+        mock_iface = MagicMock()
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file'), \
+             patch(
+                 'desire_lines.traffic_panel.network.build_network',
+                 wraps=network.build_network,
+             ) as mock_build:
+            # 1) Capacidade
+            d.run_capacity()
+            self.assertEqual(d.last_message[0], 'success', d.last_message)
+            self.assertEqual(mock_build.call_count, 1)
+            self.assertEqual(mock_build.call_args.kwargs.get('tabela_classes'), esperado)
+            cap_layer = published[-1][1]
+            cap_feats = list(cap_layer.getFeatures())
+            self.assertEqual(len(cap_feats), 2)
+            self.assertEqual(cap_feats[0]['faixas'], 3)
+            self.assertAlmostEqual(cap_feats[0]['vel_livre'], 50.0, places=6)
+            self.assertAlmostEqual(cap_feats[0]['capacidade'], 3000.0, places=6)
+
+            # 2) Alocação + Skims
+            published.clear()
+            mock_build.reset_mock()
+            d.taSkimCheck.setChecked(True)
+            d.run_assignment()
+            self.assertEqual(d.last_message[0], 'success', d.last_message)
+            self.assertEqual(mock_build.call_count, 1)
+            self.assertEqual(mock_build.call_args.kwargs.get('tabela_classes'), esperado)
+            skim_entries = [mem for tbl, mem in published if tbl.endswith('_skim')]
+            self.assertEqual(len(skim_entries), 1)
+            skim_12 = [
+                f for f in skim_entries[0].getFeatures()
+                if f['origem'] == 1 and f['destino'] == 2
+            ]
+            self.assertEqual(len(skim_12), 1)
+            # 1 km a 50 km/h (tabela CSV, vs 60 km/h padrão) = 0.02 h
+            self.assertAlmostEqual(skim_12[0]['tempo_livre_h'], 1.0 / 50.0, places=5)
+
+            # 3) Select-link
+            assign_layer = published[0][1]
+            self.assertEqual(d.taCalibAssignCombo.currentLayer(), assign_layer)
+            first_fid = next(assign_layer.getFeatures()).id()
+            assign_layer.selectByIds([first_fid])
+            published.clear()
+            mock_build.reset_mock()
+            d.run_select_link()
+            self.assertEqual(d.last_message[0], 'success', d.last_message)
+            self.assertEqual(mock_build.call_count, 1)
+            self.assertEqual(mock_build.call_args.kwargs.get('tabela_classes'), esperado)
+
+            # 4) ODME
+            published.clear()
+            mock_build.reset_mock()
+            d.run_odme()
+            self.assertIn(d.last_message[0], ('success', 'warning'), d.last_message)
+            self.assertEqual(mock_build.call_count, 1)
+            self.assertEqual(mock_build.call_args.kwargs.get('tabela_classes'), esperado)
+
+    def test_class_table_csv_error_shows_critical_and_blocks_all_runs(self):
+        """Erro de leitura/validação na tabela de classes gera mensagem crítica e impede a execução."""
+        d = self.dialog
+        published = self._class_table_urban_setup()
+
+        # Primeiro gera uma camada de alocação válida (sem CSV) para habilitar select-link
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file'):
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        assign_layer = published[0][1]
+        assign_layer.selectByIds([next(assign_layer.getFeatures()).id()])
+
+        tmpdir = tempfile.mkdtemp(prefix='desire_cls_bad_')
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        bad_csv = os.path.join(tmpdir, 'invalida.csv')
+        with open(bad_csv, 'w', encoding='utf-8') as fh:
+            fh.write('classe,lanes,vel_livre,cap_faixa\n')
+            fh.write('autovia,2,80,1500\n')
+        missing_csv = os.path.join(tmpdir, 'nao_existe.csv')
+
+        d.taSkimCheck.setChecked(True)
+        for path, expected_snippet in ((bad_csv, 'Linha 2'), (missing_csv, 'nao_existe.csv')):
+            d.taClassTableFile.setFilePath(path)
+            for runner in (d.run_capacity, d.run_assignment, d.run_select_link, d.run_odme):
+                published.clear()
+                d.last_message = None
+                with patch('desire_lines.traffic_panel.iface', mock_iface), \
+                     patch('desire_lines.ui_common.iface', mock_iface), \
+                     patch('desire_lines.ui_common.write_layer_to_gpkg_file'), \
+                     patch('desire_lines.traffic_panel.network.build_network') as mock_build:
+                    runner()
+                self.assertIsNotNone(d.last_message, f'{runner.__name__} ({path})')
+                self.assertEqual(
+                    d.last_message[0], 'critical',
+                    f'{runner.__name__} ({path}): {d.last_message}',
+                )
+                self.assertIn(expected_snippet, d.last_message[1])
+                mock_build.assert_not_called()
+                self.assertEqual(published, [], f'{runner.__name__} publicou camada mesmo com erro')
 
 
 if __name__ == "__main__":

@@ -358,6 +358,31 @@
         <translation>Conector máx. (m)</translation>
     </message>
     <message>
+        <location filename="../traffic_panel_base.ui" line="478"/>
+        <source>Connectors per zone</source>
+        <translation>Conectores por zona</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="482"/>
+        <source>Connectors between each centroid and the network (decision 6). With more than one, the zone anchors at up to that many distinct points and its demand splits evenly across the sub-zones (CONNECTOR_LINK_ID, z, i); ODME is not supported with more than one.</source>
+        <translation>Conectores entre cada centróide e a malha (decisão 6). Com mais de um, a zona ancora em até esse número de pontos distintos e sua demanda se divide igualmente entre as sub-zonas (CONNECTOR_LINK_ID, z, i); a ODME não é suportada com mais de um.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="503"/>
+        <source>Classes forbidden for connector</source>
+        <translation>Classes proibidas para conector</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="507"/>
+        <source>e.g. motorway, motorway_link</source>
+        <translation>ex.: motorway, motorway_link</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="511"/>
+        <source>Functional classes (comma, semicolon or space separated) that cannot receive a centroid connector, e.g. motorway, motorway_link. Empty: every link is eligible.</source>
+        <translation>Classes funcionais (separadas por vírgula, ponto e vírgula ou espaço) que não podem receber conector de centróide, ex.: motorway, motorway_link. Vazio: todo link é elegível.</translation>
+    </message>
+    <message>
         <location filename="../traffic_panel_base.ui" line="445"/>
         <source>Method</source>
         <translation>Método</translation>
@@ -641,6 +666,26 @@
         <location filename="../traffic_panel_base.ui" line="629"/>
         <source>Adds a flow-dependent Akçelik approach delay arc per arriving link at controlled intersections (in addition to fixed turn penalties). Default approach capacity / J: semaforo 900 veh/h (J=0.8), pare 450 veh/h (J=0.8), preferencial 700 veh/h (J=0.4), rotatoria 1200 veh/h (J=0.4); sem_controle has no approach arc. Override per intersection with columns &apos;cap_aprox&apos; (or &apos;capacidade_aprox&apos;) and &apos;j_aprox&apos; (or &apos;akcelik_j&apos;).</source>
         <translation>Adiciona um arco de atraso de aproximação Akçelik dependente do fluxo por link de chegada em interseções controladas (além das penalidades fixas de conversão). Capacidade padrão de aproximação / J: semaforo 900 veíc/h (J=0,8), pare 450 veíc/h (J=0,8), preferencial 700 veíc/h (J=0,4), rotatoria 1200 veíc/h (J=0,4); sem_controle não recebe arco de aproximação. Sobrescreva por interseção com as colunas &apos;cap_aprox&apos; (ou &apos;capacidade_aprox&apos;) e &apos;j_aprox&apos; (ou &apos;akcelik_j&apos;).</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="116"/>
+        <source>Network type</source>
+        <translation>Tipo de malha</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="123"/>
+        <source>Choose between the official SNV/DER highway network or the urban OpenStreetMap (Overpass) street network.</source>
+        <translation>Escolha entre a malha rodoviária oficial SNV/DER ou a malha viária urbana do OpenStreetMap (Overpass).</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="220"/>
+        <source>Class table (CSV)</source>
+        <translation>Tabela de classes (CSV)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel_base.ui" line="227"/>
+        <source>Optional CSV file with columns classe,lanes,vel_livre,cap_faixa (comma or semicolon separated) to override default lanes, free-flow speed and capacity per lane by urban functional class.</source>
+        <translation>Arquivo CSV opcional com as colunas classe,lanes,vel_livre,cap_faixa (separado por vírgula ou ponto e vírgula) para sobrescrever os padrões de faixas, velocidade de fluxo livre e capacidade por faixa por classe funcional urbana.</translation>
     </message>
 </context>
 <context>
@@ -1029,6 +1074,11 @@
         <location filename="../traffic_panel.py" line="3937"/>
         <source>ODME failed: {}</source>
         <translation>Falha no ODME: {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4425"/>
+        <source>ODME does not support multiple connectors per zone: set "Connectors per zone" back to 1 on the Assignment tab.</source>
+        <translation>ODME não suporta vários conectores por zona: volte "Conectores por zona" para 1 na aba Alocação.</translation>
     </message>
     <message>
         <location filename="../traffic_panel.py" line="3976"/>
@@ -2099,6 +2149,61 @@
         <location filename="../traffic_panel.py" line="1839"/>
         <source>Could not read OSM turn restrictions file &apos;{}&apos;: {}</source>
         <translation>Não foi possível ler o arquivo de restrições de conversão OSM &apos;{}&apos;: {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="145"/>
+        <source>Official highway (SNV/DER)</source>
+        <translation>Rodoviária oficial (SNV/DER)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="146"/>
+        <source>Urban OSM (Overpass)</source>
+        <translation>Urbana OSM (Overpass)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1501"/>
+        <source>The installed GisBR version does not support urban OSM download. Update the GisBR plugin.</source>
+        <translation>A versão instalada do plugin GisBR não suporta o download da malha urbana OSM. Atualize o plugin GisBR.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2489"/>
+        <source>Desire Lines — downloading the OSM urban network ({})</source>
+        <translation>Desire Lines — baixando malha urbana OSM ({})</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2493"/>
+        <source>Downloading the OSM urban network in the background…</source>
+        <translation>Baixando a malha urbana OSM em segundo plano…</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2529"/>
+        <source>Could not download the OSM urban network: {}</source>
+        <translation>Não foi possível baixar a malha urbana OSM: {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2559"/>
+        <source>OSM urban network downloaded: {feicoes} segment(s) into {table} — consolidation: nodes {nos_antes} → {nos_depois}, arcs {arcos_antes} → {arcos_depois}; missing attributes: {sem_lanes} without lanes, {sem_maxspeed} without maxspeed</source>
+        <translation>Malha urbana OSM baixada: {feicoes} trecho(s) em {table} — consolidação: nós {nos_antes} → {nos_depois}, arcos {arcos_antes} → {arcos_depois}; atributos ausentes: {sem_lanes} sem lanes, {sem_maxspeed} sem maxspeed</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2577"/>
+        <source>OSM consolidation (radius {:.0f} m): nodes {} → {}, arcs {} → {} ({} cluster(s))</source>
+        <translation>Consolidação OSM (raio {:.0f} m): nós {} → {}, arcos {} → {} ({} grupo(s))</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2588"/>
+        <source>OSM attributes: {} segment(s), {} without lanes, {} without maxspeed</source>
+        <translation>Atributos OSM: {} trecho(s), {} sem lanes, {} sem maxspeed</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2596"/>
+        <source>OSM phase times: download {:.1f}s, topology {:.1f}s, filter {:.1f}s, consolidation {:.1f}s, layer {:.1f}s (total {:.1f}s)</source>
+        <translation>Tempos por fase OSM: download {:.1f}s, topologia {:.1f}s, filtro {:.1f}s, consolidação {:.1f}s, camada {:.1f}s (total {:.1f}s)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="507"/>
+        <source>Could not read class table &apos;{}&apos;: {}</source>
+        <translation>Não foi possível ler a tabela de classes &apos;{}&apos;: {}</translation>
     </message>
 </context>
 </TS>

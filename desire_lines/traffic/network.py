@@ -2,7 +2,12 @@
 """Construção da rede rodoviária e conversão em arcos direcionados (D5, D7, D8)."""
 
 import math
-from .params import CAPACIDADE_POR_FAIXA_CLASSE, _classe, resolve
+from .params import (
+    CAPACIDADE_POR_FAIXA_CLASSE,
+    _classe,
+    _normaliza_tabela_classes,
+    resolve,
+)
 from .hcm import segment_capacity
 
 # Conector centróide->nó (D4/D8): capacidade alta e custo desprezível para não
@@ -191,7 +196,7 @@ def calculate_free_flow_time(length_m, ffs_kmh):
 
 def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=None, precision=3,
                         field_map=None, complemento=None, defaults=None,
-                        capacidade_em_ucp=False):
+                        capacidade_em_ucp=False, tabela_classes=None):
     """Constrói os arcos direcionados (1 ou 2 arcos por link) para um link rodoviário (D1, D5).
 
     Args:
@@ -208,6 +213,10 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
             calculada com % de pesados = 0 (f_HV = 1), porque os pesados já entram
             pela UCP, e a proveniência do parâmetro de pesados vira `'multiclasse'`.
             Capacidade informada pelo usuário (`capacidade > 0`) é lida como UCP/h.
+        tabela_classes (dict | None): Tabela por classe funcional urbana do usuário
+            (ex.: saída de ``params.ler_tabela_classes``); quando fornece ``lanes``,
+            ``vel_livre`` ou ``cap_faixa``, a origem correspondente é ``'usuario'``
+            (decisão 5).
 
     Returns:
         tuple: (arc_fw, arc_bw) com os arcos direto e reverso (arc_bw é None quando mão única).
@@ -219,15 +228,27 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
         length_m = calculate_length_m(points)
 
     valores, origens = resolve(feature=feature, overrides=overrides, field_map=field_map,
-                               complemento=complemento, defaults=defaults)
+                               complemento=complemento, defaults=defaults,
+                               tabela_classes=tabela_classes)
     classe = _classe(valores)
+    cap_faixa_usuario = False
     if classe in CAPACIDADE_POR_FAIXA_CLASSE:
-        # Classe funcional urbana (A4): cap/faixa × faixas por sentido, escopo 'urbano'.
+        # Classe funcional urbana (A4/D16): cap/faixa × faixas por sentido, escopo 'urbano'.
         lanes_val = valores.get('lanes', 1)
         lanes = int(lanes_val) if lanes_val else 1
         if lanes < 1:
             lanes = 1
-        cap_calc = CAPACIDADE_POR_FAIXA_CLASSE[classe] * lanes
+        cap_faixa = CAPACIDADE_POR_FAIXA_CLASSE[classe]
+        entrada_classe = _normaliza_tabela_classes(tabela_classes).get(classe)
+        if entrada_classe and entrada_classe.get('cap_faixa') is not None:
+            try:
+                cf_val = float(entrada_classe['cap_faixa'])
+                if math.isfinite(cf_val) and cf_val > 0.0:
+                    cap_faixa = cf_val
+                    cap_faixa_usuario = True
+            except (TypeError, ValueError):
+                pass
+        cap_calc = cap_faixa * lanes
         scope = 'urbano'
         if capacidade_em_ucp:
             origens = dict(origens)
@@ -249,6 +270,9 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
     except (TypeError, ValueError):
         cap_val = 0.0
     cap = cap_val if cap_val > 0.0 else cap_calc
+    if cap_val <= 0.0 and cap_faixa_usuario:
+        origens = dict(origens)
+        origens['capacidade'] = 'usuario'
 
     t0_inf = valores.get('tempo_livre', 0.0)
     try:
@@ -298,7 +322,8 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
 
 
 def build_network(features, overrides=None, precision=3, id_field=None, field_map=None,
-                  complementos=None, defaults=None, capacidade_em_ucp=False):
+                  complementos=None, defaults=None, capacidade_em_ucp=False,
+                  tabela_classes=None):
     """Processa uma coleção de feições/links rodoviários e constrói a rede de arcos direcionados.
 
     Args:
@@ -311,6 +336,8 @@ def build_network(features, overrides=None, precision=3, id_field=None, field_ma
             A chave é ``feat.id()`` em QgsFeature e ``feat.get('fid')`` em dict.
         defaults (dict | None): Valor onde não há dado, por parâmetro (D4).
         capacidade_em_ucp (bool): Modo multiclasse; ver `build_directed_arcs`.
+        tabela_classes (dict | None): Tabela por classe funcional urbana do usuário;
+            ver `build_directed_arcs` (decisão 5).
 
     Returns:
         list: Lista de objetos Arc direcionados (1 ou 2 arcos por link).
@@ -377,6 +404,7 @@ def build_network(features, overrides=None, precision=3, id_field=None, field_ma
             complemento=complementos.get(fid) if fid is not None else None,
             defaults=defaults,
             capacidade_em_ucp=capacidade_em_ucp,
+            tabela_classes=tabela_classes,
         )
         if fw is not None:
             arcs.append(fw)
@@ -537,6 +565,55 @@ def _dist(a, b):
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
+def _geom_raw_bbox(geom):
+    """Calcula ``(xmin, ymin, xmax, ymax)`` diretamente da geometria do arco.
+
+    Usada para indexar links na grade espacial de :func:`anchor_centroids` sem
+    precisar arredondar todos os vértices da malha antecipadamente.
+    """
+    n = len(geom)
+    if n == 0:
+        return None
+    p0 = geom[0]
+    if isinstance(p0, (tuple, list)):
+        if n == 2:
+            p1 = geom[1]
+            x0, y0 = float(p0[0]), float(p0[1])
+            x1, y1 = float(p1[0]), float(p1[1])
+            return (
+                x0 if x0 <= x1 else x1,
+                y0 if y0 <= y1 else y1,
+                x1 if x0 <= x1 else x0,
+                y1 if y0 <= y1 else y0,
+            )
+        xmin = xmax = float(p0[0])
+        ymin = ymax = float(p0[1])
+        for p in geom[1:]:
+            x, y = float(p[0]), float(p[1])
+            if x < xmin:
+                xmin = x
+            elif x > xmax:
+                xmax = x
+            if y < ymin:
+                ymin = y
+            elif y > ymax:
+                ymax = y
+        return (xmin, ymin, xmax, ymax)
+    pts = [node_key(pt, precision=6) for pt in geom]
+    xmin = xmax = pts[0][0]
+    ymin = ymax = pts[0][1]
+    for x, y in pts[1:]:
+        if x < xmin:
+            xmin = x
+        elif x > xmax:
+            xmax = x
+        if y < ymin:
+            ymin = y
+        elif y > ymax:
+            ymax = y
+    return (xmin, ymin, xmax, ymax)
+
+
 def _point_rect_distance(pt, bbox):
     """Distância mínima entre um ponto (x, y) e um retângulo (xmin, ymin, xmax, ymax)."""
     xmin, ymin, xmax, ymax = bbox
@@ -630,7 +707,10 @@ def _build_piece_arcs(link_id, entry, splits, precision):
         list: Arcos dos pedaços (fw_k, bw_k, fw_{k+1}, ...).
     """
     pieces = _split_polyline(entry['points'], splits)
-    total = entry['length']
+    total = entry.get('length')
+    if total is None:
+        total = calculate_length_m(entry['points'])
+        entry['length'] = total
     arcs_out = []
     for k, piece in enumerate(pieces):
         length = calculate_length_m(piece)
@@ -657,6 +737,180 @@ def _build_piece_arcs(link_id, entry, splits, precision):
     return arcs_out
 
 
+def _normaliza_classes_proibidas(classes_proibidas):
+    """Normaliza ``classes_proibidas`` para um conjunto de nomes em minúsculas."""
+    if not classes_proibidas:
+        return frozenset()
+    if isinstance(classes_proibidas, str):
+        classes_proibidas = (classes_proibidas,)
+    proibidas = set()
+    for item in classes_proibidas:
+        if item is None:
+            continue
+        nome = str(item).strip().lower()
+        if nome:
+            proibidas.add(nome)
+    return frozenset(proibidas)
+
+
+def _link_classe_proibida(arc, proibidas):
+    """True se a ``classe_funcional`` normalizada do arco estiver em ``proibidas``.
+
+    Links ``*_link`` são proibidos tanto pelo nome exato informado quanto pela
+    classe base (sem o sufixo ``_link``).
+    """
+    if not proibidas:
+        return False
+    params = getattr(arc, 'params', None) or {}
+    raw = params.get('classe_funcional')
+    if raw is None:
+        return False
+    classe = str(raw).strip().lower()
+    if not classe:
+        return False
+    if classe in proibidas:
+        return True
+    if classe.endswith('_link') and classe[:-5] in proibidas:
+        return True
+    return False
+
+
+def _normalizar_pares_od(od_pairs):
+    """Normaliza pares OD em triplas ``(origem, destino, fluxo)`` (mesmos
+    formatos de ``assignment.aon_load``: lista de ``(o, d, fluxo)`` ou
+    ``((o, d), fluxo)`` e dict ``{(o, d): fluxo}``)."""
+    normalizados = []
+    if not od_pairs:
+        return normalizados
+    if isinstance(od_pairs, dict):
+        for key, val in od_pairs.items():
+            if isinstance(key, (tuple, list)) and len(key) >= 2:
+                normalizados.append((key[0], key[1], float(val)))
+        return normalizados
+    for item in od_pairs:
+        if isinstance(item, (tuple, list)):
+            if len(item) == 3:
+                normalizados.append((item[0], item[1], float(item[2])))
+            elif len(item) == 2:
+                if isinstance(item[0], (tuple, list)) and len(item[0]) >= 2:
+                    normalizados.append((item[0][0], item[0][1], float(item[1])))
+                else:
+                    normalizados.append((item[0], item[1], 1.0))
+    return normalizados
+
+
+def expandir_od_conectores(od_pairs, conectores_por_zona):
+    """Expande a demanda pelas sub-zonas dos conectores de cada zona (decisão 6).
+
+    Cada par ``(origem, destino, fluxo)`` cuja origem/destino é chave de
+    ``conectores_por_zona`` vira ``n_o × n_d`` pares de sub-zonas com
+    ``fluxo / (n_o × n_d)`` cada — a demanda se divide igualmente entre os
+    conectores da zona. Valores fora do mapa (ou mapa vazio) passam
+    inalterados; pares cuja origem e destino pertencem à mesma zona caem fora
+    (diagonal: com um único conector, ``assignment.aon_load`` já os ignora).
+
+    Args:
+        od_pairs (iterable | dict): Demanda nos formatos de
+            ``assignment.aon_load``.
+        conectores_por_zona (dict): ``{zona: [sub-zonas]}`` — o mapa
+            ``report['conectores_por_zona']`` de :func:`anchor_centroids`
+            (ou o mesmo mapa re-rotulado pelas chaves que o chamador usar nos
+            pares, ex.: o nó primário da zona).
+
+    Returns:
+        list[tuple]: Triplas ``(sub_origem, sub_destino, fluxo)`` com a
+        demanda dividida igualmente entre os conectores.
+    """
+    mapa = conectores_por_zona or {}
+    saida = []
+    for o, d, fluxo in _normalizar_pares_od(od_pairs):
+        if o == d and o in mapa:
+            continue
+        subs_o = mapa.get(o)
+        subs_d = mapa.get(d)
+        if subs_o is None:
+            subs_o = [o]
+        if subs_d is None:
+            subs_d = [d]
+        parte = float(fluxo) / (len(subs_o) * len(subs_d))
+        for sub_o in subs_o:
+            for sub_d in subs_d:
+                saida.append((sub_o, sub_d, parte))
+    return saida
+
+
+def agregar_por_zona(linhas, conectores_por_zona, media=False, pesos=None):
+    """Reagrega por zona as linhas geradas nas sub-zonas dos conectores (decisão 6).
+
+    Args:
+        linhas (iterable[tuple]): Linhas ``(origem, destino, *valores)`` cujas
+            origens/destinos são sub-zonas (valores fora do mapa passam como
+            rótulo inalterado).
+        conectores_por_zona (dict): ``{zona: [sub-zonas]}`` — o mapa
+            ``report['conectores_por_zona']`` de :func:`anchor_centroids` (ou
+            o mesmo mapa re-rotulado pelas chaves de zona do chamador).
+        media (bool): ``False`` (padrão) soma os valores por zona — select-link;
+            ``True`` faz a média ponderada por coluna — skims — ignorando
+            valores ``None`` (inalcançáveis) e descartando a diagonal por zona.
+        pesos (dict | None): ``{(origem, destino): peso}`` por sub-par para a
+            média ponderada; ausente/``None`` usa pesos iguais.
+
+    Returns:
+        list[tuple]: Linhas ``(zona_origem, zona_destino, *valores)`` na ordem
+        de primeira aparição do par de zonas; em modo soma os valores são
+        somas, em modo média são médias ponderadas (``None`` quando nenhuma
+        linha do grupo tem valor válido na coluna).
+    """
+    reverso = {}
+    for zona, subs in (conectores_por_zona or {}).items():
+        for sub in subs:
+            reverso[sub] = zona
+
+    grupos = {}
+    ordem = []
+    for linha in linhas or []:
+        o, d = linha[0], linha[1]
+        zona_o = reverso.get(o, o)
+        zona_d = reverso.get(d, d)
+        if media and zona_o == zona_d:
+            continue
+        chave = (zona_o, zona_d)
+        if chave not in grupos:
+            grupos[chave] = []
+            ordem.append(chave)
+        grupos[chave].append(linha)
+
+    mapa_pesos = pesos or {}
+    saida = []
+    for chave in ordem:
+        linhas_z = grupos[chave]
+        n_col = max(len(linha) - 2 for linha in linhas_z)
+        valores = []
+        for j in range(n_col):
+            if media:
+                soma_pesos = 0.0
+                soma_pond = 0.0
+                for linha in linhas_z:
+                    val = linha[2 + j] if len(linha) > 2 + j else None
+                    if val is None:
+                        continue
+                    peso = float(mapa_pesos.get((linha[0], linha[1]), 1.0))
+                    soma_pesos += peso
+                    soma_pond += peso * float(val)
+                valores.append(
+                    (soma_pond / soma_pesos) if soma_pesos > 0.0 else None)
+            else:
+                soma = 0.0
+                for linha in linhas_z:
+                    val = linha[2 + j] if len(linha) > 2 + j else None
+                    if val is None:
+                        continue
+                    soma += float(val)
+                valores.append(soma)
+        saida.append((chave[0], chave[1]) + tuple(valores))
+    return saida
+
+
 def anchor_centroids(
     arcs,
     centroids,
@@ -664,6 +918,8 @@ def anchor_centroids(
     precision=3,
     connector_ffs_kmh=CONNECTOR_FFS_KMH,
     connector_capacity_vph=CONNECTOR_CAPACITY_VPH,
+    classes_proibidas=(),
+    n_conectores=1,
 ):
     """Ancora cada centróide no ponto mais próximo do link mais próximo (D1, D2).
 
@@ -678,9 +934,19 @@ def anchor_centroids(
     o Dijkstra parte do nó virtual pelo conector (D2) e dois centróides na
     mesma âncora deixam de ser par ``o == d`` ignorado em silêncio.
 
+    Com ``n_conectores > 1`` (decisão 6), cada zona ancora em até
+    ``n_conectores`` pontos distintos (os melhores candidatos em distância,
+    deduplicados por ponto de projeção): cada conector ``i`` ganha a sub-zona
+    ``(CONNECTOR_LINK_ID, zone_id, i)`` como nó virtual, a demanda da zona se
+    divide igualmente entre eles (ver :func:`expandir_od_conectores`) e o mapa
+    ``report['conectores_por_zona']`` relaciona ``{zone_id: [sub-zonas]}``.
+    Com ``n_conectores = 1`` o contrato é o atual: nó virtual
+    ``(CONNECTOR_LINK_ID, zone_id)`` e ``conectores_por_zona`` com uma
+    sub-zona por zona.
+
     Casos extremos, sempre reportados em ``report`` (nunca exceção):
 
-    - sem link candidato ou distância maior que ``max_dist_m``:
+    - sem link candidato elegível ou distância maior que ``max_dist_m``:
       ``report['unconnected']`` com a menor distância encontrada (ou ``None``);
     - link mais próximo ambíguo (outro link quase equidistante cuja projeção
       fica longe da primeira): ancora no nó existente mais próximo e registra
@@ -708,6 +974,17 @@ def anchor_centroids(
             em km/h (padrão `CONNECTOR_FFS_KMH`). Deve ser > 0.
         connector_capacity_vph (float): Capacidade dos conectores por sentido,
             em veíc/h (padrão `CONNECTOR_CAPACITY_VPH`). Deve ser > 0.
+        classes_proibidas (iterable): Classes funcionais (``classe_funcional``
+            normalizada em minúsculas) que não podem receber âncora de
+            centróide (ex.: ``{'motorway', 'motorway_link'}`). Links
+            ``*_link`` são proibidos tanto pelo nome exato informado quanto
+            pela classe base. Links proibidos permanecem intactos em
+            ``net_arcs``.
+        n_conectores (int): Número de conectores por zona (decisão 6; padrão
+            1). Com ``k > 1`` a zona ancora em até ``k`` pontos distintos e
+            cada conector ``i`` usa a sub-zona ``(CONNECTOR_LINK_ID, z, i)``;
+            zonas com menos candidatos distintos que ``k`` recebem menos
+            conectores.
 
     Returns:
         tuple: (net_arcs, connector_arcs, zone_node, report)
@@ -717,18 +994,25 @@ def anchor_centroids(
                 sem centróide sai como o mesmo objeto `Arc`.
             connector_arcs (list): Arcos conectores (ida e volta) por zona
                 ancorada, com `link_id=CONNECTOR_LINK_ID`, `t0` calculado com
-                `connector_ffs_kmh` e `capacity=connector_capacity_vph`.
+                `connector_ffs_kmh` e `capacity=connector_capacity_vph` —
+                um par por conector quando ``n_conectores > 1``.
             zone_node (dict): {zone_id: (CONNECTOR_LINK_ID, zone_id)} — o nó
-                virtual de onde o roteamento parte e chega (D2).
+                virtual de onde o roteamento parte e chega (D2); com
+                ``n_conectores > 1``, a primeira sub-zona
+                ``(CONNECTOR_LINK_ID, zone_id, 0)``.
             report (dict): Diagnóstico da ancoragem, por índice de zona:
                 ``'unconnected': [(i, dist_ou_None)]``,
                 ``'fallback': [i]``, ``'far': [(i, d)]``,
                 ``'shared_node': [[i, j, ...]]``,
-                ``'shared_link': {link_id: [i, j, ...]}`` e
-                ``'anchors': {i: (x, y)}``.
+                ``'shared_link': {link_id: [i, j, ...]}``,
+                ``'anchors': {i: (x, y)}`` (o primeiro conector quando
+                ``n_conectores > 1``) e ``'conectores_por_zona':
+                {i: [sub-zonas]}`` (uma lista de uma sub-zona quando
+                ``n_conectores = 1``).
 
     Raises:
-        ValueError: Se ``connector_ffs_kmh <= 0`` ou ``connector_capacity_vph <= 0``.
+        ValueError: Se ``connector_ffs_kmh <= 0``,
+            ``connector_capacity_vph <= 0`` ou ``n_conectores < 1``.
     """
     if connector_ffs_kmh <= 0:
         raise ValueError(
@@ -738,6 +1022,19 @@ def anchor_centroids(
         raise ValueError(
             f"connector_capacity_vph deve ser > 0 (recebido: {connector_capacity_vph})."
         )
+    try:
+        n_conectores_val = int(n_conectores)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"n_conectores deve ser um inteiro >= 1 (recebido: {n_conectores!r})."
+        )
+    if n_conectores_val != n_conectores or n_conectores_val < 1:
+        raise ValueError(
+            f"n_conectores deve ser um inteiro >= 1 (recebido: {n_conectores!r})."
+        )
+    n_conectores = n_conectores_val
+    proibidas = _normaliza_classes_proibidas(classes_proibidas)
+
     # 1. Agrupa os arcos de malha por link (par fw/bw); arcos virtuais não entram.
     links = {}
     for arc in arcs:
@@ -750,77 +1047,222 @@ def anchor_centroids(
         elif entry['bw'] is None:
             entry['bw'] = arc
 
-    # Pré-cálculo por link: geometria na direção do fw (bbox para o pré-filtro
-    # e polyline para a projeção exata).
-    for entry in links.values():
+    # Pré-cálculo de elegibilidade e índice em grade espacial por link (passo 10):
+    # evita varredura linear sobre toda a malha a cada centróide (O(L) -> O(1)
+    # em células 3x3 de lado >= max_dist_m + folga de arredondamento). A geometria
+    # arredondada (points/bbox) é materializada sob demanda apenas nos candidatos
+    # da vizinhança.
+    pad = (10.0 ** (-precision)) if precision >= 0 else 1.0
+    use_grid = math.isfinite(max_dist_m) and max_dist_m >= 0.0
+    if use_grid:
+        search_r = max_dist_m + pad + 1e-6
+        cell = search_r if search_r > 0.0 else 1.0
+        inv_cell = 1.0 / cell
+        grid = {}
+        overflow_links = []
+        max_cells_per_link = 64
+    else:
+        inv_cell = 0.0
+        grid = None
+        overflow_links = []
+        max_cells_per_link = 0
+
+    for link_id, entry in links.items():
+        ref = entry['fw'] if entry['fw'] is not None else entry['bw']
+        elegivel = not _link_classe_proibida(ref, proibidas)
+        entry['elegivel'] = elegivel
+        if not elegivel:
+            continue
+        if not use_grid:
+            overflow_links.append(link_id)
+            continue
+        raw_bbox = _geom_raw_bbox(ref.geometry)
+        if raw_bbox is None:
+            continue
+        xmin, ymin, xmax, ymax = raw_bbox
+        gx0 = math.floor(xmin * inv_cell)
+        gx1 = math.floor(xmax * inv_cell)
+        gy0 = math.floor(ymin * inv_cell)
+        gy1 = math.floor(ymax * inv_cell)
+        if (gx1 - gx0 + 1) * (gy1 - gy0 + 1) > max_cells_per_link:
+            overflow_links.append(link_id)
+        else:
+            for gx in range(gx0, gx1 + 1):
+                for gy in range(gy0, gy1 + 1):
+                    bucket = grid.get((gx, gy))
+                    if bucket is None:
+                        grid[(gx, gy)] = [link_id]
+                    else:
+                        bucket.append(link_id)
+
+    def _ensure_link_geom(entry):
+        """Materializa e armazena em cache (points, bbox) arredondados do link."""
+        pts = entry.get('points')
+        if pts is not None:
+            return pts, entry['bbox']
         ref = entry['fw'] if entry['fw'] is not None else entry['bw']
         pts = [node_key(pt, precision) for pt in ref.geometry]
+        if len(pts) == 2:
+            x0, y0 = pts[0]
+            x1, y1 = pts[1]
+            bbox = (
+                x0 if x0 <= x1 else x1,
+                y0 if y0 <= y1 else y1,
+                x1 if x0 <= x1 else x0,
+                y1 if y0 <= y1 else y0,
+            )
+        else:
+            xmin = xmax = pts[0][0]
+            ymin = ymax = pts[0][1]
+            for x, y in pts[1:]:
+                if x < xmin:
+                    xmin = x
+                elif x > xmax:
+                    xmax = x
+                if y < ymin:
+                    ymin = y
+                elif y > ymax:
+                    ymax = y
+            bbox = (xmin, ymin, xmax, ymax)
         entry['points'] = pts
-        entry['length'] = calculate_length_m(pts)
-        entry['bbox'] = (
-            min(p[0] for p in pts), min(p[1] for p in pts),
-            max(p[0] for p in pts), max(p[1] for p in pts),
-        )
+        entry['bbox'] = bbox
+        return pts, bbox
 
-    # Nós existentes da malha (para o fallback ambíguo), em ordem determinística.
-    nodes = []
-    seen = set()
-    for arc in arcs:
-        if getattr(arc, 'scope', None) in VIRTUAL_SCOPES:
-            continue
-        for node in (arc.from_node, arc.to_node):
-            if node not in seen:
-                seen.add(node)
-                nodes.append(node)
+    # Nós existentes de links elegíveis (para o fallback ambíguo), montados sob demanda.
+    nodes = None
 
     report = {
         'unconnected': [], 'fallback': [], 'far': [],
         'shared_node': [], 'shared_link': {}, 'anchors': {},
+        'conectores_por_zona': {},
     }
     connector_arcs = []
     zone_node = {}
-    # zone_id -> {'kind': 'split'|'node', 'link_id', 'node', 'd', 's'}
+    # zone_id -> [{'kind': 'split'|'node', 'link_id', 'node', 'd', 's'}, ...]
+    # (uma entrada por conector; uma única entrada quando n_conectores = 1)
     anchored = {}
+
+    def _info_ancora(link_id, s, q, d):
+        """Classifica uma âncora: nó da ponta ou ponto de divisão do link (D1)."""
+        pts = links[link_id]['points']
+        if _dist(q, pts[0]) <= ANCHOR_END_TOL_M:
+            return {
+                'kind': 'node', 'link_id': link_id,
+                'node': pts[0], 'd': d, 's': s,
+            }
+        if _dist(q, pts[-1]) <= ANCHOR_END_TOL_M:
+            return {
+                'kind': 'node', 'link_id': link_id,
+                'node': pts[-1], 'd': d, 's': s,
+            }
+        return {
+            'kind': 'split', 'link_id': link_id,
+            'node': node_key(q, precision), 'd': d, 's': s,
+        }
 
     for zone_id, centroid in enumerate(centroids):
         cx, cy = node_key(centroid, precision=6)
 
-        # 2. Pré-filtro por bbox de link (distância ponto-retângulo <=
-        # max_dist_m) e projeção ortogonal exata nos sobreviventes.
+        # 2. Consulta à grade espacial (vizinhança 3x3 + links extensos),
+        # pré-filtro por bbox exato (<= max_dist_m) e projeção ortogonal.
         candidates = []   # (d, link_id, s, q)
-        min_seen = None   # menor distância conhecida (bbox ou exata)
-        for link_id, entry in links.items():
-            bbox_d = _point_rect_distance((cx, cy), entry['bbox'])
-            if min_seen is None or bbox_d < min_seen:
-                min_seen = bbox_d
+        if use_grid:
+            gx = math.floor(cx * inv_cell)
+            gy = math.floor(cy * inv_cell)
+            checked = set()
+            near_ids = []
+            for dx in (-1, 0, 1):
+                cgx = gx + dx
+                for dy in (-1, 0, 1):
+                    bucket = grid.get((cgx, gy + dy))
+                    if bucket:
+                        for lid in bucket:
+                            if lid not in checked:
+                                checked.add(lid)
+                                near_ids.append(lid)
+            if overflow_links:
+                for lid in overflow_links:
+                    if lid not in checked:
+                        checked.add(lid)
+                        near_ids.append(lid)
+        else:
+            near_ids = overflow_links
+
+        for link_id in near_ids:
+            entry = links[link_id]
+            pts, bbox = _ensure_link_geom(entry)
+            bbox_d = _point_rect_distance((cx, cy), bbox)
             if bbox_d > max_dist_m:
                 continue
-            proj = _project_point_on_polyline((cx, cy), entry['points'])
+            proj = _project_point_on_polyline((cx, cy), pts)
             if proj is None:
                 continue
             d, s, q = proj
-            if min_seen is None or d < min_seen:
-                min_seen = d
             candidates.append((d, link_id, s, q))
 
         # 3. Fora da rede: sem candidato ou nada dentro do teto.
         if not candidates:
+            min_seen = None
+            for entry in links.values():
+                if not entry['elegivel']:
+                    continue
+                _pts, bbox = _ensure_link_geom(entry)
+                bbox_d = _point_rect_distance((cx, cy), bbox)
+                if min_seen is None or bbox_d < min_seen:
+                    min_seen = bbox_d
             report['unconnected'].append((zone_id, min_seen))
             continue
         candidates.sort(key=lambda c: (c[0], str(c[1])))
-        best_d, best_link, best_s, best_q = candidates[0]
+        best_d = candidates[0][0]
         if best_d > max_dist_m:
             report['unconnected'].append((zone_id, best_d))
             continue
 
+        if n_conectores > 1:
+            # Decisão 6: até n_conectores âncoras distintas — os melhores
+            # candidatos em distância, sem repetir ponto de projeção. Links
+            # quase equidistantes com projeções distantes (o caso "ambíguo"
+            # de k = 1) viram conectores diferentes, não fallback.
+            escolhidos = []
+            for d, link_id, s, q in candidates:
+                if len(escolhidos) >= n_conectores:
+                    break
+                if d > max_dist_m:
+                    break
+                if any(_dist(q, prev[3]) <= ANCHOR_END_TOL_M
+                       for prev in escolhidos):
+                    continue
+                escolhidos.append((d, link_id, s, q))
+            if not escolhidos:
+                report['unconnected'].append((zone_id, best_d))
+                continue
+            anchored[zone_id] = [
+                _info_ancora(link_id, s, q, d)
+                for d, link_id, s, q in escolhidos
+            ]
+            continue
+
         # 4. Ambiguidade: outro link quase equidistante cuja projeção não
         # coincide com a do melhor (projeções iguais = junção, não ambíguo).
+        best_link, best_s, best_q = candidates[0][1], candidates[0][2], candidates[0][3]
         ambiguous = any(
             d2 <= best_d + ANCHOR_AMBIGUITY_M
             and _dist(q2, best_q) > ANCHOR_AMBIGUITY_M
             for d2, _lid, _s2, q2 in candidates[1:]
         )
         if ambiguous:
+            if nodes is None:
+                nodes = []
+                seen = set()
+                for arc in arcs:
+                    if getattr(arc, 'scope', None) in VIRTUAL_SCOPES:
+                        continue
+                    if not links[arc.link_id]['elegivel']:
+                        continue
+                    for node in (arc.from_node, arc.to_node):
+                        if node not in seen:
+                            seen.add(node)
+                            nodes.append(node)
             nearest = min(
                 nodes,
                 key=lambda n: (math.hypot(n[0] - cx, n[1] - cy), n),
@@ -830,51 +1272,37 @@ def anchor_centroids(
                 report['unconnected'].append((zone_id, node_d))
                 continue
             report['fallback'].append(zone_id)
-            anchored[zone_id] = {
+            anchored[zone_id] = [{
                 'kind': 'node', 'link_id': None,
                 'node': nearest, 'd': node_d, 's': None,
-            }
+            }]
             continue
 
         # 5/6. Na ponta: ancora no nó da ponta, sem dividir. No meio: a
         # âncora é um nó novo, o link será dividido nele.
-        pts = links[best_link]['points']
-        if _dist(best_q, pts[0]) <= ANCHOR_END_TOL_M:
-            anchored[zone_id] = {
-                'kind': 'node', 'link_id': best_link,
-                'node': pts[0], 'd': best_d, 's': best_s,
-            }
-        elif _dist(best_q, pts[-1]) <= ANCHOR_END_TOL_M:
-            anchored[zone_id] = {
-                'kind': 'node', 'link_id': best_link,
-                'node': pts[-1], 'd': best_d, 's': best_s,
-            }
-        else:
-            anchored[zone_id] = {
-                'kind': 'split', 'link_id': best_link,
-                'node': node_key(best_q, precision), 'd': best_d, 's': best_s,
-            }
+        anchored[zone_id] = [_info_ancora(best_link, best_s, best_q, best_d)]
 
     # 6. Divide cada link de uma vez nos pontos de âncora do meio, ordenados
     # por s; pontos a <= ANCHOR_END_TOL_M um do outro se fundem num único nó.
     split_items_by_link = {}
-    for zone_id, info in anchored.items():
-        if info['kind'] == 'split':
-            split_items_by_link.setdefault(info['link_id'], []).append(
-                (info['s'], info['node'], zone_id))
+    for zone_id, infos in anchored.items():
+        for sub_id, info in enumerate(infos):
+            if info['kind'] == 'split':
+                split_items_by_link.setdefault(info['link_id'], []).append(
+                    (info['s'], info['node'], (zone_id, sub_id)))
 
     piece_arcs_by_link = {}
     for link_id, items in split_items_by_link.items():
         items.sort(key=lambda t: (t[0], t[2]))
-        merged = []   # [(s, nó, [zone_ids])]
-        for s, node, zone_id in items:
+        merged = []   # [(s, nó, [(zone_id, sub_id)])]
+        for s, node, sub in items:
             if merged and s - merged[-1][0] <= ANCHOR_END_TOL_M:
-                merged[-1][2].append(zone_id)
+                merged[-1][2].append(sub)
             else:
-                merged.append((s, node, [zone_id]))
-        for _s, node, zone_ids in merged:
-            for z in zone_ids:
-                anchored[z]['node'] = node
+                merged.append((s, node, [sub]))
+        for _s, node, subs in merged:
+            for zone_id, sub_id in subs:
+                anchored[zone_id][sub_id]['node'] = node
         piece_arcs_by_link[link_id] = _build_piece_arcs(
             link_id, links[link_id],
             [(s, node) for s, node, _zs in merged], precision)
@@ -891,62 +1319,76 @@ def anchor_centroids(
             if entry['bw'] is not None:
                 net_arcs.append(entry['bw'])
 
-    # 8. Conectores entre o nó virtual da zona e o nó de âncora (D2).
+    # 8. Conectores entre o nó virtual da zona e o nó de âncora (D2); com
+    # n_conectores > 1, cada âncora ganha a sub-zona (D6-8, decisão 6).
     for zone_id, centroid in enumerate(centroids):
-        info = anchored.get(zone_id)
-        if info is None:
+        infos = anchored.get(zone_id)
+        if not infos:
             continue
         cx, cy = node_key(centroid, precision=6)
-        node = info['node']
-        d = info['d']
-        zone_node[zone_id] = (CONNECTOR_LINK_ID, zone_id)
-        report['anchors'][zone_id] = node
-        if d > CONNECTOR_WARN_M:
-            report['far'].append((zone_id, d))
-        t0 = calculate_free_flow_time(d, connector_ffs_kmh)
-        connector_arcs.append(Arc(
-            arc_id=(f'{CONNECTOR_LINK_ID}-{zone_id}', 'fw'),
-            link_id=CONNECTOR_LINK_ID,
-            from_node=(CONNECTOR_LINK_ID, zone_id),
-            to_node=node,
-            length=d,
-            t0=t0,
-            capacity=connector_capacity_vph,
-            scope=CONNECTOR_LINK_ID,
-            params={},
-            sources={},
-            geometry=[(cx, cy), node],
-            forward=True,
-        ))
-        connector_arcs.append(Arc(
-            arc_id=(f'{CONNECTOR_LINK_ID}-{zone_id}', 'bw'),
-            link_id=CONNECTOR_LINK_ID,
-            from_node=node,
-            to_node=(CONNECTOR_LINK_ID, zone_id),
-            length=d,
-            t0=t0,
-            capacity=connector_capacity_vph,
-            scope=CONNECTOR_LINK_ID,
-            params={},
-            sources={},
-            geometry=[node, (cx, cy)],
-            forward=False,
-        ))
+        report['conectores_por_zona'][zone_id] = []
+        for sub_id, info in enumerate(infos):
+            node = info['node']
+            d = info['d']
+            if n_conectores > 1:
+                no_virtual = (CONNECTOR_LINK_ID, zone_id, sub_id)
+                conector_id = f'{CONNECTOR_LINK_ID}-{zone_id}-{sub_id}'
+            else:
+                no_virtual = (CONNECTOR_LINK_ID, zone_id)
+                conector_id = f'{CONNECTOR_LINK_ID}-{zone_id}'
+            if sub_id == 0:
+                zone_node[zone_id] = no_virtual
+                report['anchors'][zone_id] = node
+            report['conectores_por_zona'][zone_id].append(no_virtual)
+            if d > CONNECTOR_WARN_M:
+                report['far'].append((zone_id, d))
+            t0 = calculate_free_flow_time(d, connector_ffs_kmh)
+            connector_arcs.append(Arc(
+                arc_id=(conector_id, 'fw'),
+                link_id=CONNECTOR_LINK_ID,
+                from_node=no_virtual,
+                to_node=node,
+                length=d,
+                t0=t0,
+                capacity=connector_capacity_vph,
+                scope=CONNECTOR_LINK_ID,
+                params={},
+                sources={},
+                geometry=[(cx, cy), node],
+                forward=True,
+            ))
+            connector_arcs.append(Arc(
+                arc_id=(conector_id, 'bw'),
+                link_id=CONNECTOR_LINK_ID,
+                from_node=node,
+                to_node=no_virtual,
+                length=d,
+                t0=t0,
+                capacity=connector_capacity_vph,
+                scope=CONNECTOR_LINK_ID,
+                params={},
+                sources={},
+                geometry=[node, (cx, cy)],
+                forward=False,
+            ))
 
-    # 9. Zonas que compartilham nó de âncora ou pontos distintos do mesmo link.
+    # 9. Zonas que compartilham nó de âncora ou pontos distintos do mesmo link
+    # (uma zona pode aparecer em mais de um conector; cada grupo lista a zona
+    # uma única vez).
     by_node = {}
     by_link = {}
-    for zone_id, info in anchored.items():
-        by_node.setdefault(info['node'], []).append(zone_id)
-        if info['link_id'] is not None:
-            by_link.setdefault(info['link_id'], {}).setdefault(
-                info['node'], []).append(zone_id)
+    for zone_id, infos in anchored.items():
+        for info in infos:
+            by_node.setdefault(info['node'], []).append(zone_id)
+            if info['link_id'] is not None:
+                by_link.setdefault(info['link_id'], {}).setdefault(
+                    info['node'], []).append(zone_id)
     report['shared_node'] = sorted(
-        (sorted(zs) for zs in by_node.values() if len(zs) > 1),
+        (sorted(set(zs)) for zs in by_node.values() if len(set(zs)) > 1),
         key=lambda zs: zs[0],
     )
     report['shared_link'] = {
-        link_id: sorted(z for zs in by_link[link_id].values() for z in zs)
+        link_id: sorted(set(z for zs in by_link[link_id].values() for z in zs))
         for link_id in by_link if len(by_link[link_id]) > 1
     }
 
@@ -966,6 +1408,8 @@ __all__ = [
     'build_network',
     'clip_and_clean',
     'anchor_centroids',
+    'expandir_od_conectores',
+    'agregar_por_zona',
     'reproject_layer',
     'DEGREES_SUSPECT_SPAN',
     'coords_crs_mismatch',

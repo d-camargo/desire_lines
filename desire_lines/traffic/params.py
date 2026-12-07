@@ -1,7 +1,11 @@
 # coding=utf-8
 """Catálogo declarativo de parâmetros e resolução de valores/origens (D7)."""
 
-# Padrão por classe de via (D4, etapa 7; A4 para classes urbanas OSM): usado
+import csv
+import io
+import math
+
+# Padrão por classe de via (D4, etapa 7; A4/D16 para classes urbanas OSM): usado
 # quando nenhuma etapa anterior da cascata dá valor a `lanes`/`vel_livre`. A
 # classe sai de `classe_funcional` (quando reconhecida) ou de
 # `tipo_segmento`/`pavimentado`, resolvidos na primeira passada.
@@ -9,16 +13,19 @@ PADRAO_POR_CLASSE = {
     'pista_dupla': {'lanes': 2, 'vel_livre': 100.0},
     'pista_simples_pavimentada': {'lanes': 1, 'vel_livre': 80.0},
     'nao_pavimentada': {'lanes': 1, 'vel_livre': 60.0},
-    # Classes funcionais urbanas (OSM, A4 — padrão de macromodelo, proveniência 'padrao')
-    'motorway': {'lanes': 2, 'vel_livre': 90.0},
+    # Classes funcionais urbanas (OSM, A4/D16 — proveniência 'padrao').
+    # Velocidades de fluxo livre padrão pelo CTB (Lei nº 9.503/1997), art. 61, § 1º, I:
+    # vias de trânsito rápido = 80 km/h (alínea a), arteriais = 60 km/h (alínea b),
+    # coletoras = 40 km/h (alínea c), locais = 30 km/h (alínea d).
+    'motorway': {'lanes': 2, 'vel_livre': 80.0},
     'trunk': {'lanes': 2, 'vel_livre': 80.0},
     'primary': {'lanes': 2, 'vel_livre': 60.0},
-    'secondary': {'lanes': 1, 'vel_livre': 50.0},
+    'secondary': {'lanes': 1, 'vel_livre': 60.0},
     'tertiary': {'lanes': 1, 'vel_livre': 40.0},
     'unclassified': {'lanes': 1, 'vel_livre': 40.0},
     'residential': {'lanes': 1, 'vel_livre': 30.0},
-    'living_street': {'lanes': 1, 'vel_livre': 20.0},
-    'service': {'lanes': 1, 'vel_livre': 20.0},
+    'living_street': {'lanes': 1, 'vel_livre': 30.0},
+    'service': {'lanes': 1, 'vel_livre': 30.0},
 }
 
 # Capacidade padrão por faixa (veíc/h/faixa) por classe funcional urbana (A4).
@@ -348,7 +355,150 @@ def _classe(valores):
     return 'pista_simples_pavimentada'
 
 
-def resolve(feature=None, overrides=None, field_map=None, complemento=None, defaults=None):
+_COLUNAS_TABELA_CLASSES = ('classe', 'lanes', 'vel_livre', 'cap_faixa')
+
+
+def _normaliza_tabela_classes(tabela_classes):
+    """Normaliza chaves de ``tabela_classes`` para minúsculas sem espaços."""
+    if not tabela_classes:
+        return {}
+    norm = {}
+    for chave, entrada in tabela_classes.items():
+        if chave is None or not isinstance(entrada, dict):
+            continue
+        cls = str(chave).strip().lower()
+        if cls:
+            norm[cls] = entrada
+    return norm
+
+
+def _parse_float_positivo(raw, campo, linha, decimal_virgula=False):
+    """Converte string para float finito > 0 ou levanta ValueError com a linha."""
+    texto = raw.strip()
+    if decimal_virgula:
+        texto = texto.replace(',', '.')
+    try:
+        val = float(texto)
+    except ValueError as exc:
+        raise ValueError(
+            f"Linha {linha}: valor inválido para '{campo}': {raw!r}."
+        ) from exc
+    if not math.isfinite(val) or val <= 0.0:
+        raise ValueError(
+            f"Linha {linha}: valor inválido para '{campo}': {raw!r} (esperado > 0)."
+        )
+    return val
+
+
+def _parse_lanes_positivo(raw, linha, decimal_virgula=False):
+    """Converte string para inteiro > 0 ou levanta ValueError com a linha."""
+    val = _parse_float_positivo(raw, 'lanes', linha, decimal_virgula=decimal_virgula)
+    if not val.is_integer():
+        raise ValueError(
+            f"Linha {linha}: valor inválido para 'lanes': {raw!r} (esperado inteiro > 0)."
+        )
+    return int(val)
+
+
+def ler_tabela_classes(caminho):
+    """Lê tabela por classe funcional urbana a partir de um arquivo CSV (decisão 5).
+
+    Espera cabeçalho com as colunas ``classe,lanes,vel_livre,cap_faixa`` (separador
+    ``,`` ou ``;``). Células vazias em ``lanes``, ``vel_livre`` ou ``cap_faixa``
+    são omitidas (mantendo o padrão da classe para aquele parâmetro), desde que
+    ao menos um valor seja informado na linha.
+
+    Args:
+        caminho (str | os.PathLike): Caminho do arquivo CSV.
+
+    Returns:
+        dict[str, dict]: Mapa ``classe -> {'lanes'?, 'vel_livre'?, 'cap_faixa'?}``.
+
+    Raises:
+        ValueError: Se o CSV estiver vazio, sem colunas obrigatórias, com classe
+            desconhecida ou valor inválido (mensagem sempre inclui o número da linha).
+    """
+    with open(caminho, 'r', encoding='utf-8-sig', newline='') as fh:
+        conteudo = fh.read()
+
+    delim = ','
+    for ln in conteudo.splitlines():
+        if ln.strip():
+            if ';' in ln and ',' not in ln:
+                delim = ';'
+            break
+    decimal_virgula = (delim == ';')
+
+    reader = csv.reader(io.StringIO(conteudo), delimiter=delim)
+
+    cabecalho = None
+    linha_cabecalho = 1
+    for row in reader:
+        if any(c.strip() for c in row):
+            cabecalho = [c.strip().lower() for c in row]
+            linha_cabecalho = reader.line_num
+            break
+
+    if cabecalho is None:
+        raise ValueError("Linha 1: arquivo CSV de tabela por classe vazio.")
+
+    col_idx = {nome: i for i, nome in enumerate(cabecalho)}
+    faltando = [c for c in _COLUNAS_TABELA_CLASSES if c not in col_idx]
+    if faltando:
+        raise ValueError(
+            f"Linha {linha_cabecalho}: colunas obrigatórias ausentes no CSV: "
+            f"{', '.join(faltando)}."
+        )
+
+    tabela = {}
+    for row in reader:
+        if not any(c.strip() for c in row):
+            continue
+        linha = reader.line_num
+        if len(row) != len(cabecalho):
+            raise ValueError(
+                f"Linha {linha}: esperado {len(cabecalho)} colunas, "
+                f"encontrado {len(row)}."
+            )
+
+        raw_classe = row[col_idx['classe']]
+        classe = raw_classe.strip().lower()
+        if not classe or classe not in CAPACIDADE_POR_FAIXA_CLASSE:
+            raise ValueError(
+                f"Linha {linha}: classe desconhecida: {raw_classe!r}."
+            )
+
+        entrada = {}
+        raw_lanes = row[col_idx['lanes']].strip()
+        if raw_lanes:
+            entrada['lanes'] = _parse_lanes_positivo(
+                raw_lanes, linha, decimal_virgula=decimal_virgula
+            )
+
+        raw_vel = row[col_idx['vel_livre']].strip()
+        if raw_vel:
+            entrada['vel_livre'] = _parse_float_positivo(
+                raw_vel, 'vel_livre', linha, decimal_virgula=decimal_virgula
+            )
+
+        raw_cap = row[col_idx['cap_faixa']].strip()
+        if raw_cap:
+            entrada['cap_faixa'] = _parse_float_positivo(
+                raw_cap, 'cap_faixa', linha, decimal_virgula=decimal_virgula
+            )
+
+        if not entrada:
+            raise ValueError(
+                f"Linha {linha}: nenhum valor informado para a classe {classe!r}."
+            )
+
+        tabela[classe] = entrada
+
+    return tabela
+
+
+def resolve(feature=None, overrides=None, field_map=None, complemento=None,
+            defaults=None, tabela_classes=None):
     """Resolve os valores e origens dos parâmetros para uma feição (D4).
 
     Cascata por parâmetro — a primeira etapa que dá valor vence; valor que
@@ -361,7 +511,8 @@ def resolve(feature=None, overrides=None, field_map=None, complemento=None, defa
     5. ``complemento``: ``oficiais.traduz`` e depois ``campos_candidatos`` →
        ``'complementar'``;
     6. ``defaults`` (valor onde não há dado) → ``'usuario'``;
-    7. ``PADRAO_POR_CLASSE`` → ``'padrao'``;
+    7. ``tabela_classes`` (tabela por classe do usuário) → ``'usuario'``, e
+       depois ``PADRAO_POR_CLASSE`` → ``'padrao'``;
     8. ``PARAMS[p]['default']`` → ``'padrao'``.
 
     Se a feição traz ``src_<p>='padrao'`` (nome do campo sem diferenciar
@@ -378,6 +529,9 @@ def resolve(feature=None, overrides=None, field_map=None, complemento=None, defa
         field_map: dict de parâmetro -> nome do campo mapeado na camada (ou None).
         complemento: dict (ou feição) de atributos da camada complementar (ou None).
         defaults: dict de parâmetro -> valor onde não há dado (ou None).
+        tabela_classes: dict opcional ``classe -> {'lanes'?, 'vel_livre'?, 'cap_faixa'?}``
+            (ex.: saída de ``ler_tabela_classes``); quando fornece valor, a
+            proveniência é ``'usuario'`` (decisão 5).
 
     Returns:
         tuple: (valores, origens) onde origens[p] em
@@ -389,6 +543,7 @@ def resolve(feature=None, overrides=None, field_map=None, complemento=None, defa
     overrides = overrides or {}
     field_map = field_map or {}
     defaults = defaults or {}
+    tabela_norm = _normaliza_tabela_classes(tabela_classes)
     feat_attrs = _feature_attrs(feature)
     # Coluna com o próprio id do parâmetro já é valor padronizado (malha D3):
     # a tradução não a reinterpreta (ex.: `lanes` por sentido não é dividido
@@ -441,9 +596,16 @@ def resolve(feature=None, overrides=None, field_map=None, complemento=None, defa
             except (ValueError, TypeError):
                 continue
 
-        # 7. Padrão por classe
+        # 7. Tabela por classe do usuário ('usuario'), depois padrão por classe ('padrao')
         if param_id not in _PRIMEIRA_PASSADA:
-            por_classe = PADRAO_POR_CLASSE[_classe(valores)]
+            classe = _classe(valores)
+            entrada_usuario = tabela_norm.get(classe)
+            if entrada_usuario and entrada_usuario.get(param_id) is not None:
+                try:
+                    return _coerce_value(entrada_usuario[param_id], tipo), 'usuario'
+                except (ValueError, TypeError):
+                    pass
+            por_classe = PADRAO_POR_CLASSE[classe]
             if param_id in por_classe:
                 return por_classe[param_id], 'padrao'
         # 8. Padrão do catálogo
