@@ -346,7 +346,9 @@ def assign_sue(
             - historico (list): Dicionários por iteração com ``{'iter', 'max_diff', 'gap'}``.
             - stats (dict): Contadores da última carga, mais ``'gap'``,
               ``'method'``/``'metodo'`` = ``'sue'``, ``'iterations'``/
-              ``'iteracoes'`` e ``'theta'`` (o θ efetivamente usado).
+              ``'iteracoes'``, ``'theta'`` (o θ efetivamente usado) e
+              ``'theta_origem'`` (``'padrao'`` se ``theta is None`` na entrada,
+              senão ``'usuario'``).
 
     Raises:
         ValueError: Se ``theta`` não for um número finito e ``> 0``, ou se
@@ -359,8 +361,10 @@ def assign_sue(
         )
 
     if theta is None:
+        theta_origem = 'padrao'
         theta = THETA_DEFAULT
     else:
+        theta_origem = 'usuario'
         try:
             theta = float(theta)
         except (TypeError, ValueError):
@@ -435,6 +439,7 @@ def assign_sue(
     stats['iterations'] = len(historico)
     stats['iteracoes'] = len(historico)
     stats['theta'] = theta
+    stats['theta_origem'] = theta_origem
 
     return v_current, historico, stats
 

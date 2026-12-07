@@ -394,6 +394,45 @@ class TestOutputsModule(unittest.TestCase):
         for ef in expected_fields:
             self.assertIn(ef, field_names)
 
+    def test_resumo_theta_e_theta_origem(self):
+        """theta (numérico) e theta_origem (texto) gravados no resumo SUE quando presentes."""
+        for theta, origem in ((0.5, 'padrao'), (0.25, 'usuario')):
+            stats = {
+                'metodo': 'sue',
+                'iteracoes': 10,
+                'gap': 0.001,
+                'theta': theta,
+                'theta_origem': origem,
+            }
+            layer = resumo_to_layer({}, stats, 'base', 'alocacao_sue')
+            feats = list(layer.getFeatures())
+            chaves = [f['chave'] for f in feats]
+            linhas = {f['chave']: (f['valor'], f['texto']) for f in feats}
+
+            self.assertIn('theta', linhas)
+            self.assertIn('theta_origem', linhas)
+            self.assertEqual(chaves.index('theta_origem'), chaves.index('theta') + 1)
+            self.assertAlmostEqual(linhas['theta'][0], theta)
+            self.assertEqual(linhas['theta'][1], NULL)
+            self.assertEqual(linhas['theta_origem'][0], NULL)
+            self.assertEqual(linhas['theta_origem'][1], origem)
+
+            meta = ler_resumo(layer)
+            self.assertAlmostEqual(meta['theta'], theta)
+            self.assertEqual(meta['theta_origem'], origem)
+
+        sem = ler_resumo(resumo_to_layer({}, {'metodo': 'msa'}, 'base', 'x'))
+        self.assertNotIn('theta', sem)
+        self.assertNotIn('theta_origem', sem)
+
+        com_none = ler_resumo(resumo_to_layer(
+            {},
+            {'metodo': 'sue', 'theta': None, 'theta_origem': None},
+            'base', 'x',
+        ))
+        self.assertNotIn('theta', com_none)
+        self.assertNotIn('theta_origem', com_none)
+
 
 class TestCamadaMulticlasse(unittest.TestCase):
     """Campos por classe na camada de saída (issue #4)."""
