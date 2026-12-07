@@ -250,6 +250,72 @@ class PtBrTranslationsTest(unittest.TestCase):
             'alocacao_bfw_sl_desejo',
         )
 
+    def test_pt_intersection_delay_strings(self):
+        """Strings de restrições OSM e atraso dependente do fluxo em interseções (issue #10)."""
+        file_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm')
+        translator = QTranslator()
+        self.assertTrue(translator.load(file_path))
+        QCoreApplication.installTranslator(translator)
+        self.addCleanup(QCoreApplication.removeTranslator, translator)
+
+        casos_ui = {
+            'OSM turn restrictions (.osm / Overpass .json)':
+                'Restrições de conversão OSM (.osm / Overpass .json)',
+            "Optional OSM XML (.osm/.xml) or Overpass JSON (.json) file. "
+            "Only type=restriction relations with a 'via' node are read "
+            "(multi-arc 'via' ways are ignored with a warning). User turn "
+            "rules take precedence over OSM restrictions.":
+                "Arquivo opcional OSM XML (.osm/.xml) ou Overpass JSON (.json). "
+                "Apenas relações type=restriction com nó 'via' são lidas "
+                "(vias 'via' com múltiplos arcos são ignoradas com aviso). "
+                "As regras de conversão do usuário têm precedência sobre as "
+                "restrições do OSM.",
+            'Flow-dependent intersection delay (Akçelik approach)':
+                'Atraso dependente do fluxo em interseções (aproximação Akçelik)',
+            "Adds a flow-dependent Akçelik approach delay arc per arriving "
+            "link at controlled intersections (in addition to fixed turn "
+            "penalties). Default approach capacity / J: semaforo 900 veh/h "
+            "(J=0.8), pare 450 veh/h (J=0.8), preferencial 700 veh/h (J=0.4), "
+            "rotatoria 1200 veh/h (J=0.4); sem_controle has no approach arc. "
+            "Override per intersection with columns 'cap_aprox' (or "
+            "'capacidade_aprox') and 'j_aprox' (or 'akcelik_j').":
+                "Adiciona um arco de atraso de aproximação Akçelik dependente "
+                "do fluxo por link de chegada em interseções controladas "
+                "(além das penalidades fixas de conversão). Capacidade padrão "
+                "de aproximação / J: semaforo 900 veíc/h (J=0,8), pare 450 "
+                "veíc/h (J=0,8), preferencial 700 veíc/h (J=0,4), rotatoria "
+                "1200 veíc/h (J=0,4); sem_controle não recebe arco de "
+                "aproximação. Sobrescreva por interseção com as colunas "
+                "'cap_aprox' (ou 'capacidade_aprox') e 'j_aprox' (ou 'akcelik_j').",
+        }
+        for origem, esperado in casos_ui.items():
+            self.assertEqual(
+                QCoreApplication.translate('DesireLinesTrafficPanel', origem),
+                esperado,
+            )
+
+        msg_reproj = QCoreApplication.translate(
+            'TrafficAssignmentPanel',
+            '{}: could not reproject coordinates from EPSG:4326 to {}: {}',
+        ).format('OSM relation 42', 'EPSG:31983', 'invalid point')
+        self.assertEqual(
+            msg_reproj,
+            'OSM relation 42: não foi possível reprojetar as coordenadas de '
+            'EPSG:4326 para EPSG:31983: invalid point',
+        )
+
+        msg_leitura = QCoreApplication.translate(
+            'TrafficAssignmentPanel',
+            "Could not read OSM turn restrictions file '{}': {}",
+        ).format('/tmp/rede.osm', 'arquivo não encontrado')
+        self.assertEqual(
+            msg_leitura,
+            "Não foi possível ler o arquivo de restrições de conversão OSM "
+            "'/tmp/rede.osm': arquivo não encontrado",
+        )
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(PtBrTranslationsTest)

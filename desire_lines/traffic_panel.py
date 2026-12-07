@@ -8,6 +8,7 @@ from qgis.core import (
     NULL,
     Qgis,
     QgsApplication,
+    QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsFeature,
     QgsField,
@@ -48,6 +49,7 @@ try:
         selectlink,
         demand,
         movimentos,
+        restricoes_osm,
     )
 except ImportError:
     import aon, scenario_layout, ui_common, od_matrix
@@ -69,6 +71,7 @@ except ImportError:
         selectlink,
         demand,
         movimentos,
+        restricoes_osm,
     )
 
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
@@ -204,6 +207,14 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         self.taOutputFile.setStorageMode(QgsFileWidget.SaveFile)
         self.taOutputFile.setFilter('GeoPackage (*.gpkg)')
+        self.taOsmRestrictionsFile.setStorageMode(
+            QgsFileWidget.StorageMode.GetFile
+            if hasattr(QgsFileWidget, 'StorageMode')
+            else QgsFileWidget.GetFile
+        )
+        self.taOsmRestrictionsFile.setFilter(
+            'OSM / Overpass (*.osm *.xml *.json);;All files (*)'
+        )
 
         self._traffic_network_changed()
         self._traffic_matrix_changed()
@@ -570,15 +581,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             'Directional factor D (0.5 ≤ D ≤ 1). Required when the matrix is '
             'two-way; 0 means "not informed" and blocks the run.'))
 
-        self.taAssignGrid.addWidget(self.taLabelMatrixUnit, 12, 0)
-        self.taAssignGrid.addWidget(self.taMatrixUnit, 12, 1)
-        self.taAssignGrid.addWidget(self.taLabelPeakFactorK, 12, 2)
-        self.taAssignGrid.addWidget(self.taPeakFactorK, 12, 3)
-        self.taAssignGrid.addWidget(self.taLabelPeriodHours, 13, 0)
-        self.taAssignGrid.addWidget(self.taPeriodHours, 13, 1)
-        self.taAssignGrid.addWidget(self.taTwoWayCheck, 14, 0, 1, 2)
-        self.taAssignGrid.addWidget(self.taLabelDirSplit, 14, 2)
-        self.taAssignGrid.addWidget(self.taDirSplit, 14, 3)
+        self.taAssignGrid.addWidget(self.taLabelMatrixUnit, 14, 0)
+        self.taAssignGrid.addWidget(self.taMatrixUnit, 14, 1)
+        self.taAssignGrid.addWidget(self.taLabelPeakFactorK, 14, 2)
+        self.taAssignGrid.addWidget(self.taPeakFactorK, 14, 3)
+        self.taAssignGrid.addWidget(self.taLabelPeriodHours, 15, 0)
+        self.taAssignGrid.addWidget(self.taPeriodHours, 15, 1)
+        self.taAssignGrid.addWidget(self.taTwoWayCheck, 16, 0, 1, 2)
+        self.taAssignGrid.addWidget(self.taLabelDirSplit, 16, 2)
+        self.taAssignGrid.addWidget(self.taDirSplit, 16, 3)
 
         # Explicit helper button in the Calibration group to fill 1/f (D5).
         self.taApplyCalibFactor = QtWidgets.QPushButton(
@@ -708,7 +719,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taSkimCheck.setToolTip(self.tr(
             'Writes the zone × zone skim table (<table>_skim) with congested '
             'time, free-flow time and distance to the output GeoPackage.'))
-        self.taAssignGrid.addWidget(self.taSkimCheck, 15, 0, 1, 4)
+        self.taAssignGrid.addWidget(self.taSkimCheck, 17, 0, 1, 4)
 
     def _build_select_link_ui(self):
         """Create the Select link analysis button in the Assignment tab (D4)."""
@@ -1672,7 +1683,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 resolved_no = raw_xy
 
             entry = {'no': resolved_no}
-            for key in ('controle', 'tipo', 'control', 'origem', 'proveniencia', 'fonte'):
+            for key in (
+                'controle', 'tipo', 'control',
+                'origem', 'proveniencia', 'fonte',
+                'cap_aprox', 'capacidade_aprox', 'j_aprox', 'akcelik_j',
+            ):
                 if key in fields_by_lower:
                     val = self._clean_feature_attr(feat[fields_by_lower[key]])
                     if val is not None:
@@ -1731,6 +1746,59 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             regras.append(row)
         return regras, avisos
 
+    def _osm_restrictions_path(self):
+        """Return the user-chosen OSM/Overpass file path, or None when empty."""
+        if not hasattr(self, 'taOsmRestrictionsFile'):
+            return None
+        path = (self.taOsmRestrictionsFile.filePath() or '').strip()
+        return path or None
+
+    def _reproject_osm_restrictions(self, restricoes, work_crs, avisos):
+        """Reproject OSM restriction coordinates from EPSG:4326 to ``work_crs``."""
+        if not restricoes or work_crs is None or not work_crs.isValid():
+            return restricoes
+        crs_4326 = QgsCoordinateReferenceSystem('EPSG:4326')
+        if not crs_4326.isValid() or crs_4326 == work_crs:
+            return restricoes
+
+        xform = QgsCoordinateTransform(
+            crs_4326, work_crs, QgsProject.instance())
+
+        def _tx_pt(pt):
+            if pt is None:
+                return None
+            qpt = xform.transform(QgsPointXY(float(pt[0]), float(pt[1])))
+            return (float(qpt.x()), float(qpt.y()))
+
+        reprojected = []
+        for idx, restr in enumerate(restricoes):
+            try:
+                item = dict(restr)
+                item['via_coord'] = _tx_pt(restr.get('via_coord'))
+                if restr.get('de_coords') is not None:
+                    item['de_coords'] = [_tx_pt(p) for p in restr['de_coords']]
+                if restr.get('para_coords') is not None:
+                    item['para_coords'] = [
+                        _tx_pt(p) for p in restr['para_coords']
+                    ]
+                reprojected.append(item)
+            except Exception as exc:
+                rel_id = restr.get('relation_id')
+                rotulo = (
+                    f"OSM relation {rel_id}"
+                    if rel_id is not None else f"OSM restriction #{idx + 1}"
+                )
+                avisos.append(
+                    self.tr(
+                        "{}: could not reproject coordinates from EPSG:4326 to {}: {}"
+                    ).format(
+                        rotulo,
+                        work_crs.authid() or work_crs.description(),
+                        exc,
+                    )
+                )
+        return reprojected
+
     def _expand_intersections(
         self,
         arcs,
@@ -1738,23 +1806,74 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         regras_layer,
         work_crs=None,
         precision=3,
+        osm_path=None,
+        atraso_fluxo=False,
     ):
         """Expand intersections via ``movimentos.expandir`` and log any warnings.
 
-        When both layers are None, returns ``(arcs, False)`` unchanged.
+        When no control layer, turn-rule layer nor OSM file is provided, returns
+        ``(arcs, False)`` unchanged. OSM restrictions (reprojected from
+        EPSG:4326 to ``work_crs``) are placed before user turn rules so user
+        rules take precedence.
         """
-        if controles_layer is None and regras_layer is None:
+        osm_path_clean = (
+            os.fspath(osm_path).strip() if osm_path is not None else ''
+        ) or None
+        if (controles_layer is None and regras_layer is None
+                and osm_path_clean is None):
             return arcs, False
 
         avisos = []
         controles, avisos_ctrl = self._read_intersection_controls(
             controles_layer, arcs, work_crs=work_crs, precision=precision)
         avisos.extend(avisos_ctrl)
-        regras, avisos_reg = self._read_turn_rules(regras_layer)
+
+        regras_osm = []
+        if osm_path_clean is not None:
+            try:
+                restricoes, avisos_osm_ler = restricoes_osm.ler_arquivo(
+                    osm_path_clean)
+            except (OSError, ValueError) as exc:
+                avisos.append(
+                    self.tr(
+                        "Could not read OSM turn restrictions file '{}': {}"
+                    ).format(osm_path_clean, exc)
+                )
+            else:
+                avisos.extend(avisos_osm_ler)
+                if restricoes:
+                    restricoes_proj = self._reproject_osm_restrictions(
+                        restricoes, work_crs, avisos)
+                    regras_osm, avisos_osm_reg = (
+                        restricoes_osm.regras_de_restricoes(
+                            restricoes_proj, arcs)
+                    )
+                    avisos.extend(avisos_osm_reg)
+
+        regras_user, avisos_reg = self._read_turn_rules(regras_layer)
         avisos.extend(avisos_reg)
 
+        if regras_osm:
+            if regras_user is None:
+                regras = list(regras_osm)
+            elif isinstance(regras_user, dict):
+                regras_user_list = [
+                    {'de': chave[0], 'para': chave[1], 'penalidade_s': pen}
+                    for chave, pen in regras_user.items()
+                    if isinstance(chave, (tuple, list)) and len(chave) == 2
+                ]
+                regras = list(regras_osm) + regras_user_list
+            else:
+                regras = list(regras_osm) + list(regras_user)
+        else:
+            regras = regras_user
+
         expanded_arcs, avisos_exp = movimentos.expandir(
-            arcs, controles=controles, regras=regras)
+            arcs,
+            controles=controles,
+            regras=regras,
+            atraso_fluxo=bool(atraso_fluxo),
+        )
         avisos.extend(avisos_exp)
 
         self.traffic_movimentos_avisos = list(avisos)
@@ -1797,6 +1916,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         capacidade_em_ucp=False,
         controles_layer=None,
         regras_layer=None,
+        osm_path=None,
+        atraso_fluxo=False,
     ):
         """Turn a highway layer into directed arcs plus a routable graph (steps 18-19).
 
@@ -2035,10 +2156,12 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return None, [], {}, []
 
         if not centroids:
-            if controles_layer is not None or regras_layer is not None:
+            if (controles_layer is not None or regras_layer is not None
+                    or (osm_path is not None and os.fspath(osm_path).strip())):
                 arcs, self._has_expanded_intersections = self._expand_intersections(
                     arcs, controles_layer, regras_layer,
-                    work_crs=work_crs, precision=precision)
+                    work_crs=work_crs, precision=precision,
+                    osm_path=osm_path, atraso_fluxo=atraso_fluxo)
             return graph.build_graph(arcs), arcs, {}, []
 
         if connector_ffs_kmh is None:
@@ -2105,7 +2228,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         all_arcs, self._has_expanded_intersections = self._expand_intersections(
             all_arcs, controles_layer, regras_layer,
-            work_crs=work_crs, precision=precision)
+            work_crs=work_crs, precision=precision,
+            osm_path=osm_path, atraso_fluxo=atraso_fluxo)
 
         return graph.build_graph(all_arcs), all_arcs, zone_node, unconnected
 
@@ -2514,6 +2638,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             capacidade_em_ucp=bool(class_specs),
             controles_layer=self.taIntersectionsCombo.currentLayer(),
             regras_layer=self.taTurnsCombo.currentLayer(),
+            osm_path=self._osm_restrictions_path(),
+            atraso_fluxo=self.taIntersectionFlowDelayCheck.isChecked(),
         )
         if g is None or not zone_node:
             return None

@@ -603,6 +603,33 @@
               </property>
              </widget>
             </item>
+            <item row="12" column="0">
+             <widget class="QLabel" name="taLabelOsmRestrictions">
+              <property name="text">
+               <string>OSM turn restrictions (.osm / Overpass .json)</string>
+              </property>
+             </widget>
+            </item>
+            <item row="12" column="1" colspan="3">
+             <widget class="QgsFileWidget" name="taOsmRestrictionsFile">
+              <property name="toolTip">
+               <string>Optional OSM XML (.osm/.xml) or Overpass JSON (.json) file. Only type=restriction relations with a 'via' node are read (multi-arc 'via' ways are ignored with a warning). User turn rules take precedence over OSM restrictions.</string>
+              </property>
+             </widget>
+            </item>
+            <item row="13" column="0" colspan="4">
+             <widget class="QCheckBox" name="taIntersectionFlowDelayCheck">
+              <property name="text">
+               <string>Flow-dependent intersection delay (Akçelik approach)</string>
+              </property>
+              <property name="checked">
+               <bool>false</bool>
+              </property>
+              <property name="toolTip">
+               <string>Adds a flow-dependent Akçelik approach delay arc per arriving link at controlled intersections (in addition to fixed turn penalties). Default approach capacity / J: semaforo 900 veh/h (J=0.8), pare 450 veh/h (J=0.8), preferencial 700 veh/h (J=0.4), rotatoria 1200 veh/h (J=0.4); sem_controle has no approach arc. Override per intersection with columns 'cap_aprox' (or 'capacidade_aprox') and 'j_aprox' (or 'akcelik_j').</string>
+              </property>
+             </widget>
+            </item>
            </layout>
           </widget>
          </item>

@@ -23,11 +23,14 @@ arquivo `.gpkg` compartilhado onde todas as camadas geradas são gravadas (por p
     ou municipais) em nível macroscópico de planejamento estratégico, o painel
     oferece capacidade e FFS padrão por **classe funcional urbana**, **funções
     de atraso por arco** (BPR, cônica de Spiess e Akçelik), **SUE logit de Dial**
-    e **expansão seletiva de interseções** com proibições e penalidades fixas de
-    conversão — veja [Escopo Operacional](../referencia/metodos.md#4-escopo-operacional-rodoviario-e-urbano).
+    e **expansão seletiva de interseções** com proibições (incluindo importação
+    de `type=restriction` do OSM), penalidades fixas e atraso dependente do
+    fluxo opcional e macroscópico por aproximação (Akçelik) — veja
+    [Escopo Operacional](../referencia/metodos.md#4-escopo-operacional-rodoviario-e-urbano).
     Continuam **fora de escopo**: HCM urbano operacional/analítico (caps. 16–22:
-    programação semafórica, verde efetivo $g/C$, atraso dependente de fluxo em
-    cruzamentos, rotatórias e *weaving*), propagação de filas (*spillback*) e
+    programação semafórica, verde efetivo $g/C$, capacidade analítica por
+    movimento e conflito com fluxo oposto, rotatórias e *weaving*), propagação
+    de filas (*spillback*) e
     alocação dinâmica (DTA), transporte coletivo / divisão modal e
     microssimulação. Travessias urbanas em malhas rodoviárias sem
     `classe_funcional` nem `capacidade` informada continuam marcadas com
@@ -161,8 +164,10 @@ O grupo *Alocação* ("Assignment") pede a matriz e os centroides:
 | *Conector máximo (m)* ("Max connector (m)") | Distância máxima aceita entre um centroide e a malha rodoviária (`max_dist_m`, padrão 5000 m) |
 | *Velocidade do conector (km/h)* ("Connector speed (km/h)") | Velocidade do conector (padrão **999 km/h**) |
 | *Capacidade do conector (veic/h)* ("Connector capacity (veh/h)") | Capacidade do conector (padrão **999999 veic/h**) |
-| *Controle de interseção (pontos, campo controle)* ("Intersection control (points, field controle)") | Camada de pontos opcional com campo `controle` (`sem_controle`, `pare`, `rotatoria`, `semaforo`, `preferencial`) para expansão seletiva de nós ([seção 12 de Métodos](../referencia/metodos.md#12-conversoes-e-intersecoes)) |
+| *Controle de interseção (pontos, campo controle)* ("Intersection control (points, field controle)") | Camada de pontos opcional com campo `controle` (`sem_controle`, `pare`, `rotatoria`, `semaforo`, `preferencial`) para expansão seletiva de nós; aceita colunas opcionais `cap_aprox` e `j_aprox` ([seção 12 de Métodos](../referencia/metodos.md#12-conversoes-e-intersecoes)) |
 | *Conversões proibidas/penalizadas* ("Prohibited/penalized turns (de_link, para_link, penalidade_s)") | Tabela ou camada opcional de regras `de_link` → `para_link` com `penalidade_s` em segundos (vazia ⇒ proibido) ou `proibido` booleano ([seção 12 de Métodos](../referencia/metodos.md#12-conversoes-e-intersecoes)) |
+| *Restrições de conversão OSM (.osm / Overpass .json)* ("OSM turn restrictions (.osm / Overpass .json)") | Arquivo opcional OSM XML (`.osm`/`.xml`) ou Overpass JSON (`.json`) com relações `type=restriction` de nó único (`from`/`via`/`to`), casadas geometricamente à malha; regras do usuário prevalecem ([seção 12.6 de Métodos](../referencia/metodos.md#126-importacao-de-restricoes-typerestriction-do-osm)) |
+| *Atraso dependente do fluxo em interseções (aproximação Akçelik)* ("Flow-dependent intersection delay (Akçelik approach)") | Caixa opcional (desmarcada por padrão) que adiciona um arco de aproximação Akçelik por link de chegada em interseções controladas (`semaforo`, `pare`, `preferencial`, `rotatoria`), somado às penalidades fixas; sobrescrevível por `cap_aprox` e `j_aprox` ([seção 12.4 de Métodos](../referencia/metodos.md#124-atraso-dependente-do-fluxo-por-aproximacao-akcelik)) |
 | *Exportar skims (tempo e distância entre zonas)* ("Save skim matrix (time and distance)") | Caixa opcional (desmarcada por padrão) para gravar a tabela `<tabela>_skim` com tempos e distância zona × zona |
 
 Cada centroide é ligado à malha por um **conector** de ida e volta (os conectores ligam o centroide à malha para o cálculo, mas **não aparecem** na camada de saída), com

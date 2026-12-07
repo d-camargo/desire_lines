@@ -6,8 +6,10 @@ import unittest
 from desire_lines.traffic.assignment import assign
 from desire_lines.traffic.graph import build_graph
 from desire_lines.traffic.movimentos import (
+    AKCELIK_J_APROX_PADRAO,
     ANGULO_FRENTE_GRAUS,
     ANGULO_RETORNO_GRAUS,
+    CAPACIDADE_APROX_PADRAO_VPH,
     MOVIMENTOS,
     PENALIDADE_PADRAO_S,
     angulo_movimento,
@@ -760,6 +762,296 @@ class TestSaidasMovimentos(unittest.TestCase):
             atraso_intersecoes_veic_h(exp_arcs, flows, stats=stats),
             2.0,
         )
+
+
+class TestAtrasoFluxoAproximacao(unittest.TestCase):
+    """Atraso dependente do fluxo (Akçelik por aproximação, A10.1–A10.2)."""
+
+    def test_constantes_padrao_a10_2_e_exports(self):
+        from desire_lines.traffic import movimentos as mod_mov
+
+        self.assertIn('CAPACIDADE_APROX_PADRAO_VPH', mod_mov.__all__)
+        self.assertIn('AKCELIK_J_APROX_PADRAO', mod_mov.__all__)
+        self.assertEqual(
+            CAPACIDADE_APROX_PADRAO_VPH,
+            {
+                'semaforo': 900.0,
+                'pare': 450.0,
+                'preferencial': 700.0,
+                'rotatoria': 1200.0,
+            },
+        )
+        self.assertEqual(
+            AKCELIK_J_APROX_PADRAO,
+            {
+                'semaforo': 0.8,
+                'pare': 0.8,
+                'preferencial': 0.4,
+                'rotatoria': 0.4,
+            },
+        )
+        self.assertNotIn('sem_controle', CAPACIDADE_APROX_PADRAO_VPH)
+        self.assertNotIn('sem_controle', AKCELIK_J_APROX_PADRAO)
+
+    def test_atraso_fluxo_true_sem_controles_nem_regras_lista_igual_a_entrada(self):
+        arcs, _ = _cruzamento_4_ramos()
+        for controles, regras in [(None, None), ({}, []), ([], [])]:
+            out, avisos = expandir(arcs, controles, regras, atraso_fluxo=True)
+            self.assertEqual(avisos, [])
+            self.assertEqual(len(out), len(arcs))
+            self.assertEqual([a.arc_id for a in out], [a.arc_id for a in arcs])
+            for orig, res in zip(arcs, out):
+                self.assertEqual(res.from_node, orig.from_node)
+                self.assertEqual(res.to_node, orig.to_node)
+                self.assertEqual(res.t0, orig.t0)
+                self.assertEqual(res.scope, orig.scope)
+
+    def test_atraso_fluxo_false_com_controle_identico_ao_padrao_sem_aproximacao(self):
+        arcs, nos = _cruzamento_4_ramos()
+        c = nos['C']
+        out_default, avisos_def = expandir(arcs, controles={c: 'semaforo'})
+        out_false, avisos_f = expandir(arcs, controles={c: 'semaforo'}, atraso_fluxo=False)
+
+        self.assertEqual(avisos_def, [])
+        self.assertEqual(avisos_f, [])
+        self.assertEqual(len(out_false), len(out_default))
+        self.assertEqual([a.arc_id for a in out_false], [a.arc_id for a in out_default])
+        for a_def, a_f in zip(out_default, out_false):
+            self.assertEqual(a_f.from_node, a_def.from_node)
+            self.assertEqual(a_f.to_node, a_def.to_node)
+            self.assertEqual(a_f.t0, a_def.t0)
+            self.assertEqual(a_f.capacity, a_def.capacity)
+            self.assertEqual(a_f.params, a_def.params)
+            self.assertEqual(a_f.sources, a_def.sources)
+
+        self.assertFalse(
+            any(a.params.get('movimento') == 'aproximacao' for a in out_false)
+        )
+
+    def test_estrutura_aproximacao_semaforo_sem_controle_e_override_usuario(self):
+        arcs, nos = _cruzamento_4_ramos()
+        c = nos['C']
+
+        # 1) Nó com controle semaforo -> 1 arco de aproximação por arco real de chegada (4)
+        out_sem, avisos_sem = expandir(
+            arcs, controles={c: 'semaforo'}, atraso_fluxo=True,
+        )
+        self.assertEqual(avisos_sem, [])
+
+        aprox_sem = [
+            a for a in out_sem
+            if a.scope == MOVIMENTO_SCOPE and a.params.get('movimento') == 'aproximacao'
+        ]
+        movs_sem = [
+            a for a in out_sem
+            if a.scope == MOVIMENTO_SCOPE and a.params.get('movimento') != 'aproximacao'
+        ]
+        self.assertEqual(len(aprox_sem), 4)
+        self.assertEqual(len(movs_sem), 16)
+
+        # Cada arco real chegando em C termina em ('0_aprox', idx) e liga no arco de aproximação
+        chegadas_c = {a.arc_id: a for a in out_sem[:len(arcs)] if a.arc_id in {
+            ('S', 'fw'), ('N', 'bw'), ('L', 'bw'), ('O', 'fw'),
+        }}
+        aprox_por_de = {a.params['de_arc_id']: a for a in aprox_sem}
+        self.assertEqual(set(aprox_por_de.keys()), set(chegadas_c.keys()))
+
+        for de_aid, a_in in chegadas_c.items():
+            ap = aprox_por_de[de_aid]
+            self.assertEqual(ap.arc_id, (MOVIMENTO_SCOPE, c, de_aid, 'aproximacao'))
+            self.assertEqual(ap.scope, MOVIMENTO_SCOPE)
+            self.assertEqual(ap.link_id, MOVIMENTO_SCOPE)
+            self.assertEqual(ap.length, 0.0)
+            self.assertEqual(ap.t0, 0.0)
+            self.assertEqual(ap.capacity, CAPACIDADE_APROX_PADRAO_VPH['semaforo'])
+            self.assertEqual(ap.from_node, a_in.to_node)
+            self.assertEqual(ap.from_node[2], '0_aprox')
+            self.assertEqual(ap.to_node[2], '2_in')
+            self.assertEqual(ap.params['movimento'], 'aproximacao')
+            self.assertEqual(ap.params['funcao_atraso'], 'akcelik')
+            self.assertEqual(ap.params['akcelik_j'], AKCELIK_J_APROX_PADRAO['semaforo'])
+            self.assertEqual(ap.params['akcelik_t'], 1.0)
+            self.assertEqual(ap.params['no'], c)
+            self.assertEqual(ap.params['de_arc_id'], de_aid)
+            self.assertEqual(ap.params['de_link_id'], a_in.link_id)
+            self.assertEqual(ap.params['controle'], 'semaforo')
+            self.assertEqual(
+                ap.sources, {'capacidade': 'padrao', 'akcelik_j': 'padrao'},
+            )
+            # Movimentos saindo desse braço partem do to_node ('2_in') da aproximação
+            movs_braco = [m for m in movs_sem if m.params['de_arc_id'] == de_aid]
+            self.assertEqual(len(movs_braco), 4)
+            for m in movs_braco:
+                self.assertEqual(m.from_node, ap.to_node)
+
+        # 2) Demais controles válidos usam seus respectivos padrões A10.2
+        for tipo in ('pare', 'preferencial', 'rotatoria'):
+            out_t, avisos_t = expandir(arcs, controles={c: tipo}, atraso_fluxo=True)
+            self.assertEqual(avisos_t, [])
+            aprox_t = [a for a in out_t if a.params.get('movimento') == 'aproximacao']
+            self.assertEqual(len(aprox_t), 4, msg=tipo)
+            for ap in aprox_t:
+                self.assertEqual(ap.capacity, CAPACIDADE_APROX_PADRAO_VPH[tipo], msg=tipo)
+                self.assertEqual(ap.params['akcelik_j'], AKCELIK_J_APROX_PADRAO[tipo], msg=tipo)
+                self.assertEqual(ap.params['controle'], tipo, msg=tipo)
+                self.assertEqual(
+                    ap.sources, {'capacidade': 'padrao', 'akcelik_j': 'padrao'}, msg=tipo,
+                )
+
+        # 3) Nó com sem_controle (ou apenas regra explícita sem controle) -> nenhum arco de aproximação
+        out_sc, avisos_sc = expandir(arcs, controles={c: 'sem_controle'}, atraso_fluxo=True)
+        self.assertEqual(avisos_sc, [])
+        self.assertFalse(any(a.params.get('movimento') == 'aproximacao' for a in out_sc))
+
+        out_regra, avisos_r = expandir(
+            arcs, controles=None, regras=[{'de': 'S', 'para': 'N', 'penalidade_s': 10.0}],
+            atraso_fluxo=True,
+        )
+        self.assertEqual(avisos_r, [])
+        self.assertFalse(any(a.params.get('movimento') == 'aproximacao' for a in out_regra))
+
+        # 4) Override cap_aprox / j_aprox e aliases capacidade_aprox / akcelik_j -> proveniência 'usuario'
+        out_ov1, avisos_ov1 = expandir(
+            arcs,
+            controles={c: {'controle': 'semaforo', 'cap_aprox': 600.0, 'j_aprox': 0.25}},
+            atraso_fluxo=True,
+        )
+        self.assertEqual(avisos_ov1, [])
+        aprox_ov1 = [a for a in out_ov1 if a.params.get('movimento') == 'aproximacao']
+        self.assertEqual(len(aprox_ov1), 4)
+        for ap in aprox_ov1:
+            self.assertEqual(ap.capacity, 600.0)
+            self.assertEqual(ap.params['akcelik_j'], 0.25)
+            self.assertEqual(
+                ap.sources, {'capacidade': 'usuario', 'akcelik_j': 'usuario'},
+            )
+
+        out_ov2, avisos_ov2 = expandir(
+            arcs,
+            controles=[{
+                'no': c,
+                'controle': 'pare',
+                'capacidade_aprox': 320,
+                'akcelik_j': 0.0,
+            }],
+            atraso_fluxo=True,
+        )
+        self.assertEqual(avisos_ov2, [])
+        aprox_ov2 = [a for a in out_ov2 if a.params.get('movimento') == 'aproximacao']
+        self.assertEqual(len(aprox_ov2), 4)
+        for ap in aprox_ov2:
+            self.assertEqual(ap.capacity, 320.0)
+            self.assertEqual(ap.params['akcelik_j'], 0.0)
+            self.assertEqual(
+                ap.sources, {'capacidade': 'usuario', 'akcelik_j': 'usuario'},
+            )
+
+    def test_cap_aprox_e_j_aprox_invalidos_geram_aviso_e_caem_no_padrao(self):
+        arcs, nos = _cruzamento_4_ramos()
+        c = nos['C']
+
+        for spec in (
+            {'controle': 'semaforo', 'cap_aprox': 0.0, 'j_aprox': -0.5},
+            {'controle': 'semaforo', 'cap_aprox': -100, 'j_aprox': 'invalido'},
+            {'controle': 'semaforo', 'cap_aprox': 'abc', 'j_aprox': True},
+        ):
+            out, avisos = expandir(arcs, controles={c: spec}, atraso_fluxo=True)
+            self.assertEqual(len(avisos), 2, msg=spec)
+            aprox = [a for a in out if a.params.get('movimento') == 'aproximacao']
+            self.assertEqual(len(aprox), 4)
+            for ap in aprox:
+                self.assertEqual(ap.capacity, CAPACIDADE_APROX_PADRAO_VPH['semaforo'])
+                self.assertEqual(ap.params['akcelik_j'], AKCELIK_J_APROX_PADRAO['semaforo'])
+                self.assertEqual(
+                    ap.sources, {'capacidade': 'padrao', 'akcelik_j': 'padrao'},
+                )
+
+    def test_conectores_livres_nao_passam_pelo_arco_de_aproximacao(self):
+        arcs_base, nos = _cruzamento_4_ramos()
+        c = nos['C']
+        n = nos['N']
+        net_arcs, conn_arcs, zn, report = anchor_centroids(
+            arcs_base, [(100.0, 99.8), (100.0, 200.2)], max_dist_m=50.0,
+        )
+        self.assertEqual(report['anchors'][0], c)
+        self.assertEqual(report['anchors'][1], n)
+        exp_arcs, avisos = expandir(
+            net_arcs + conn_arcs,
+            controles={c: {'controle': 'semaforo', 'cap_aprox': 100.0, 'j_aprox': 0.0}},
+            atraso_fluxo=True,
+        )
+        self.assertEqual(avisos, [])
+        g = build_graph(exp_arcs)
+        # Demanda em ambos os sentidos (N -> C e C -> N) bem acima de cap_aprox=100:
+        # conectores ancorados em C são livres e não passam pelo arco de aproximação
+        flows, _, stats = assign(
+            g, exp_arcs,
+            od_pairs=[(zn[1], zn[0], 500.0), (zn[0], zn[1], 500.0)],
+            method='bfw', max_iter=20, gap_tol=1e-6,
+        )
+        self.assertEqual(stats['allocated'], 2)
+        for idx, arc in enumerate(exp_arcs):
+            if arc.params.get('movimento') == 'aproximacao':
+                self.assertAlmostEqual(flows[idx], 0.0, places=9)
+
+    def test_equilibrio_bfw_com_atraso_aproximacao_conferido_a_mao(self):
+        # Duas rotas paralelas O -> D com links de tempo fixo (bpr_alpha=0, cap alta):
+        # - Rota 1: O -> M (5 min) + M -> D (5 min) = 10 min, passando por M com
+        #   controle 'semaforo', penalidades zeradas, cap_aprox=100, j_aprox=0.
+        #   Akçelik com J=0 e T=1 h: t_aprox(v1) = 30 * (v1/100 - 1) min para v1 > 100.
+        # - Rota 2: O -> D = 12 min, sem nó controlado.
+        # Demanda Q = 300 veíc/h:
+        #   Equilíbrio: 10 + 30 * (v1/100 - 1) = 12 => v1 = 100 * (1 + 2/30) = 106.6667,
+        #   v2 = 300 - v1 = 193.3333.
+        # Com atraso_fluxo=False: T1 = 10 < T2 = 12 => todo o fluxo (300) fica na rota 1.
+        o = (0.0, 0.0)
+        m = (1000.0, 500.0)
+        d = (2000.0, 0.0)
+        fixed_params = {'funcao_atraso': 'bpr', 'bpr_alpha': 0.0, 'bpr_beta': 1.0}
+        arcs = [
+            _arco(('L1a', 'fw'), 'L1a', o, m, t0=5.0, cap=100000.0, params=dict(fixed_params)),
+            _arco(('L1b', 'fw'), 'L1b', m, d, t0=5.0, cap=100000.0, params=dict(fixed_params)),
+            _arco(('L2', 'fw'), 'L2', o, d, t0=12.0, cap=100000.0, params=dict(fixed_params)),
+        ]
+        controles = {
+            m: {
+                'controle': 'semaforo',
+                'penalidades': {mov: 0.0 for mov in MOVIMENTOS},
+                'cap_aprox': 100.0,
+                'j_aprox': 0.0,
+            }
+        }
+        od = [(o, d, 300.0)]
+
+        # Com atraso_fluxo=True -> v1 ≈ 106.667, v2 ≈ 193.333
+        exp_on, avisos_on = expandir(arcs, controles=controles, atraso_fluxo=True)
+        self.assertEqual(avisos_on, [])
+        g_on = build_graph(exp_on)
+        flows_on, _, stats_on = assign(
+            g_on, exp_on, od_pairs=od, method='bfw', max_iter=200, gap_tol=1e-9,
+        )
+        self.assertLessEqual(stats_on['gap'], 1e-6)
+        v1_esperado = 100.0 * (1.0 + 2.0 / 30.0)
+        v2_esperado = 300.0 - v1_esperado
+        self.assertAlmostEqual(flows_on[0], v1_esperado, delta=1e-2)  # L1a
+        self.assertAlmostEqual(flows_on[1], v1_esperado, delta=1e-2)  # L1b
+        self.assertAlmostEqual(flows_on[2], v2_esperado, delta=1e-2)  # L2
+
+        idx_aprox = next(
+            i for i, a in enumerate(exp_on) if a.params.get('movimento') == 'aproximacao'
+        )
+        self.assertAlmostEqual(flows_on[idx_aprox], v1_esperado, delta=1e-2)
+
+        # Com atraso_fluxo=False -> todo o fluxo fica na rota 1 (300 / 0)
+        exp_off, avisos_off = expandir(arcs, controles=controles, atraso_fluxo=False)
+        self.assertEqual(avisos_off, [])
+        g_off = build_graph(exp_off)
+        flows_off, _, _ = assign(
+            g_off, exp_off, od_pairs=od, method='bfw', max_iter=50, gap_tol=1e-9,
+        )
+        self.assertAlmostEqual(flows_off[0], 300.0, delta=1e-6)  # L1a
+        self.assertAlmostEqual(flows_off[1], 300.0, delta=1e-6)  # L1b
+        self.assertAlmostEqual(flows_off[2], 0.0, delta=1e-6)    # L2
 
 
 if __name__ == '__main__':

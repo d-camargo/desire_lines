@@ -5653,6 +5653,8 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         d.taScenarioName.setText('')
         d.taIntersectionsCombo.setLayer(None)
         d.taTurnsCombo.setLayer(None)
+        d.taOsmRestrictionsFile.setFilePath('')
+        d.taIntersectionFlowDelayCheck.setChecked(False)
 
         published = []
         d._write_layer_to_gpkg = lambda layer, table: (
@@ -5660,13 +5662,16 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         return published, (700100.0, 4830000.0)
 
     def test_intersections_and_turns_combos_setup_and_grid_layout(self):
-        """Combos opcionais de interseções e conversões na aba Alocação, sem colisão no grid."""
+        """Combos opcionais de interseções, conversões, OSM e atraso por fluxo na aba Alocação, sem colisão no grid."""
         from qgis.core import QgsMapLayerProxyModel, QgsProject, QgsVectorLayer
+        from qgis.gui import QgsFileWidget
 
         d = self.dialog
         for widget in (
             d.taLabelIntersections, d.taIntersectionsCombo,
             d.taLabelTurns, d.taTurnsCombo,
+            d.taLabelOsmRestrictions, d.taOsmRestrictionsFile,
+            d.taIntersectionFlowDelayCheck,
         ):
             self.assertTrue(d.taAssignGroup.isAncestorOf(widget))
 
@@ -5674,6 +5679,26 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertIn('de_link', d.taLabelTurns.text())
         self.assertIn('para_link', d.taLabelTurns.text())
         self.assertIn('penalidade_s', d.taLabelTurns.text())
+        self.assertEqual(
+            d.taLabelOsmRestrictions.text(),
+            'OSM turn restrictions (.osm / Overpass .json)',
+        )
+        self.assertEqual(d.taOsmRestrictionsFile.filePath(), '')
+        get_file_mode = (
+            QgsFileWidget.StorageMode.GetFile
+            if hasattr(QgsFileWidget, 'StorageMode')
+            else QgsFileWidget.GetFile
+        )
+        self.assertEqual(d.taOsmRestrictionsFile.storageMode(), get_file_mode)
+        self.assertIn('*.osm', d.taOsmRestrictionsFile.filter())
+        self.assertIn('*.json', d.taOsmRestrictionsFile.filter())
+        self.assertIn('type=restriction', d.taOsmRestrictionsFile.toolTip())
+        self.assertIn('via', d.taOsmRestrictionsFile.toolTip())
+
+        self.assertFalse(d.taIntersectionFlowDelayCheck.isChecked())
+        flow_tip = d.taIntersectionFlowDelayCheck.toolTip()
+        for token in ('900', '450', '700', '1200', 'cap_aprox', 'j_aprox'):
+            self.assertIn(token, flow_tip)
 
         self.assertTrue(d.taIntersectionsCombo.allowEmptyLayer())
         self.assertIsNone(d.taIntersectionsCombo.currentLayer())
@@ -5687,10 +5712,18 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             for w in (
                 d.taTheta, d.taScenarioName,
                 d.taIntersectionsCombo, d.taTurnsCombo,
+                d.taOsmRestrictionsFile, d.taIntersectionFlowDelayCheck,
                 d.taMatrixUnit, d.taPeriodHours, d.taTwoWayCheck, d.taSkimCheck,
             )
         ]
         self.assertEqual(len(rows), len(set(rows)))
+        self.assertEqual(
+            grid.getItemPosition(grid.indexOf(d.taOsmRestrictionsFile))[0], 12
+        )
+        self.assertEqual(
+            grid.getItemPosition(grid.indexOf(d.taIntersectionFlowDelayCheck))[0],
+            13,
+        )
 
         # Filtros: pontos para interseções; vetorial (inclui NoGeometry) para conversões
         point_flag = (
@@ -5726,10 +5759,12 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         with patch('desire_lines.traffic_panel.iface', mock_iface), \
              patch('desire_lines.ui_common.iface', mock_iface), \
              patch('desire_lines.traffic_panel.movimentos.expandir') as mock_exp, \
+             patch('desire_lines.traffic_panel.restricoes_osm.ler_arquivo') as mock_osm, \
              patch('desire_lines.ui_common.write_layer_to_gpkg_file') as mock_write:
             d.run_assignment()
 
         mock_exp.assert_not_called()
+        mock_osm.assert_not_called()
         self.assertEqual(d.last_message[0], 'success', d.last_message)
         self.assertEqual([t for t, _l in published], ['alocacao_aon'])
         self.assertNotIn('_movimentos', d.last_message[1])
@@ -5983,6 +6018,278 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         movs = [a for a in arcs if a.scope == network.MOVIMENTO_SCOPE]
         self.assertGreater(len(movs), 0)
         self.assertEqual(len(zone_node), 2)
+
+    def test_assignment_with_osm_no_left_turn_omits_prohibited_movement_and_respects_user_override(self):
+        """Arquivo OSM com no_left_turn gera <tabela>_movimentos sem o movimento proibido; regra do usuário prevalece."""
+        from qgis.core import (
+            Qgis,
+            QgsCoordinateReferenceSystem,
+            QgsCoordinateTransform,
+            QgsFeature,
+            QgsPointXY,
+            QgsProject,
+            QgsVectorLayer,
+        )
+
+        d = self.dialog
+        published, (cx, cy) = self._intersection_setup(demand=100.0)
+
+        # Converte os nós da malha UTM (EPSG:32614) para WGS84 (EPSG:4326) no XML OSM
+        xform_to_4326 = QgsCoordinateTransform(
+            QgsCoordinateReferenceSystem('EPSG:32614'),
+            QgsCoordinateReferenceSystem('EPSG:4326'),
+            QgsProject.instance(),
+        )
+        p_in = xform_to_4326.transform(QgsPointXY(700000.0, 4830000.0))
+        p_via = xform_to_4326.transform(QgsPointXY(cx, cy))
+        p_left = xform_to_4326.transform(QgsPointXY(700100.0, 4830150.0))
+
+        osm_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+  <node id="1" lat="{p_in.y():.8f}" lon="{p_in.x():.8f}"/>
+  <node id="2" lat="{p_via.y():.8f}" lon="{p_via.x():.8f}"/>
+  <node id="3" lat="{p_left.y():.8f}" lon="{p_left.x():.8f}"/>
+  <way id="10"><nd ref="1"/><nd ref="2"/></way>
+  <way id="20"><nd ref="2"/><nd ref="3"/></way>
+  <relation id="99">
+    <member type="way" ref="10" role="from"/>
+    <member type="node" ref="2" role="via"/>
+    <member type="way" ref="20" role="to"/>
+    <tag k="type" v="restriction"/>
+    <tag k="restriction" v="no_left_turn"/>
+  </relation>
+</osm>
+"""
+        tmpdir = tempfile.mkdtemp(prefix='desire_osm_')
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        osm_path = os.path.join(tmpdir, 'restrictions.osm')
+        with open(osm_path, 'w', encoding='utf-8') as fh:
+            fh.write(osm_xml)
+
+        d.taOsmRestrictionsFile.setFilePath(osm_path)
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file'):
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual(d.traffic_movimentos_avisos, [])
+        self.assertEqual(
+            [t for t, _l in published],
+            ['alocacao_aon', 'alocacao_aon_movimentos'],
+        )
+        mov_pares = {
+            (f['de_link_id'], f['para_link_id']): f
+            for f in published[1][1].getFeatures()
+        }
+        self.assertNotIn(('L_in', 'L_alt1'), mov_pares)
+        self.assertIn(('L_in', 'L_fast'), mov_pares)
+        self.assertAlmostEqual(mov_pares[('L_in', 'L_fast')]['volume'], 100.0, places=6)
+
+        # Regra do usuário para o mesmo par prevalece sobre a restrição OSM (OSM antes do usuário)
+        published.clear()
+        regras_user = QgsVectorLayer(
+            'None?field=de_link:string&field=para_link:string&field=proibido:int&field=penalidade_s:double',
+            'user_override', 'memory',
+        )
+        uf = QgsFeature(regras_user.fields())
+        uf.setAttribute('de_link', 'L_in')
+        uf.setAttribute('para_link', 'L_alt1')
+        uf.setAttribute('proibido', 0)
+        uf.setAttribute('penalidade_s', 8.0)
+        regras_user.dataProvider().addFeatures([uf])
+        QgsProject.instance().addMapLayer(regras_user)
+        d.taTurnsCombo.setLayer(regras_user)
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic_panel.QgsMessageLog.logMessage') as mock_log, \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file'):
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        mov_pares_ov = {
+            (f['de_link_id'], f['para_link_id']): f
+            for f in published[1][1].getFeatures()
+        }
+        self.assertIn(('L_in', 'L_alt1'), mov_pares_ov)
+        self.assertAlmostEqual(mov_pares_ov[('L_in', 'L_alt1')]['penalidade_s'], 8.0, places=6)
+        self.assertEqual(mov_pares_ov[('L_in', 'L_alt1')]['src_penalidade_s'], 'usuario')
+        logged_warnings = [
+            call.args[0]
+            for call in mock_log.call_args_list
+            if len(call.args) >= 3 and call.args[2] == Qgis.MessageLevel.Warning
+        ]
+        self.assertTrue(
+            any('duplicada' in msg for msg in logged_warnings),
+            logged_warnings,
+        )
+
+    def test_assignment_with_flow_delay_checkbox_creates_approach_arcs_and_atraso_aprox_s(self):
+        """Checkbox marcado com controle semaforo cria arcos de aproximação e grava atraso_aprox_s (e lê cap_aprox/j_aprox)."""
+        from qgis.core import (
+            NULL,
+            QgsFeature,
+            QgsGeometry,
+            QgsPointXY,
+            QgsProject,
+            QgsVectorLayer,
+        )
+        from desire_lines.traffic import network, outputs
+
+        d = self.dialog
+        published, (cx, cy) = self._intersection_setup(demand=450.0)
+
+        ctrl = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=controle:string', 'ctrl_sem', 'memory',
+        )
+        feat = QgsFeature(ctrl.fields())
+        feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(cx, cy)))
+        feat.setAttribute('controle', 'semaforo')
+        ctrl.dataProvider().addFeatures([feat])
+        ctrl.updateExtents()
+        QgsProject.instance().addMapLayer(ctrl)
+        d.taIntersectionsCombo.setLayer(ctrl)
+
+        # Verifica build_traffic_network sem e com centróides criando arcos de aproximação
+        road = d.taNetworkCombo.currentLayer()
+        _g0, arcs_no_cent, _zn0, _u0 = d.build_traffic_network(
+            road_layer=road, id_field='link_id',
+            controles_layer=ctrl, atraso_fluxo=True,
+        )
+        aprox_no_cent = [
+            a for a in arcs_no_cent
+            if a.scope == network.MOVIMENTO_SCOPE
+            and (a.params or {}).get('movimento') == 'aproximacao'
+        ]
+        self.assertGreater(len(aprox_no_cent), 0)
+
+        # 1) Checkbox marcado + controle semaforo (padrão 900 veíc/h, J=0.8)
+        d.taIntersectionFlowDelayCheck.setChecked(True)
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file') as mock_write:
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual(d.traffic_movimentos_avisos, [])
+        self.assertEqual(
+            [t for t, _l in published],
+            ['alocacao_aon', 'alocacao_aon_movimentos'],
+        )
+        frente = [
+            f for f in published[1][1].getFeatures()
+            if f['de_link_id'] == 'L_in' and f['para_link_id'] == 'L_fast'
+        ]
+        self.assertEqual(len(frente), 1)
+        self.assertAlmostEqual(frente[0]['cap_aprox'], 900.0, places=6)
+        self.assertEqual(frente[0]['src_cap_aprox'], 'padrao')
+        atraso_padrao = frente[0]['atraso_aprox_s']
+        self.assertIsNotNone(atraso_padrao)
+        self.assertNotEqual(atraso_padrao, NULL)
+        self.assertGreater(atraso_padrao, 0.0)
+        esperado_vh = 450.0 * ((20.0 + atraso_padrao) / 3600.0)
+        self.assertAlmostEqual(frente[0]['atraso_veic_h'], esperado_vh, places=6)
+        meta = outputs.ler_resumo(mock_write.call_args[0][0])
+        self.assertAlmostEqual(
+            meta['atraso_intersecoes_veic_h'], esperado_vh, places=6,
+        )
+
+        # 2) Sobrescrita via colunas cap_aprox e j_aprox na camada de controle
+        published.clear()
+        ctrl_custom = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=controle:string&field=cap_aprox:double&field=j_aprox:double',
+            'ctrl_sem_custom', 'memory',
+        )
+        fc = QgsFeature(ctrl_custom.fields())
+        fc.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(cx, cy)))
+        fc.setAttribute('controle', 'semaforo')
+        fc.setAttribute('cap_aprox', 600.0)
+        fc.setAttribute('j_aprox', 1.2)
+        ctrl_custom.dataProvider().addFeatures([fc])
+        ctrl_custom.updateExtents()
+        QgsProject.instance().addMapLayer(ctrl_custom)
+        d.taIntersectionsCombo.setLayer(ctrl_custom)
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file'):
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        frente_c = [
+            f for f in published[1][1].getFeatures()
+            if f['de_link_id'] == 'L_in' and f['para_link_id'] == 'L_fast'
+        ]
+        self.assertEqual(len(frente_c), 1)
+        self.assertAlmostEqual(frente_c[0]['cap_aprox'], 600.0, places=6)
+        self.assertEqual(frente_c[0]['src_cap_aprox'], 'usuario')
+        self.assertGreater(frente_c[0]['atraso_aprox_s'], atraso_padrao)
+
+        # 3) Checkbox desmarcado -> sem arcos de aproximação e atraso_aprox_s nulo
+        published.clear()
+        d.taIntersectionFlowDelayCheck.setChecked(False)
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file'):
+            d.run_assignment()
+
+        frente_off = [
+            f for f in published[1][1].getFeatures()
+            if f['de_link_id'] == 'L_in' and f['para_link_id'] == 'L_fast'
+        ]
+        self.assertEqual(len(frente_off), 1)
+        self.assertIn(frente_off[0]['atraso_aprox_s'], (None, NULL))
+        self.assertAlmostEqual(
+            frente_off[0]['atraso_veic_h'], 450.0 * (20.0 / 3600.0), places=6,
+        )
+
+    def test_osm_restrictions_warnings_logged_to_qgs_message_log(self):
+        """Avisos de leitura/casamento OSM vão a traffic_movimentos_avisos e ao QgsMessageLog."""
+        from qgis.core import Qgis
+
+        d = self.dialog
+        published, _c = self._intersection_setup(demand=50.0)
+
+        tmpdir = tempfile.mkdtemp(prefix='desire_osm_warn_')
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        osm_path = os.path.join(tmpdir, 'via_way.osm')
+        with open(osm_path, 'w', encoding='utf-8') as fh:
+            fh.write(
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<osm version="0.6">'
+                '<relation id="77">'
+                '<member type="way" ref="1" role="from"/>'
+                '<member type="way" ref="2" role="via"/>'
+                '<member type="way" ref="3" role="to"/>'
+                '<tag k="type" v="restriction"/>'
+                '<tag k="restriction" v="no_left_turn"/>'
+                '</relation></osm>'
+            )
+        d.taOsmRestrictionsFile.setFilePath(osm_path)
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic_panel.QgsMessageLog.logMessage') as mock_log, \
+             patch('desire_lines.ui_common.write_layer_to_gpkg_file'):
+            d.run_assignment()
+
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual([t for t, _l in published], ['alocacao_aon'])
+        self.assertEqual(len(d.traffic_movimentos_avisos), 1)
+        logged_warnings = [
+            call.args[0]
+            for call in mock_log.call_args_list
+            if len(call.args) >= 3 and call.args[2] == Qgis.MessageLevel.Warning
+        ]
+        self.assertTrue(
+            any('77' in msg and 'via' in msg for msg in logged_warnings),
+            logged_warnings,
+        )
 
 
 if __name__ == "__main__":

@@ -1,24 +1,33 @@
 # coding=utf-8
-"""Expansão de interseções com proibições e penalidades de movimento (A3).
+"""Expansão de interseções com proibições, penalidades e atraso por aproximação (A3, A10.1–A10.2).
 
 Modela restrições e atrasos de conversão em interseções dividindo **apenas os
 nós** que possuem controle ou regra explícita (expansão seletiva A3):
 
 - Cada arco real que chega a um nó expandido ``N`` passa a terminar em um nó
   virtual de chegada ``N_in`` (cópia do ``Arc`` com ``arc_id`` preservado; os
-  arcos originais nunca são mutados).
+  arcos originais nunca são mutados). Quando ``atraso_fluxo=True`` e o nó
+  possui controle com tipo diferente de ``'sem_controle'``/``None`` (A10.1),
+  cada arco real de chegada passa a terminar num nó virtual de aproximação
+  ``'0_aprox'``, ligado ao nó ``'2_in'`` por um arco virtual de aproximação
+  (``scope = 'movimento'``, ``params['movimento'] = 'aproximacao'``,
+  ``t0 = 0.0``, ``funcao_atraso = 'akcelik'``, ``akcelik_t = 1.0``) cujo fluxo
+  é a soma dos movimentos daquele braço.
 - Cada arco real que sai de ``N`` passa a partir de um nó virtual de saída
   ``N_out`` (também cópia com ``arc_id`` preservado).
 - Cada movimento permitido ``(arc_in -> arc_out)`` vira um arco virtual com
   ``scope = 'movimento'``, ``length = 0.0``, ``t0 = penalidade_s / 60.0``
   (em minutos) e função de atraso fixa (``bpr_alpha = 0.0``, para que a
-  penalidade não varie com o volume). Movimentos proibidos simplesmente não
-  recebem arco virtual.
+  penalidade não varie com o volume). Quando ``atraso_fluxo=True``, a
+  penalidade fixa soma-se ao atraso dependente do fluxo da aproximação.
+  Movimentos proibidos simplesmente não recebem arco virtual.
 - Conectores de centróide (``scope == 'conector'``) permanecem livres: entram
   em todos os arcos de saída e recebem de todos os arcos de entrada com
-  penalidade zero e sem sujeição a controles nem proibições.
+  penalidade zero, sem passar pelo arco de aproximação e sem sujeição a
+  controles nem proibições.
 - Nós sem controle nem regra não são divididos. Sem controles nem regras
-  válidas, a lista devolvida é idêntica à entrada.
+  válidas, a lista devolvida é idêntica à entrada (inclusive com
+  ``atraso_fluxo=True``).
 
 Módulo em Python puro, sem dependências de bibliotecas de SIG.
 """
@@ -34,6 +43,7 @@ from .network import (
     VIRTUAL_SCOPES,
     node_key,
 )
+from .vdf import AKCELIK_T_DEFAULT
 
 MOVIMENTOS = ('frente', 'direita', 'esquerda', 'retorno')
 
@@ -82,6 +92,24 @@ PENALIDADE_PADRAO_S = {
         'esquerda': 12.0,
         'retorno': 20.0,
     },
+}
+
+# Parâmetros padrão de atraso dependente do fluxo por aproximação (A10.2).
+# Valores macroscópicos de referência por faixa de aproximação (Akçelik 1991;
+# HCM): `semaforo` assume 1800 veíc/h de saturação com g/C = 0,5.
+# Nós com `sem_controle` não recebem arco de aproximação.
+CAPACIDADE_APROX_PADRAO_VPH = {
+    'semaforo': 900.0,
+    'pare': 450.0,
+    'preferencial': 700.0,
+    'rotatoria': 1200.0,
+}
+
+AKCELIK_J_APROX_PADRAO = {
+    'semaforo': 0.8,
+    'pare': 0.8,
+    'preferencial': 0.4,
+    'rotatoria': 0.4,
 }
 
 _CONTROLE_ALIASES = {
@@ -152,6 +180,34 @@ def _coercer_penalidade_s(val):
     num = float(val)
     if not math.isfinite(num) or num < 0.0:
         raise ValueError(f"Penalidade deve ser finita e >= 0 s (recebido: {val!r}).")
+    return num
+
+
+def _coercer_cap_aprox(val):
+    """Converte capacidade de aproximação (veíc/h) para float > 0 (ou None se ausente)."""
+    if val is None or (isinstance(val, str) and not val.strip()):
+        return None
+    if isinstance(val, bool):
+        raise ValueError(f"Capacidade de aproximação inválida: {val!r}.")
+    num = float(val)
+    if not math.isfinite(num) or num <= 0.0:
+        raise ValueError(
+            f"Capacidade de aproximação deve ser finita e > 0 veíc/h (recebido: {val!r})."
+        )
+    return num
+
+
+def _coercer_j_aprox(val):
+    """Converte parâmetro J de Akçelik da aproximação para float >= 0 (ou None se ausente)."""
+    if val is None or (isinstance(val, str) and not val.strip()):
+        return None
+    if isinstance(val, bool):
+        raise ValueError(f"Parâmetro J de aproximação inválido: {val!r}.")
+    num = float(val)
+    if not math.isfinite(num) or num < 0.0:
+        raise ValueError(
+            f"Parâmetro J de aproximação deve ser finito e >= 0 (recebido: {val!r})."
+        )
     return num
 
 
@@ -349,6 +405,45 @@ def _arco_movimento(
     )
 
 
+def _arco_aproximacao(
+    arc_id,
+    from_node,
+    to_node,
+    node,
+    arc_in,
+    controle,
+    cap_aprox,
+    j_aprox,
+    sources,
+):
+    """Instancia um arco virtual ``scope='movimento'`` de aproximação Akçelik (A10.1)."""
+    params = {
+        'funcao_atraso': 'akcelik',
+        'akcelik_j': float(j_aprox),
+        'akcelik_t': float(AKCELIK_T_DEFAULT),
+        'movimento': 'aproximacao',
+        'no': node,
+        'de_arc_id': arc_in.arc_id,
+        'de_link_id': arc_in.link_id,
+        'controle': controle,
+    }
+    geom = [node, node] if isinstance(node, (tuple, list)) and len(node) == 2 else []
+    return Arc(
+        arc_id=arc_id,
+        link_id=MOVIMENTO_SCOPE,
+        from_node=from_node,
+        to_node=to_node,
+        length=0.0,
+        t0=0.0,
+        capacity=float(cap_aprox),
+        scope=MOVIMENTO_SCOPE,
+        params=params,
+        sources=dict(sources) if sources else {},
+        geometry=geom,
+        forward=True,
+    )
+
+
 def _obter_campo(regra, chaves):
     """Retorna o primeiro valor presente em ``regra`` dentre ``chaves`` (sem confundir 0/False)."""
     for chave in chaves:
@@ -358,7 +453,7 @@ def _obter_campo(regra, chaves):
 
 
 def _resolver_controles(controles, nos_malha, avisos):
-    """Normaliza ``controles`` para ``{no: {'tipo': str, 'penalidades': dict, 'origem': str}}``."""
+    """Normaliza ``controles`` por nó, incluindo ``cap_aprox`` e ``j_aprox`` (A3, A10.2)."""
     resolvidos = {}
     if not controles:
         return resolvidos
@@ -381,10 +476,14 @@ def _resolver_controles(controles, nos_malha, avisos):
             raw_tipo = _obter_campo(spec, ('controle', 'tipo', 'control'))
             custom_pen = spec.get('penalidades') or {}
             origem_ctrl = str(_obter_campo(spec, ('origem', 'proveniencia', 'fonte')) or 'padrao')
+            raw_cap_aprox = _obter_campo(spec, ('cap_aprox', 'capacidade_aprox'))
+            raw_j_aprox = _obter_campo(spec, ('j_aprox', 'akcelik_j'))
         else:
             raw_tipo = spec
             custom_pen = {}
             origem_ctrl = 'padrao'
+            raw_cap_aprox = None
+            raw_j_aprox = None
 
         tipo, valido = _normalizar_controle(raw_tipo)
         if not valido:
@@ -423,10 +522,47 @@ def _resolver_controles(controles, nos_malha, avisos):
                     penalidades[mov] = pen_val
                     origens_pen[mov] = 'usuario'
 
+        cap_aprox = None
+        src_cap_aprox = None
+        j_aprox = None
+        src_j_aprox = None
+        if tipo in CAPACIDADE_APROX_PADRAO_VPH:
+            cap_aprox = CAPACIDADE_APROX_PADRAO_VPH[tipo]
+            src_cap_aprox = 'padrao'
+            try:
+                cap_val = _coercer_cap_aprox(raw_cap_aprox)
+            except (TypeError, ValueError) as exc:
+                avisos.append(
+                    f"Capacidade de aproximação inválida no controle do nó {no!r}: "
+                    f"{exc} Usando padrão ({cap_aprox:g} veíc/h)."
+                )
+            else:
+                if cap_val is not None:
+                    cap_aprox = cap_val
+                    src_cap_aprox = 'usuario'
+
+            j_aprox = AKCELIK_J_APROX_PADRAO[tipo]
+            src_j_aprox = 'padrao'
+            try:
+                j_val = _coercer_j_aprox(raw_j_aprox)
+            except (TypeError, ValueError) as exc:
+                avisos.append(
+                    f"Parâmetro J de aproximação inválido no controle do nó {no!r}: "
+                    f"{exc} Usando padrão ({j_aprox:g})."
+                )
+            else:
+                if j_val is not None:
+                    j_aprox = j_val
+                    src_j_aprox = 'usuario'
+
         resolvidos[no] = {
             'tipo': tipo,
             'penalidades': penalidades,
             'origens': origens_pen,
+            'cap_aprox': cap_aprox,
+            'src_cap_aprox': src_cap_aprox,
+            'j_aprox': j_aprox,
+            'src_j_aprox': src_j_aprox,
         }
 
     return resolvidos
@@ -590,22 +726,31 @@ def _resolver_regras(regras, real_arcs, nos_malha, avisos):
     return regras_resolvidas
 
 
-def expandir(arcs, controles=None, regras=None):
-    """Expande seletivamente os nós com controles ou regras de movimento (A3).
+def expandir(arcs, controles=None, regras=None, atraso_fluxo=False):
+    """Expande seletivamente os nós com controles ou regras de movimento (A3, A10.1–A10.2).
 
     Divide **somente** os nós da malha que possuem controle em ``controles`` ou
     regra válida em ``regras``. Arcos incidentes a nós expandidos são copiados
     preservando ``arc_id`` (a lista e os objetos ``Arc`` de entrada não são
     mutados). Os movimentos permitidos nos nós expandidos viram arcos virtuais
     com ``scope='movimento'`` e ``t0 = penalidade_s / 60.0`` (minutos).
-    Conectores de centróide (``scope='conector'``) permanecem livres.
+    Quando ``atraso_fluxo=True``, cada arco real que chega a um nó expandido
+    com controle de tipo diferente de ``'sem_controle'``/``None`` passa a
+    terminar num nó virtual ``'0_aprox'`` ligado ao nó ``'2_in'`` por um arco
+    virtual de aproximação (``params['movimento'] = 'aproximacao'``,
+    ``t0 = 0.0``, ``funcao_atraso = 'akcelik'``, ``akcelik_t = 1.0``), somando
+    o atraso dependente do fluxo à penalidade fixa de conversão.
+    Conectores de centróide (``scope='conector'``) permanecem livres (sem
+    passar pelos arcos de aproximação nem pelos arcos de movimento).
 
     Args:
         arcs (iterable[Arc]): Lista de arcos da malha (incluindo conectores de
             centróide, se houver).
         controles (dict | iterable | None): Controles por interseção. Aceita
-            ``{no: 'semaforo' | 'pare' | 'rotatoria' | 'preferencial' | dict}``
-            ou lista de dicts ``{'no': (x, y), 'controle': ..., 'penalidades': {...}}``.
+            ``{no: 'semaforo' | 'pare' | 'rotatoria' | 'preferencial' | 'sem_controle' | dict}``
+            ou lista de dicts ``{'no': (x, y), 'controle': ..., 'penalidades': {...},
+            'cap_aprox': ..., 'j_aprox': ...}`` (aceita aliases ``'capacidade_aprox'``
+            e ``'akcelik_j'``).
         regras (dict | iterable[dict] | None): Regras explícitas ``de -> para``.
             Aceita a forma pura da A3 — ``{(de_link, para_link): penalidade_s | None}``,
             em que ``None`` (penalidade vazia) significa **movimento proibido** —
@@ -618,6 +763,10 @@ def expandir(arcs, controles=None, regras=None):
               (``False``) o movimento explicitamente;
             - ``'origem'`` (str, padrão ``'usuario'``): proveniência da regra;
             - ``'no'`` (tuple, opcional): restringe a um nó específico.
+        atraso_fluxo (bool): Se ``True``, adiciona um arco virtual de
+            aproximação com função Akçelik por arco real de chegada nos nós
+            expandidos com controle de tipo diferente de ``'sem_controle'``/``None``
+            (A10.1–A10.2). Padrão ``False`` (mantém saída idêntica à A3).
 
     Returns:
         tuple[list[Arc], list[str]]: ``(arcs_expandidos, avisos)``:
@@ -625,7 +774,8 @@ def expandir(arcs, controles=None, regras=None):
               arcos virtuais ``scope='movimento'`` anexados ao final. Sem
               controles nem regras válidas, devolve uma lista igual a ``arcs``.
             - ``avisos``: mensagens de diagnóstico (regras sem nó comum,
-              controles desconhecidos, duplicidades, etc.).
+              controles desconhecidos, parâmetros de aproximação inválidos,
+              duplicidades, etc.).
     """
     arcs_list = list(arcs or [])
     avisos = []
@@ -667,6 +817,13 @@ def expandir(arcs, controles=None, regras=None):
     if not nos_expandidos:
         return list(arcs_list), avisos
 
+    nos_com_aprox = set()
+    if atraso_fluxo:
+        for no in nos_expandidos:
+            ctrl = controles_res.get(no)
+            if ctrl is not None and ctrl['tipo'] in CAPACIDADE_APROX_PADRAO_VPH:
+                nos_com_aprox.add(no)
+
     # 1. Copia todos os arcos originais preservando ordem e arc_id; reescreve
     #    from_node / to_node apenas nos extremos que pertencem a nos_expandidos.
     arcs_out = []
@@ -684,12 +841,13 @@ def expandir(arcs, controles=None, regras=None):
             if from_node in nos_expandidos:
                 from_node = _no_split(from_node, '3_out', idx)
             if to_node in nos_expandidos:
-                to_node = _no_split(to_node, '2_in', idx)
+                tag_in = '0_aprox' if to_node in nos_com_aprox else '2_in'
+                to_node = _no_split(to_node, tag_in, idx)
 
         arcs_out.append(_copiar_arco(arc, from_node=from_node, to_node=to_node))
 
-    # 2. Cria arcos virtuais de movimento apenas nos nós expandidos.
-    #    Mantém ordem determinística (ordem de primeira aparição em arcs_list).
+    # 2. Cria arcos virtuais de aproximação (A10.1) e de movimento (A3) apenas
+    #    nos nós expandidos. Mantém ordem determinística (primeira aparição).
     nos_ordem = []
     vistos = set()
     for arc in real_arcs:
@@ -702,6 +860,30 @@ def expandir(arcs, controles=None, regras=None):
         ctrl = controles_res.get(no)
         entradas = real_in.get(no, [])
         saidas = real_out.get(no, [])
+        tem_aprox = no in nos_com_aprox
+
+        # Aproximação dependente do fluxo (A10.1–A10.2)
+        if tem_aprox:
+            sources_aprox = {
+                'capacidade': ctrl['src_cap_aprox'],
+                'akcelik_j': ctrl['src_j_aprox'],
+            }
+            for idx_in, a_in in entradas:
+                no_aprox = _no_split(no, '0_aprox', idx_in)
+                no_in = _no_split(no, '2_in', idx_in)
+                arcs_out.append(
+                    _arco_aproximacao(
+                        arc_id=(MOVIMENTO_SCOPE, no, a_in.arc_id, 'aproximacao'),
+                        from_node=no_aprox,
+                        to_node=no_in,
+                        node=no,
+                        arc_in=a_in,
+                        controle=ctrl['tipo'],
+                        cap_aprox=ctrl['cap_aprox'],
+                        j_aprox=ctrl['j_aprox'],
+                        sources=sources_aprox,
+                    )
+                )
 
         # Movimentos real -> real
         for idx_in, a_in in entradas:
@@ -772,12 +954,13 @@ def expandir(arcs, controles=None, regras=None):
 
         if c_outs:
             no_c_out = _no_split(no, '4_conn_out', 0)
+            tag_chegada = '0_aprox' if tem_aprox else '2_in'
             for idx_in, a_in in entradas:
-                no_in = _no_split(no, '2_in', idx_in)
+                no_chegada = _no_split(no, tag_chegada, idx_in)
                 arcs_out.append(
                     _arco_movimento(
                         arc_id=(MOVIMENTO_SCOPE, no, a_in.arc_id, 'conector_out'),
-                        from_node=no_in,
+                        from_node=no_chegada,
                         to_node=no_c_out,
                         node=no,
                         penalidade_s=0.0,
@@ -814,6 +997,8 @@ __all__ = [
     'ANGULO_FRENTE_GRAUS',
     'ANGULO_RETORNO_GRAUS',
     'PENALIDADE_PADRAO_S',
+    'CAPACIDADE_APROX_PADRAO_VPH',
+    'AKCELIK_J_APROX_PADRAO',
     'angulo_movimento',
     'classificar_movimento',
     'expandir',
