@@ -117,6 +117,7 @@ The **SUE (*Stochastic User Equilibrium*)** method relaxes Wardrop's determinist
 * **Dispersion parameter $\theta$ (`theta`)**:
     - Expressed in **$1/\text{min}$** (matching arc times in minutes), strictly positive ($\theta > 0$; panel default: **$\theta = 1.0\text{ min}^{-1}$**).
     - A **larger $\theta$** increases sensitivity to small time differences and concentrates flow on the shortest route (as $\theta \to \infty$, it approaches AoN / deterministic UE). A **smaller $\theta$** spreads demand across efficient alternative routes (as $\theta \to 0^+$, equal split across efficient routes). A time difference $\Delta t$ (in minutes) between two paths produces a probability ratio of $e^{-\theta\,\Delta t}$.
+    - The $\theta$ value actually used and its origin are recorded in `<tabela>_resumo` (`theta` and `theta_origem`: `padrao` when using the panel default; `usuario` when explicitly supplied).
 
 * **Equilibrium (Dial + MSA) and relative flow gap**:
     - Iteration 1 is Dial loading on free-flow times $t_0$.
@@ -136,6 +137,7 @@ The **SUE (*Stochastic User Equilibrium*)** method relaxes Wardrop's determinist
     - **No ODME and no select-link**: `assign_sue` does not build the per-AoN weight `registro`; both ODME and select-link analysis refuse SUE with a warning. (Skims and the gravity demand model work normally with SUE.)
     - **$\theta$ is not calibrated automatically**: the dispersion parameter must be supplied by the analyst (default $1.0\text{ min}^{-1}$).
     - **Overlapping routes (IIA)**: like any multinomial logit model, alternative paths sharing long common segments may receive an inflated share of trips (extensions such as C-Logit, Path-Size Logit or Probit are not implemented).
+    - **Restricted to Dial's efficient routes**: even as $\theta \to 0^+$, flow spreads only across Dial's **efficient** routes ($\text{rank}[i] < \text{rank}[j]$), not across all physically reachable paths in the graph.
     - **MSA convergence speed**: the $1/k$ step converges more slowly than FW/CFW/BFW.
 
 **References:** Dial, R. B. (1971). *A probabilistic multipath traffic assignment model which obviates path enumeration*. Transportation Research 5(2):83-111. Sheffi, Y.; Powell, W. B. (1982). *An algorithm for the equilibrium assignment problem with random link times*. Networks 12(2):191-207.

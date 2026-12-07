@@ -117,6 +117,7 @@ O método **SUE (*Stochastic User Equilibrium*)** relaxa a hipótese determinís
 * **Parâmetro de dispersão $\theta$ (`theta`)**:
     - Informado em **$1/\text{min}$** (mesma base dos tempos de arco em minutos), estritamente positivo ($\theta > 0$; padrão no painel: **$\theta = 1{,}0\text{ min}^{-1}$**).
     - Quanto **maior $\theta$**, maior a sensibilidade a pequenas diferenças de tempo e mais o fluxo se concentra na rota mínima (no limite $\theta \to \infty$, tende ao AoN / UE determinístico). Quanto **menor $\theta$**, mais a demanda se espalha entre rotas eficientes alternativas (no limite $\theta \to 0^+$, divisão uniforme entre rotas eficientes). Uma diferença $\Delta t$ (em minutos) entre duas rotas implica razão de probabilidade $e^{-\theta\,\Delta t}$.
+    - O valor de $\theta$ efetivamente usado e sua origem são gravados em `<tabela>_resumo` (`theta` e `theta_origem`: `padrao` quando se usa o padrão do painel; `usuario` quando informado explicitamente).
 
 * **Equilíbrio (Dial + MSA) e gap relativo de fluxo**:
     - A iteração 1 é o carregamento de Dial nos tempos livres $t_0$.
@@ -136,6 +137,7 @@ O método **SUE (*Stochastic User Equilibrium*)** relaxa a hipótese determinís
     - **Sem ODME e sem select-link**: `assign_sue` não gera o `registro` de pesos por carga AoN; os botões de ODME e análise *select-link* recusam o método SUE com aviso. (Skims e o modelo gravitacional funcionam normalmente com SUE.)
     - **$\theta$ não calibrado**: o parâmetro de dispersão precisa ser escolhido pelo analista (padrão $1{,}0\text{ min}^{-1}$).
     - **Sobreposição de rotas (IIA)**: como todo modelo logit multinomial, rotas alternativas que compartilham longos trechos em comum podem receber parcela inflada de fluxo (extensões como C-Logit, Path-Size Logit ou Probit não estão implementadas).
+    - **Restrição às rotas eficientes de Dial**: mesmo no limite $\theta \to 0^+$, o fluxo se espalha apenas entre as rotas **eficientes** de Dial ($\text{rank}[i] < \text{rank}[j]$), e não entre todas as rotas fisicamente alcançáveis do grafo.
     - **Convergência de MSA**: o passo $1/k$ converge mais lentamente que FW/CFW/BFW.
 
 **Referências:** Dial, R. B. (1971). *A probabilistic multipath traffic assignment model which obviates path enumeration*. Transportation Research 5(2):83-111. Sheffi, Y.; Powell, W. B. (1982). *An algorithm for the equilibrium assignment problem with random link times*. Networks 12(2):191-207.

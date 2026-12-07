@@ -484,10 +484,12 @@ class TestAssignSueContrato(unittest.TestCase):
             )
             self.assertIsInstance(stats['theta'], float)
             self.assertEqual(stats['theta'], float(theta))
+            self.assertEqual(stats['theta_origem'], 'usuario')
 
         # assign_sue direto sem theta usa o THETA_DEFAULT e o registra
         _, _, stats = assign_sue(self.graph, od_pairs=self.od, max_iter=5)
         self.assertEqual(stats['theta'], THETA_DEFAULT)
+        self.assertEqual(stats['theta_origem'], 'padrao')
 
     def test_sem_theta_positivo_assign_levanta_valueerror(self):
         for bad_theta in (None, 0, 0.0, -1, -0.5, 'abc', float('nan'),
@@ -569,6 +571,99 @@ class TestAssignSueThetaGrandeConvergeParaBfw(unittest.TestCase):
         )
         desvio = max(abs(f - g) for f, g in zip(flows_suave, flows_bfw))
         self.assertGreater(desvio, 50.0)
+
+
+class TestAssignSueEquilibrioLogitAMao(unittest.TestCase):
+    """Ponto fixo SUE em 2 rotas paralelas congestionadas conferido contra bisseção à mão."""
+
+    def setUp(self):
+        self.n_a, self.n_b = (0.0, 0.0), (10.0, 0.0)
+        self.t0_1 = 10.0
+        self.t0_2 = 12.0
+        self.cap = 800.0
+        self.demanda = 1500.0
+        self.graph = build_graph([
+            _arco('r1', self.n_a, self.n_b, self.t0_1, cap=self.cap),
+            _arco('r2', self.n_a, self.n_b, self.t0_2, cap=self.cap),
+        ])
+        self.od = [(self.n_a, self.n_b, self.demanda)]
+
+    @staticmethod
+    def _ponto_fixo_bissecao(t0_1, t0_2, cap, demanda, theta):
+        """Resolve f1 = D / (1 + exp(θ · (t1(f1) - t2(D - f1)))) por bisseção em [0, D].
+
+        BPR escrita à mão (alpha=0,15, beta=4), independente do código de
+        produção — a referência do teste usa só `math.exp` e esta fórmula.
+        """
+        lo, hi = 0.0, demanda
+        for _ in range(80):
+            mid = 0.5 * (lo + hi)
+            t1 = t0_1 * (1.0 + 0.15 * (mid / cap) ** 4)
+            t2 = t0_2 * (1.0 + 0.15 * ((demanda - mid) / cap) ** 4)
+            alvo = demanda / (1.0 + math.exp(theta * (t1 - t2)))
+            if mid < alvo:
+                lo = mid
+            else:
+                hi = mid
+        f1 = 0.5 * (lo + hi)
+        return f1, demanda - f1
+
+    def test_ponto_fixo_sue_duas_rotas_congestionadas_e_razao_logit(self):
+        theta = 0.5
+        f1_ref, f2_ref = self._ponto_fixo_bissecao(
+            self.t0_1, self.t0_2, self.cap, self.demanda, theta
+        )
+
+        flows, _, stats = assign(
+            self.graph,
+            od_pairs=self.od,
+            method='sue',
+            theta=theta,
+            max_iter=200,
+            gap_tol=1e-6,
+        )
+
+        self.assertAlmostEqual(flows[0] + flows[1], self.demanda, places=6)
+        self.assertEqual(stats['metodo'], 'sue')
+        self.assertEqual(stats['theta'], theta)
+
+        # Tolerância declarada: 0,01 veíc/h (< 0,001% da demanda de 1500 veíc/h).
+        # Com θ = 0,5 e gap_tol = 1e-6 a MSA fecha em ~19 iterações com desvio
+        # observado de ~1,4e-4 veíc/h frente à raiz da bisseção.
+        tolerancia_fluxo = 1e-2
+        self.assertAlmostEqual(flows[0], f1_ref, delta=tolerancia_fluxo)
+        self.assertAlmostEqual(flows[1], f2_ref, delta=tolerancia_fluxo)
+
+        # Conferência da razão logit nos tempos BPR de equilíbrio:
+        # f1 / f2 == exp(-θ · (t1(f1) - t2(f2)))
+        t1_eq = self.t0_1 * (1.0 + 0.15 * (flows[0] / self.cap) ** 4)
+        t2_eq = self.t0_2 * (1.0 + 0.15 * (flows[1] / self.cap) ** 4)
+        razao_observada = flows[0] / flows[1]
+        razao_logit = math.exp(-theta * (t1_eq - t2_eq))
+        self.assertAlmostEqual(razao_observada, razao_logit, delta=1e-4)
+        # Diferente do UE determinístico, no SUE com θ finito t1_eq < t2_eq
+        self.assertLess(t1_eq, t2_eq)
+
+    def test_theta_tendendo_a_zero_divide_igualmente_com_t0_diferentes(self):
+        theta = 1e-6
+        flows, _, stats = assign(
+            self.graph,
+            od_pairs=self.od,
+            method='sue',
+            theta=theta,
+        )
+
+        self.assertAlmostEqual(flows[0] + flows[1], self.demanda, places=6)
+        self.assertEqual(stats['metodo'], 'sue')
+        self.assertEqual(stats['theta'], theta)
+
+        # Tolerância declarada: 0,05 veíc/h (~0,003% da demanda de 1500 veíc/h).
+        # Com θ = 1e-6 e Δt ≈ 2,2 min nos fluxos 750/750, o desvio teórico de
+        # 1/(1 + exp(θ·Δt)) em relação a 0,5 é ~D·θ·|Δt|/4 ≈ 8e-4 veíc/h;
+        # a tolerância dá margem folgada mantendo a verificação estreita.
+        tolerancia = 0.05
+        self.assertAlmostEqual(flows[0], 750.0, delta=tolerancia)
+        self.assertAlmostEqual(flows[1], 750.0, delta=tolerancia)
 
 
 if __name__ == '__main__':

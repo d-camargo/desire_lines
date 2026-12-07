@@ -544,10 +544,10 @@ def resumo_to_layer(ind, stats, cenario, camada, atraso_intersecoes_veic_h=None)
     indicador escalar de `INDICADORES` (mais `atraso_intersecoes_veic_h` quando
     informado — argumento, `ind` ou `stats`, A3), mais linhas de metadados:
     `metodo`, `iteracoes`, `gap` (NULL se None), `cenario`, `camada` e `data`
-    (ISO). Quando presentes nos stats (issues #4, #7, #9): `theta` (SUE),
-    `unidade_matriz`, `periodo_h`, `fator_k`, `fator_d`, `fator_conversao`,
-    `ucp_origem` e `fator_k_origem` ('padrao' do preset ou 'usuario') e
-    `classes`.
+    (ISO). Quando presentes nos stats (issues #4, #7, #9, #11): `theta` e
+    `theta_origem` (SUE; 'padrao' ou 'usuario'), `unidade_matriz`,
+    `periodo_h`, `fator_k`, `fator_d`, `fator_conversao`, `ucp_origem` e
+    `fator_k_origem` ('padrao' do preset ou 'usuario') e `classes`.
 
     Args:
         ind (dict): Retorno de `scenarios.indicadores`.
@@ -594,6 +594,8 @@ def resumo_to_layer(ind, stats, cenario, camada, atraso_intersecoes_veic_h=None)
     ])
     if stats.get('theta') is not None:
         linhas.append(('theta', float(stats['theta']), None))
+    if stats.get('theta_origem') is not None:
+        linhas.append(('theta_origem', None, str(stats['theta_origem'])))
     # Multiclasse e fatores de conversão (issues #4, #7), só quando presentes nos stats
     if stats.get('unidade_matriz') is not None:
         linhas.append(('unidade_matriz', None, str(stats['unidade_matriz'])))
