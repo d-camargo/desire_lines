@@ -2,12 +2,12 @@
 
 **Desire Lines** is a QGIS plugin for **transport demand analysis from an
 Origin/Destination (OD) matrix**. From the matrix and a traffic zone layer, it builds
-the centroids, the desire lines and the assigned demand — either on a synthetic
-neighbourhood network or on the real highway network, with capacity computed by the
-HCM 6th Edition procedure.
+the centroids, the desire lines and the assigned demand — on a synthetic
+neighbourhood network, on the real highway network (capacity by the HCM 6th
+Edition) or on the OpenStreetMap urban network.
 
 It is made for people who plan transport, not for people who program: everything
-happens inside QGIS, in a three-tab dialog and a dockable panel, and each step
+happens inside QGIS, in a three-tab dialog and two dockable panels, and each step
 writes a table to the same output GeoPackage.
 
 ## The tools
@@ -21,6 +21,11 @@ writes a table to the same output GeoPackage.
 - **Macro-simulation (Highway)** (dockable panel) — computes capacity by the HCM 6th
   Edition and assigns demand on the real highway network (SNV), by AoN, by
   MSA/BPR equilibrium or by Frank-Wolfe equilibrium (default).
+- **Macro-simulation (Urban)** (dockable panel) — assigns demand on the OpenStreetMap
+  urban network, with intersection control, prohibited or penalized turns, OSM
+  restrictions, Akçelik delay, a functional class table, several connectors per zone
+  and GMNS import/export. Tables are written with the `urb_` prefix. See the
+  [guide](guias/alocacao-urbana.md).
 
 !!! warning "Scope of Macro-simulation (Highway)"
     This tool was developed for **rural and interurban highways**: urban
@@ -29,6 +34,8 @@ writes a table to the same output GeoPackage.
     **optional**: it is only needed to download the official network (SNV/INDE).
     Without it, the panel keeps working with a network layer already loaded in
     the project; only the download is disabled.
+
+For urban streets, use the **Macro-simulation (Urban)** panel.
 
 ## Where to start
 
