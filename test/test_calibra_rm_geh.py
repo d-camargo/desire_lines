@@ -68,7 +68,7 @@ class ViaTest(unittest.TestCase):
         self.assertEqual((crit, [c[2] for c in f]), ('nome', [2]))
 
     def test_sem_nome_casando_vale_a_classe_mais_alta(self):
-        f, crit = cal.prefere_via(self.CANDS, self.INFO, 'avenida outra')
+        f, crit = cal.prefere_via(self.CANDS, self.INFO, 'zzz')
         self.assertEqual((crit, [c[2] for c in f]), ('classe', [2]))
 
     def test_sem_coluna_via_cai_em_classe_e_distancia(self):
@@ -118,6 +118,48 @@ class ViaTest(unittest.TestCase):
                 fh.write('posto,x,y,volume\nA,-43.9,-19.9,1\n')
             r = cal.le_contagens(c)[0]
             self.assertEqual((r['via'], r['sentido']), ('', ''))
+
+
+class NomeAproxESomaTest(unittest.TestCase):
+    def test_grafia_diferente_casa_por_nome_aproximado(self):
+        self.assertEqual(cal.nomes_casam('avenida tereza cristina', 'avenida teresa cristina'),
+                         'nome_aprox')
+        self.assertEqual(cal.nomes_casam('avenida teresa cristina', 'avenida teresa cristina'),
+                         'nome')
+        self.assertIsNone(cal.nomes_casam('rua aapore', 'avenida teresa cristina'))
+        self.assertIsNone(cal.nomes_casam('', 'avenida teresa cristina'))
+
+    def test_residencial_com_mesmo_nome_perde_para_trunk_aproximada(self):
+        # caso do posto 321: residencial "teresa" (exata, 37 m) x trunk "tereza" (aprox., 8 m)
+        cands = [(37.8, 'R', 1), (7.7, 'T', 2), (30.0, 'X', 3)]
+        info = {1: ('avenida teresa cristina', 'residential'),
+                2: ('avenida tereza cristina', 'trunk'), 3: ('rua lima duarte', 'residential')}
+        f, crit = cal.prefere_via(cands, info, 'avenida teresa cristina')
+        self.assertEqual(([c[2] for c in f], crit), ([2], 'nome_aprox'))
+
+    def test_residencial_com_nome_vale_se_nenhuma_classe_alta_casa(self):
+        cands = [(37.8, 'R', 1), (7.7, 'T', 2)]
+        info = {1: ('avenida teresa cristina', 'residential'),
+                2: ('avenida outra', 'trunk')}
+        f, crit = cal.prefere_via(cands, info, 'avenida teresa cristina')
+        self.assertEqual(([c[2] for c in f], crit), ([1], 'nome'))
+
+    def test_soma_mao_dupla_do_mesmo_link(self):
+        cands = [(4.0, 'L', 1), (4.0, 'L', 2)]
+        ext = {1: ((100.0, 0.0), (200.0, 0.0)), 2: ((200.0, 0.0), (100.0, 0.0))}
+        ids, crit = cal.escolhe_arcos_soma(cands, ext, CENTRO)
+        self.assertEqual((sorted(ids), crit), ([1, 2], 'distancia'))
+
+    def test_soma_pista_dupla_dois_links(self):
+        cands = [(5.0, 'A', 1), (15.0, 'B', 2)]
+        ext = {1: ((200.0, 0.0), (100.0, 0.0)), 2: ((100.0, 15.0), (200.0, 15.0))}
+        ids, _c = cal.escolhe_arcos_soma(cands, ext, CENTRO)
+        self.assertEqual(sorted(ids), [1, 2])
+
+    def test_soma_sai_se_um_sentido_nao_acha_arco(self):
+        cands = [(5.0, 'A', 1)]
+        ext = {1: ((100.0, 0.0), (200.0, 0.0))}
+        self.assertEqual(cal.escolhe_arcos_soma(cands, ext, CENTRO), ([], None))
 
 
 class NumericoTest(unittest.TestCase):

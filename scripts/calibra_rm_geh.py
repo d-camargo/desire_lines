@@ -27,6 +27,7 @@ Uso (da raiz do repo; precisa de QGIS e GISBR)::
 import argparse
 import csv
 import datetime
+import difflib
 import gc
 import math
 import os
@@ -109,8 +110,30 @@ def rank_classe(classe):
     return RANK_CLASSE.get(c, 0)
 
 
+RAZAO_NOME_APROX = 0.85
+RANK_ALTA = RANK_CLASSE['tertiary']  # classe "alta" da guarda: tertiary ou superior
+ORDEM_CRITERIO = ('nome', 'nome_aprox', 'classe', 'distancia')
+
+
+def nomes_casam(nome_arco, via):
+    """``'nome'`` (igual), ``'nome_aprox'`` (``SequenceMatcher`` ratio >= 0,85) ou ``None``."""
+    if not nome_arco or not via:
+        return None
+    if nome_arco == via:
+        return 'nome'
+    if difflib.SequenceMatcher(None, nome_arco, via).ratio() >= RAZAO_NOME_APROX:
+        return 'nome_aprox'
+    return None
+
+
 def prefere_via(candidatos, info, via):
-    """Restringe os candidatos à via do posto: nome igual, senão classe mais alta.
+    """Restringe os candidatos à via do posto: nome, senão classe mais alta.
+
+    Nome casa se igual ou aproximado (``nomes_casam``). **Guarda de classe**: casamento por
+    nome em arco de classe baixa (``residential``, ``service``, ``living_street``,
+    ``unclassified``, ``track``) não vale quando há, nos candidatos, arco de classe
+    ``tertiary`` ou superior cujo nome também case; se nenhum de classe alta casar, o de
+    classe baixa com nome continua valendo. Entre os que ficam, o nome exato vence o aproximado.
 
     Args:
         candidatos: ``[(dist_m, link_id, id_do_arco), ...]``.
@@ -118,16 +141,22 @@ def prefere_via(candidatos, info, via):
         via: nome normalizado da via do posto (``''`` se a coluna ``via`` não existe).
 
     Returns:
-        tuple: ``(filtrados, criterio)``. ``criterio`` = ``'nome'`` (algum arco tem o nome da
-        via; só eles ficam), ``'classe'`` (sem nome casando; ficam os de maior classe, e isso
-        descartou algum) ou ``'distancia'`` (nada a preferir; todos ficam).
+        tuple: ``(filtrados, criterio)``; ``criterio`` = ``'nome'``, ``'nome_aprox'``,
+        ``'classe'`` (sem nome casando; ficam os de maior classe, e isso descartou algum) ou
+        ``'distancia'`` (nada a preferir; todos ficam).
     """
     if not candidatos or info is None:
         return list(candidatos), 'distancia'
     if via:
-        por_nome = [c for c in candidatos if info[c[2]][0] == via]
-        if por_nome:
-            return por_nome, 'nome'
+        casados = [(c, nomes_casam(info[c[2]][0], via)) for c in candidatos]
+        casados = [(c, t) for c, t in casados if t]
+        if any(rank_classe(info[c[2]][1]) >= RANK_ALTA for c, _t in casados):
+            casados = [(c, t) for c, t in casados if rank_classe(info[c[2]][1]) >= RANK_ALTA]
+        if casados:
+            exatos = [c for c, t in casados if t == 'nome']
+            if exatos:
+                return exatos, 'nome'
+            return [c for c, _t in casados], 'nome_aprox'
     topo = max(rank_classe(info[c[2]][1]) for c in candidatos)
     por_classe = [c for c in candidatos if rank_classe(info[c[2]][1]) == topo]
     if len(por_classe) < len(candidatos):
@@ -156,6 +185,26 @@ def escolhe_arcos_posto(candidatos, extremos_por_arco, centro, modo, info=None, 
     filtrados, criterio = prefere_via(candidatos, info, via)
     sel = calibration.selecionar_no_posto(filtrados, tol_m=tol_m)
     return [filtrados[i][2] for i in sel], criterio, filtrados
+
+
+def escolhe_arcos_soma(candidatos, extremos_por_arco, centro, info=None, via='', tol_m=1.0):
+    """Posto de soma (dois sentidos): aplica a regra com ``afasta`` e com ``aproxima``.
+
+    Cobre pista simples de mão dupla (fw+bw do mesmo link) e pista dupla (dois links).
+
+    Returns:
+        tuple: ``(ids, criterio)``; ``ids == []`` se algum dos sentidos não achou arco (o
+        posto sai). ``criterio`` é o mais fraco dos dois (ordem ``ORDEM_CRITERIO``).
+    """
+    ids, crits = [], []
+    for modo in ('afasta', 'aproxima'):
+        i, c, _f = escolhe_arcos_posto(candidatos, extremos_por_arco, centro, modo,
+                                       info=info, via=via, tol_m=tol_m)
+        if not i:
+            return [], None
+        ids += i
+        crits.append(c)
+    return ids, max(crits, key=ORDEM_CRITERIO.index)
 
 
 def escolhe_arcos_direcionais(candidatos, extremos_por_arco, centro, modo, tol_m=1.0):
@@ -385,19 +434,20 @@ def _executar(args, QgsCrs, QgsTransform, QgsPointXY, QgsProject, QgsVectorLayer
             sem_arco.append(c['posto'])
             continue
         # candidatos: (dist, link_id, indice em `reais`)
-        modo = c['sentido'] if c['sentido'] in ('afasta', 'aproxima') else None
         ext = {i: (tuple(reais[i].geometry[0]), tuple(reais[i].geometry[-1]))
-               for _d, _l, i in cand} if modo else None
+               for _d, _l, i in cand}
         info = {i: attr_link.get(reais[i].link_id, ('', '')) for _d, _l, i in cand}
-        idxs, criterio, filtrados = escolhe_arcos_posto(
-            cand, ext, centro, modo, info=info, via=c['via'])
+        if c['sentido'] in ('afasta', 'aproxima'):
+            idxs, criterio, _f = escolhe_arcos_posto(
+                cand, ext, centro, c['sentido'], info=info, via=c['via'])
+        else:
+            idxs, criterio = escolhe_arcos_soma(cand, ext, centro, info=info, via=c['via'])
         if not idxs:
             sem_sentido.append(c['posto'])
             continue
         criterios[criterio] = criterios.get(criterio, 0) + 1
-        cand = filtrados
         postos.append({'posto': c['posto'], 'sentido': c['sentido'], 'contado': c['volume'],
-                       'cand': cand, 'arcos_idx': idxs, 'criterio': criterio,
+                       'arcos_idx': idxs, 'criterio': criterio,
                        'arc_ids': [reais[i].arc_id for i in idxs]})
     rel['postos'] = {'lidos': len(contagens), 'casados': len(postos),
                      'sem_arco_no_raio': sem_arco, 'sem_arco_no_sentido': sem_sentido,
@@ -411,12 +461,7 @@ def _executar(args, QgsCrs, QgsTransform, QgsPointXY, QgsProject, QgsVectorLayer
     pos_em_all = {a.arc_id: i for i, a in enumerate(arcs_all)}
     for p in postos:
         p['pos_all'] = [pos_em_all[aid] for aid in p['arc_ids']]
-        p['cand_all'] = [(d, l, pos_em_all[reais[i].arc_id]) for d, l, i in p['cand']]
-        if p['sentido'] in ('afasta', 'aproxima'):
-            p['modelado_fn'] = (lambda v, pa=p['pos_all']: sum(v[i] for i in pa))
-        else:
-            p['modelado_fn'] = (lambda v, ca=p['cand_all']: calibration.volume_no_posto(
-                [(d, l, v[i]) for d, l, i in ca]))
+        p['modelado_fn'] = (lambda v, pa=sorted(set(p['pos_all'])): sum(v[i] for i in pa))
     n2 = sum(1 for p in postos if p['sentido'] == '' and len(p['pos_all']) >= 2)
     rel['postos']['soma_com_2_ou_mais_arcos'] = n2
     rel['postos']['soma_com_1_arco'] = sum(
@@ -553,9 +598,10 @@ def formata_relatorio(rel, args, amb):
     p = r['postos']
     L += [f'- Contagens lidas: {p["lidos"]}; casadas com arco: {p["casados"]} (raio de busca '
           f'{p["raio_m"]:.0f} m)',
-          '- Casados por nome da via: {}; por classe funcional: {}; por distância: {}'.format(
-              p['criterios'].get('nome', 0), p['criterios'].get('classe', 0),
-              p['criterios'].get('distancia', 0)),
+          '- Casados por nome da via: {}; por nome aproximado: {}; por classe funcional: {}; '
+          'por distância: {}'.format(
+              p['criterios'].get('nome', 0), p['criterios'].get('nome_aprox', 0),
+              p['criterios'].get('classe', 0), p['criterios'].get('distancia', 0)),
           f'- Sem arco no raio: {len(p["sem_arco_no_raio"])}'
           + (' (' + ', '.join(p['sem_arco_no_raio']) + ')' if p['sem_arco_no_raio'] else ''),
           f'- Sem arco no sentido (afasta/aproxima): {len(p["sem_arco_no_sentido"])}'
