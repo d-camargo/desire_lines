@@ -273,15 +273,20 @@ Measured by `scripts/bench_rede_grande.py` (offline, no QGIS) on a synthetic two
 * **Machine**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7.8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3.
 * **Network size**: **123×123-intersection** grid (15,129 intersections), **5 segments per corridor** (4 intermediate degree-2 nodes between adjacent intersections; **120,048 degree-2 nodes**, or 88.8% of the 135,177 grid nodes), **150,060 features** (`secondary` every 4th corridor and `tertiary` elsewhere, two-way) → **300,120 raw directed arcs**; **16 zones** on a 4×4 grid (240 OD pairs at 200 veh/h each), yielding **300,184 arcs** (300,152 real + 32 connectors) and **135,209 nodes** in the graph after `anchor_centroids`.
 
-| Stage | Time — before (s) | Time — after graph (s) | Peak memory — before (`tracemalloc`, MiB) | Peak memory — after graph (`tracemalloc`, MiB) |
-|---|---:|---:|---:|---:|
-| `build_network` | 15.43 | 15.49 | 381.4 | 381.4 |
-| `anchor_centroids` | 4.72 | 1.48 | 107.7 | 38.4 |
-| `build_graph` | 0.46 | 0.41 | 39.1 | 41.5 |
-| 1 Dijkstra (`shortest_paths`) | 0.55 | 0.27 | 18.5 | 15.6 |
-| 1 BFW iteration (it. 4, `bfw` direction) | 10.65 | 8.06 | 93.7 | 97.0 |
+| Stage | Time — before (s) | Time — after graph (s) | Time — with contraction (s) | Peak memory — before (`tracemalloc`, MiB) | Peak memory — after graph (`tracemalloc`, MiB) | Peak memory — with contraction (`tracemalloc`, MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| `build_network` | 15.43 | 15.49 | = | 381.4 | 381.4 | = |
+| `anchor_centroids` | 4.72 | 1.48 | = | 107.7 | 38.4 | = |
+| `contrair` (degree-2 nodes) | — | — | 4.41 | — | — | 274.6 |
+| `build_graph` | 0.46 | 0.41 | 0.55 | 39.1 | 41.5 | 7.8 |
+| 1 Dijkstra (`shortest_paths`) | 0.55 | 0.27 | 0.06 | 18.5 | 15.6 | 1.8 |
+| 1 BFW iteration (it. 4, `bfw` direction) | 10.65 | 8.06 | 1.29 | 93.7 | 97.0 | 18.9 |
 
 In the **"after graph"** pass, 1 full Dijkstra takes half the time (**0.55 s → 0.27 s**, −16% peak memory), `anchor_centroids` with the spatial grid index runs **3.2× faster** (**4.72 s → 1.48 s**) with **64% less memory** (**107.7 → 38.4 MiB**), and 1 BFW iteration drops from **10.65 s to 8.06 s** (−24%).
+
+**With degree-2 node contraction** (decision 8; `traffic/contracao.py`): on the same network, contraction takes the graph from **300,184 to 60,084 arcs** and from **135,209 to 15,159 nodes** (120,050 nodes removed). The "with contraction" column measures, **in a separate run** (2026-12-08, same machine and Python version; in that run the uncontracted BFW iteration took 6.94 s and the Dijkstra 0.28 s), `contrair` + `build_graph` + 1 Dijkstra + 1 BFW iteration on the contracted network: 1 BFW iteration drops to **1.29 s** (≈ 5.4× less than the 6.94 s of the same run) with a **18.9 MiB** peak, and 1 Dijkstra to **0.06 s**. Contraction runs **once** per allocation (4.41 s and a 274.6 MiB peak on this network) and pays for itself within a few iterations; `=` marks a stage that precedes contraction and is unchanged. The flows expanded back to the original arcs are identical to those of the uncontracted network (tests in `test/test_contracao.py` and `test/test_traffic_panel.py`).
+
+**Scope of contraction.** The panel contracts only where the result goes through `assignment.assign`/`multiclass.assign_multiclasse` and then becomes a per-arc output: **Assignment** (single and multiclass; AoN, MSA, FW, CFW and BFW) and the **gravity model** (the allocation and the feedback loop). **SUE**, **ODME**, **calibration**, **select link** and **skims** use the graph by arc index and run on the original network, without contraction (SUE with a log warning). The *Contract degree-2 nodes* checkbox (on by default) controls it, and the `<table>_resumo` summary records `arcos_antes` and `arcos_depois`.
 
 ---
 

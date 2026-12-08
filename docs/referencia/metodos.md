@@ -273,15 +273,20 @@ Medido por `scripts/bench_rede_grande.py` (sem internet e sem QGIS) sobre uma gr
 * **Máquina**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7,8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3.
 * **Tamanho da rede**: grade **123×123 interseções** (15.129 interseções), **5 segmentos por corredor** (4 nós intermediários de grau 2 entre interseções adjacentes; **120.048 nós de grau 2**, ou 88,8% dos 135.177 nós da grade), **150.060 feições** (`secondary` a cada 4 corredores e `tertiary` nos demais, mão dupla) → **300.120 arcos dirigidos** brutos; **16 zonas** em grade 4×4 (240 pares OD a 200 veíc/h por par), resultando após `anchor_centroids` em **300.184 arcos** (300.152 reais + 32 conectores) e **135.209 nós** no grafo.
 
-| Etapa | Tempo — antes (s) | Tempo — depois do grafo (s) | Pico de memória — antes (`tracemalloc`, MiB) | Pico de memória — depois do grafo (`tracemalloc`, MiB) |
-|---|---:|---:|---:|---:|
-| `build_network` | 15,43 | 15,49 | 381,4 | 381,4 |
-| `anchor_centroids` | 4,72 | 1,48 | 107,7 | 38,4 |
-| `build_graph` | 0,46 | 0,41 | 39,1 | 41,5 |
-| 1 Dijkstra (`shortest_paths`) | 0,55 | 0,27 | 18,5 | 15,6 |
-| 1 iteração BFW (it. 4, direção `bfw`) | 10,65 | 8,06 | 93,7 | 97,0 |
+| Etapa | Tempo — antes (s) | Tempo — depois do grafo (s) | Tempo — com contração (s) | Pico de memória — antes (`tracemalloc`, MiB) | Pico de memória — depois do grafo (`tracemalloc`, MiB) | Pico de memória — com contração (`tracemalloc`, MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| `build_network` | 15,43 | 15,49 | = | 381,4 | 381,4 | = |
+| `anchor_centroids` | 4,72 | 1,48 | = | 107,7 | 38,4 | = |
+| `contrair` (nós de grau 2) | — | — | 4,41 | — | — | 274,6 |
+| `build_graph` | 0,46 | 0,41 | 0,55 | 39,1 | 41,5 | 7,8 |
+| 1 Dijkstra (`shortest_paths`) | 0,55 | 0,27 | 0,06 | 18,5 | 15,6 | 1,8 |
+| 1 iteração BFW (it. 4, direção `bfw`) | 10,65 | 8,06 | 1,29 | 93,7 | 97,0 | 18,9 |
 
 Na passagem **"depois do grafo"**, 1 Dijkstra completo cai para metade do tempo (**0,55 s → 0,27 s**, −16% de pico de memória), `anchor_centroids` com índice em grade espacial fica **3,2× mais rápido** (**4,72 s → 1,48 s**) e usa **64% menos memória** (**107,7 → 38,4 MiB**), e 1 iteração BFW cai de **10,65 s para 8,06 s** (−24%).
+
+**Com contração de nós de grau 2** (decisão 8; `traffic/contracao.py`): na mesma rede, a contração leva o grafo de **300.184 para 60.084 arcos** e de **135.209 para 15.159 nós** (120.050 nós removidos). A coluna "com contração" mede, **em outra execução** (2026-12-08, mesma máquina e versão do Python; nela a iteração BFW sem contração levou 6,94 s e o Dijkstra 0,28 s), `contrair` + `build_graph` + 1 Dijkstra + 1 iteração BFW sobre a malha contraída: 1 iteração BFW cai para **1,29 s** (≈ 5,4× menos que os 6,94 s da mesma execução) com pico de **18,9 MiB**, e 1 Dijkstra para **0,06 s**. A contração é feita **uma vez** por alocação (4,41 s e pico de 274,6 MiB nesta rede) e se paga em poucas iterações; `=` indica etapa anterior à contração, inalterada. Os fluxos expandidos para os arcos originais são idênticos aos da malha sem contração (testes em `test/test_contracao.py` e `test/test_traffic_panel.py`).
+
+**Escopo da contração.** O painel contrai só onde o resultado passa por `assignment.assign`/`multiclass.assign_multiclasse` e depois vira saída por arco: a **alocação** (classe única e multiclasse; AoN, MSA, FW, CFW e BFW) e o **modelo gravitacional** (a alocação e o laço de realimentação). **SUE**, **ODME**, **calibração**, **select link** e **skims** usam o grafo por índice de arco e rodam na malha original, sem contração (o SUE com aviso no log). O checkbox *Contrair nós de grau 2* (ligado por padrão) controla a contração, e o resumo `<tabela>_resumo` registra `arcos_antes` e `arcos_depois`.
 
 ---
 

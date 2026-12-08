@@ -47,6 +47,7 @@ try:
         complemento,
         odme,
         multiclass,
+        contracao,
         skims,
         selectlink,
         demand,
@@ -69,6 +70,7 @@ except ImportError:
         complemento,
         odme,
         multiclass,
+        contracao,
         skims,
         selectlink,
         demand,
@@ -102,6 +104,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self._build_class_ui()
         self._build_gravity_ui()
         self._build_skim_ui()
+        self._build_contraction_ui()
         self._build_select_link_ui()
         self._build_odme_counts_ui()
         # QGIS 4/Qt6 can emit layerChanged before currentLayer() reflects the
@@ -766,6 +769,19 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             'Writes the zone × zone skim table (<table>_skim) with congested '
             'time, free-flow time and distance to the output GeoPackage.'))
         self.taAssignGrid.addWidget(self.taSkimCheck, 18, 0, 1, 4)
+
+    def _build_contraction_ui(self):
+        """Create the degree-2 node contraction option in the Assignment grid (D8)."""
+        self.taContractCheck = QtWidgets.QCheckBox(
+            self.tr('Contract degree-2 nodes'))
+        self.taContractCheck.setObjectName('taContractCheck')
+        self.taContractCheck.setChecked(True)
+        self.taContractCheck.setToolTip(self.tr(
+            'Merges chains of degree-2 nodes before allocating, with the same '
+            'flows per original arc. Only AoN/MSA/FW/CFW/BFW in Assignment and '
+            'in the gravity model; SUE, ODME, calibration, select link and '
+            'skims use the original network.'))
+        self.taAssignGrid.addWidget(self.taContractCheck, 19, 0, 1, 4)
 
     def _build_select_link_ui(self):
         """Create the Select link analysis button in the Assignment tab (D4)."""
@@ -2353,6 +2369,56 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         return graph.build_graph(all_arcs), all_arcs, zone_node, unconnected
 
+    def _contrair_para_alocacao(self, all_arcs, zone_node, method):
+        """Contract degree-2 chains for the allocation only (decision 8).
+
+        Args:
+            all_arcs (list): Arcs of the allocation network (original order).
+            zone_node (dict): Zone key -> anchor node.
+            method (str): Allocation method; SUE is never contracted.
+
+        Returns:
+            tuple: ``(graph, arcs, mapa)`` — the contracted graph and arcs and
+            the map for ``contracao.expandir_fluxos``; ``mapa`` is None (and
+            graph/arcs are None too) when nothing is contracted.
+        """
+        if not self.taContractCheck.isChecked():
+            return None, None, None
+        if method == 'sue':
+            self._push_message(self.tr(
+                'Degree-2 node contraction skipped: SUE runs on the original '
+                'network.'), level='info')
+            return None, None, None
+        protegidos = set(zone_node.values())
+        for arc in all_arcs:
+            if getattr(arc, 'scope', None) in network.VIRTUAL_SCOPES:
+                protegidos.add(arc.from_node)
+                protegidos.add(arc.to_node)
+        arcs_c, mapa = contracao.contrair(all_arcs, nos_protegidos=protegidos)
+        self._push_message(self.tr(
+            'Degree-2 node contraction applies to the allocation only; ODME, '
+            'calibration, select link and skims use the original network.'),
+            level='info')
+        return graph.build_graph(arcs_c), arcs_c, mapa
+
+    @staticmethod
+    def _expandir_fluxos(flows, mapa):
+        """Flows per original arc: unchanged when ``mapa`` is None."""
+        if mapa is None:
+            return flows
+        return contracao.expandir_fluxos(flows, mapa)
+
+    def _expandir_stats_classes(self, stats, mapa):
+        """Expand the per-class flow vectors of a multiclass ``stats``."""
+        if mapa is None or not stats.get('fluxos_classe'):
+            return stats
+        stats = dict(stats)
+        stats['fluxos_classe'] = {
+            nome: self._expandir_fluxos(vetor, mapa)
+            for nome, vetor in stats['fluxos_classe'].items()
+        }
+        return stats
+
     def read_od_pairs(self, od_matrix, zone_node,
                       origin_field=None, dest_field=None, value_field=None,
                       with_ids=False, value_fields=None):
@@ -3015,10 +3081,16 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 if f is not None:
                     classes = multiclass.aplicar_fator_k(classes, f)
                 classes = self._expandir_classes_conectores(classes)
+                g_c, arcs_c, mapa = self._contrair_para_alocacao(
+                    arcs, zone_node, method)
                 flows, _history, stats = multiclass.assign_multiclasse(
-                    g, arcs=arcs, classes=classes, method=method,
+                    g if mapa is None else g_c,
+                    arcs=arcs if mapa is None else arcs_c, classes=classes,
+                    method=method,
                     max_iter=self.taMaxIter.value(),
                     gap_tol=gap_tol)
+                flows = self._expandir_fluxos(flows, mapa)
+                stats = self._expandir_stats_classes(stats, mapa)
             else:
                 if f is not None:
                     od_pairs = multiclass.aplicar_fator_k(
@@ -3031,9 +3103,16 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 }
                 if method == 'sue':
                     assign_kwargs['theta'] = self.taTheta.value()
+                g_c, arcs_c, mapa = self._contrair_para_alocacao(
+                    arcs, zone_node, method)
                 flows, _history, stats = assignment.assign(
-                    g, arcs, od_pairs, method=method, **assign_kwargs)
+                    g if mapa is None else g_c, arcs if mapa is None else arcs_c,
+                    od_pairs, method=method, **assign_kwargs)
+                flows = self._expandir_fluxos(flows, mapa)
             stats = self._annotate_stats(stats, specs, conv)
+            stats['arcos_antes'] = len(arcs)
+            stats['arcos_depois'] = (
+                len(arcs) if mapa is None else mapa['n_contraidos'])
             suffix = scenarios.slug(scenario_name)
             table = (f"alocacao_{stats.get('metodo', method)}_{suffix}"
                      if suffix else None)
@@ -3096,6 +3175,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 iface.messageBar().popWidget(progress)
 
         notes = [self._provenance_note(arcs)]
+        if mapa is not None:
+            notes.append(self.tr('contraction: {} → {} arcs').format(
+                stats['arcos_antes'], stats['arcos_depois']))
         notes.extend(self._class_notes(stats, specs, conv))
         if stats.get('theta') is not None:
             notes.append(self.tr('θ = {:g} 1/min').format(stats['theta']))
@@ -3545,6 +3627,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     level='critical')
                 return
 
+            # Allocation (and the feedback callback) on the contracted network;
+            # the skim below reads the expanded flows on the original one.
+            g_c, arcs_c, mapa = self._contrair_para_alocacao(
+                arcs, zone_node, method)
+
             def alocar_e_skim(matriz):
                 """Assign ``matriz`` (input unit × factor) and return skim times (h)."""
                 pares = [
@@ -3561,7 +3648,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 if method == 'sue':
                     assign_kwargs['theta'] = theta
                 flows, _hist, stats = assignment.assign(
-                    g, arcs, pares, method=method, **assign_kwargs)
+                    g if mapa is None else g_c, arcs if mapa is None else arcs_c,
+                    pares, method=method, **assign_kwargs)
+                flows = self._expandir_fluxos(flows, mapa)
                 custos = skims.custos_equilibrio(
                     arcs, flows, method=stats.get('metodo', method))
                 linhas, _resumo = skims.calcular_skims(

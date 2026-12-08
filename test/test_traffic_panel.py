@@ -4790,6 +4790,163 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             self.assertGreaterEqual(feat['tempo_h'], feat['tempo_livre_h'])
             self.assertGreater(feat['tempo_h'], 0.0)
 
+    # --- Contração de nós de grau 2 na alocação (D8, passo 12) -----------
+
+    def _run_assignment_contracao(self, contrair, method_index, multiclass=False):
+        """Roda run_assignment numa rede em laço com cadeias de grau 2.
+
+        Duas rotas entre as zonas 1 e 2: A (4 trechos retos, 400 m) e B (por
+        cima, 4 trechos, 600 m); os nós intermediários das duas têm grau 2.
+        Devolve ``(published, resumo, mensagem)``, onde ``published`` é
+        ``{tabela: camada}``.
+        """
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+
+        y0, y1 = 4830000.0, 4830100.0
+        x0 = 700000.0
+        lines = [
+            [(x0 + 100.0 * i, y0), (x0 + 100.0 * (i + 1), y0)] for i in range(4)
+        ]
+        lines += [
+            [(x0, y0), (x0, y1)],
+            [(x0, y1), (x0 + 200.0, y1)],
+            [(x0 + 200.0, y1), (x0 + 400.0, y1)],
+            [(x0 + 400.0, y1), (x0 + 400.0, y0)],
+        ]
+        road_layer = self._line_layer('EPSG:32614', lines)
+        cent_layer = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
+        c_feats = []
+        for zid, (x, y) in [(1, (x0, y0 - 5.0)), (2, (x0 + 400.0, y0 - 5.0))]:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+        matrix_layer = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double'
+            '&field=Matriz_L:double&field=Matriz_P_I:double&field=Matriz_P_II:double',
+            'od', 'memory')
+        m_feat = QgsFeature(matrix_layer.fields())
+        for nome, val in (('origem', 1), ('destino', 2), ('fluxo', 4000.0),
+                          ('Matriz_L', 3000.0), ('Matriz_P_I', 400.0),
+                          ('Matriz_P_II', 200.0)):
+            m_feat.setAttribute(nome, val)
+        matrix_layer.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road_layer)
+        d.taCentroidsCombo.setLayer(cent_layer)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix_layer)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('fluxo')
+        d.taMethod.setCurrentIndex(method_index)
+        d.taMaxIter.setValue(30)
+        d.taContractCheck.setChecked(contrair)
+        if multiclass:
+            d.taClassPnt.click()
+
+        published = {}
+        summaries = {}
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published[table] = layer
+            return layer
+
+        def _mock_gpkg(layer, path, table, ctx):
+            summaries[table] = layer
+            return 'uri'
+
+        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for lyr in published.values()]))
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   side_effect=_mock_gpkg):
+            d.run_assignment()
+        # 'warning' = gap alvo não atingido (SUE com poucas iterações); não é erro.
+        self.assertIn(d.last_message[0], ('success', 'warning'), d.last_message)
+        resumo = [t for t in summaries if t.endswith('_resumo')]
+        self.assertEqual(len(resumo), 1)
+        rows = {f['chave']: f['valor'] for f in summaries[resumo[0]].getFeatures()}
+        layer = [lyr for t, lyr in published.items() if not t.endswith('_skim')][0]
+        return layer, rows, d.last_message[1]
+
+    @staticmethod
+    def _saida_por_arco(layer):
+        """Linhas numéricas da camada de saída, na ordem das feições."""
+        from qgis.core import NULL
+        out = []
+        for feat in layer.getFeatures():
+            row = [feat.geometry().asWkt(3)]
+            for fld in layer.fields():
+                val = feat[fld.name()]
+                if isinstance(val, float):
+                    row.append(val)
+                elif val == NULL:
+                    row.append(None)
+            out.append(row)
+        return out
+
+    def _assert_saidas_iguais(self, a, b):
+        self.assertEqual(len(a), len(b))
+        for ra, rb in zip(a, b):
+            self.assertEqual(ra[0], rb[0])
+            self.assertEqual(len(ra), len(rb))
+            for va, vb in zip(ra[1:], rb[1:]):
+                if va is None or vb is None:
+                    self.assertEqual(va, vb)
+                else:
+                    self.assertAlmostEqual(va, vb, delta=1e-6 * max(1.0, abs(va)))
+
+    def test_contracao_default_ligada_e_na_aba_alocacao(self):
+        self.assertTrue(self.dialog.taAssignGroup.isAncestorOf(self.dialog.taContractCheck))
+        self.assertTrue(self.dialog.taContractCheck.isChecked())
+        self.assertIn('SUE', self.dialog.taContractCheck.toolTip())
+
+    def test_contracao_saida_identica_aon_e_bfw_e_resumo_antes_depois(self):
+        for idx, metodo in ((0, 'aon'), (4, 'bfw')):
+            with self.subTest(metodo=metodo):
+                self.dialog.last_message = None
+                lay_off, res_off, msg_off = self._run_assignment_contracao(False, idx)
+                lay_on, res_on, msg_on = self._run_assignment_contracao(True, idx)
+                self._assert_saidas_iguais(
+                    self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
+                self.assertEqual(res_off['arcos_antes'], res_off['arcos_depois'])
+                self.assertEqual(res_on['arcos_antes'], res_off['arcos_antes'])
+                self.assertLess(res_on['arcos_depois'], res_on['arcos_antes'])
+                self.assertNotIn('contraction:', msg_off)
+                self.assertIn('contraction: {:d} → {:d} arcs'.format(
+                    int(res_on['arcos_antes']), int(res_on['arcos_depois'])), msg_on)
+
+    def test_contracao_multiclasse_saida_identica(self):
+        lay_off, res_off, _m = self._run_assignment_contracao(False, 4, multiclass=True)
+        lay_on, res_on, _m = self._run_assignment_contracao(True, 4, multiclass=True)
+        self._assert_saidas_iguais(
+            self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
+        self.assertLess(res_on['arcos_depois'], res_on['arcos_antes'])
+        self.assertEqual(res_off['arcos_antes'], res_off['arcos_depois'])
+
+    def test_contracao_sue_nao_contrai(self):
+        lay_off, _r, _m = self._run_assignment_contracao(False, 5)
+        lay_on, res_on, _m = self._run_assignment_contracao(True, 5)
+        self.assertEqual(res_on['arcos_antes'], res_on['arcos_depois'])
+        self._assert_saidas_iguais(
+            self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
+
     def test_skim_layer_reread_by_read_od_pairs_preserves_values_and_counts_unreachable(self):
         """(c) Releitura da camada _skim por read_od_pairs devolve alcançáveis e conta inalcançáveis em unmatched (D4)."""
         from qgis.core import NULL

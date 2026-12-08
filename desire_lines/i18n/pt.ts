@@ -2205,5 +2205,30 @@
         <source>Could not read class table &apos;{}&apos;: {}</source>
         <translation>Não foi possível ler a tabela de classes &apos;{}&apos;: {}</translation>
     </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Contract degree-2 nodes</source>
+        <translation>Contrair nós de grau 2</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Merges chains of degree-2 nodes before allocating, with the same flows per original arc. Only AoN/MSA/FW/CFW/BFW in Assignment and in the gravity model; SUE, ODME, calibration, select link and skims use the original network.</source>
+        <translation>Funde cadeias de nós de grau 2 antes de alocar, com os mesmos fluxos por arco original. Vale só para AoN/MSA/FW/CFW/BFW na Alocação e no modelo gravitacional; SUE, ODME, calibração, select link e skims usam a malha original.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Degree-2 node contraction skipped: SUE runs on the original network.</source>
+        <translation>Contração de nós de grau 2 ignorada: o SUE roda na malha original.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Degree-2 node contraction applies to the allocation only; ODME, calibration, select link and skims use the original network.</source>
+        <translation>A contração de nós de grau 2 vale só para a alocação; ODME, calibração, select link e skims usam a malha original.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>contraction: {} → {} arcs</source>
+        <translation>contração: {} → {} arcos</translation>
+    </message>
 </context>
 </TS>

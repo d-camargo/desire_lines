@@ -37,8 +37,11 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, RAIZ)
 
 from desire_lines.traffic.assignment import assign  # noqa: E402
+from desire_lines.traffic.contracao import contrair  # noqa: E402
 from desire_lines.traffic.graph import build_graph  # noqa: E402
-from desire_lines.traffic.network import anchor_centroids, build_network  # noqa: E402
+from desire_lines.traffic.network import (  # noqa: E402
+    VIRTUAL_SCOPES, anchor_centroids, build_network,
+)
 
 LADO_PADRAO = 123
 SEGMENTOS_PADRAO = 5
@@ -353,7 +356,38 @@ def executar_benchmark(
     bfw_t = _rodar_bfw_iteracao(graph, arcs_all, od_pairs, zone_node, max_iter=4, medir_mem=False)
     bfw_m = _rodar_bfw_iteracao(graph, arcs_all, od_pairs, zone_node, max_iter=4, medir_mem=True)
 
+    # 6. Com contração (decisão 8): contrair + build_graph + 1 iteração BFW
+    # na malha contraída; nós das zonas e pontas de arcos virtuais protegidos
+    # (mesma regra do painel).
+    protegidos = set(zone_node.values())
+    for arc in arcs_all:
+        if arc.scope in VIRTUAL_SCOPES:
+            protegidos.add(arc.from_node)
+            protegidos.add(arc.to_node)
+    (arcs_c, mapa), t_contrair = _medir_tempo(
+        lambda: contrair(arcs_all, nos_protegidos=protegidos))
+    del arcs_c, mapa
+    (arcs_c, mapa), mem_contrair = _medir_pico_memoria(
+        lambda: contrair(arcs_all, nos_protegidos=protegidos))
+    graph_c, t_graph_c = _medir_tempo(lambda: build_graph(arcs_c))
+    del graph_c
+    graph_c, mem_graph_c = _medir_pico_memoria(lambda: build_graph(arcs_c))
+    n_nos_grafo_c = len(graph_c.adjacency)
+    (dist, _pred), t_dijkstra_c = _medir_tempo(lambda: graph_c.shortest_paths(origem))
+    del dist, _pred
+    (dist, _pred), mem_dijkstra_c = _medir_pico_memoria(
+        lambda: graph_c.shortest_paths(origem))
+    del dist, _pred
+    gc.collect()
+    bfw_ct = _rodar_bfw_iteracao(
+        graph_c, arcs_c, od_pairs, zone_node, max_iter=4, medir_mem=False)
+    bfw_cm = _rodar_bfw_iteracao(
+        graph_c, arcs_c, od_pairs, zone_node, max_iter=4, medir_mem=True)
+
     meta.update({
+        'n_arcos_contraidos': len(arcs_c),
+        'n_nos_grafo_contraido': n_nos_grafo_c,
+        'n_nos_removidos': mapa['nos_removidos'],
         'n_arcos_reais_brutos': n_arcos_reais_brutos,
         'n_arcos_reais': n_arcos_reais,
         'n_conectores': n_conectores,
@@ -368,6 +402,11 @@ def executar_benchmark(
         'build_graph': {'tempo_s': t_build_graph, 'pico_mib': mem_build_graph},
         'dijkstra': {'tempo_s': t_dijkstra, 'pico_mib': mem_dijkstra},
         'bfw_iter': {'tempo_s': bfw_t['tempo_iter_s'], 'pico_mib': bfw_m['pico_mib']},
+        'contrair': {'tempo_s': t_contrair, 'pico_mib': mem_contrair},
+        'build_graph_c': {'tempo_s': t_graph_c, 'pico_mib': mem_graph_c},
+        'dijkstra_c': {'tempo_s': t_dijkstra_c, 'pico_mib': mem_dijkstra_c},
+        'bfw_iter_c': {
+            'tempo_s': bfw_ct['tempo_iter_s'], 'pico_mib': bfw_cm['pico_mib']},
     }
     return meta, medicoes
 
@@ -443,6 +482,22 @@ def main():
         ),
     ]
     for nome, vals in linhas:
+        print(f'| {nome} | {vals["tempo_s"]:.2f} | {vals["pico_mib"]:.1f} |')
+    print()
+    print(
+        f'Com contração: {meta["n_arcos_totais"]} -> {meta["n_arcos_contraidos"]} arcos, '
+        f'{meta["n_nos_grafo"]} -> {meta["n_nos_grafo_contraido"]} nós no grafo '
+        f'({meta["n_nos_removidos"]} nós removidos)'
+    )
+    print('| Etapa (com contração) | Tempo (s) | Pico de memória (`tracemalloc`, MiB) |')
+    print('|---|---:|---:|')
+    for nome, chave in (
+        ('`contrair`', 'contrair'),
+        ('`build_graph` (contraído)', 'build_graph_c'),
+        ('1 Dijkstra (contraído)', 'dijkstra_c'),
+        ('1 iteração BFW (contraído)', 'bfw_iter_c'),
+    ):
+        vals = med[chave]
         print(f'| {nome} | {vals["tempo_s"]:.2f} | {vals["pico_mib"]:.1f} |')
     print()
     print(

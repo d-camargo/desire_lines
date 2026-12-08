@@ -547,7 +547,8 @@ def resumo_to_layer(ind, stats, cenario, camada, atraso_intersecoes_veic_h=None)
     (ISO). Quando presentes nos stats (issues #4, #7, #9, #11): `theta` e
     `theta_origem` (SUE; 'padrao' ou 'usuario'), `unidade_matriz`,
     `periodo_h`, `fator_k`, `fator_d`, `fator_conversao`, `ucp_origem` e
-    `fator_k_origem` ('padrao' do preset ou 'usuario') e `classes`.
+    `fator_k_origem` ('padrao' do preset ou 'usuario'), `classes` e
+    `arcos_antes`/`arcos_depois` (contração de nós de grau 2).
 
     Args:
         ind (dict): Retorno de `scenarios.indicadores`.
@@ -606,6 +607,10 @@ def resumo_to_layer(ind, stats, cenario, camada, atraso_intersecoes_veic_h=None)
     for chave in ('ucp_origem', 'fator_k_origem'):
         if stats.get(chave) is not None:
             linhas.append((chave, None, str(stats[chave])))
+    # Contração de nós de grau 2 (decisão 8): sem contração, depois == antes
+    for chave in ('arcos_antes', 'arcos_depois'):
+        if stats.get(chave) is not None:
+            linhas.append((chave, float(stats[chave]), None))
     if stats.get('classes'):
         linhas.append(('classes', None, ';'.join(
             '{}:{:g}'.format(c[0], float(c[1])) for c in stats['classes'])))
