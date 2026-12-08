@@ -22,8 +22,8 @@ def _linhas(posto, dias, hora, vol, faixas=2):
              'n_faixas_vistas': str(faixas)} for d in dias]
 
 
-def _posto(pid, end, sentido, lat=-19.9, lon=-43.9):
-    return {'posto_id': pid, 'id_endereco': end, 'sentido': sentido,
+def _posto(pid, end, sentido, lat=-19.9, lon=-43.9, endereco='Av. Amazonas nº 7800'):
+    return {'posto_id': pid, 'id_endereco': end, 'sentido': sentido, 'endereco': endereco,
             'lat': str(lat), 'lon': str(lon)}
 
 
@@ -34,7 +34,7 @@ class ContagensAutoTest(unittest.TestCase):
                   '1_b-a': _posto('1_b-a', '1', 'Barreiro/Betânia', -19.92, -43.92)}
         linhas, rel = prep.agrega_contagens_auto(vol, postos, 7)
         self.assertEqual(len(linhas), 1)
-        nome, x, y, v, s = linhas[0]
+        nome, x, y, v, s, via = linhas[0]
         self.assertEqual((nome, v, s), ('1', 140, ''))
         self.assertAlmostEqual(x, -43.91)
         self.assertAlmostEqual(y, -19.91)
@@ -77,6 +77,25 @@ class ContagensAutoTest(unittest.TestCase):
         vol = _linhas('6_centro-bairro', DIAS_UTEIS[:4], 7, 80)
         linhas, _ = prep.agrega_contagens_auto(vol, postos, 7)
         self.assertEqual(len(linhas), 1)
+
+
+class NormalizaViaTest(unittest.TestCase):
+    def test_normaliza(self):
+        n = prep.normaliza_via
+        self.assertEqual(n('Av. Amazonas nº 7800'), 'avenida amazonas')
+        self.assertEqual(n('Av. Presidente Antônio Carlos, oposto ao nº 2.862'),
+                         'avenida presidente antonio carlos')
+        self.assertEqual(n('Av. Raja Gabaglia, esquina com Rua Yvon Magalhães Pinto'),
+                         'avenida raja gabaglia')
+        self.assertEqual(n('R. Sergipe 100'), 'rua sergipe')
+        self.assertEqual(n('Avenida Afonso Pena'), 'avenida afonso pena')
+        self.assertEqual(n(''), '')
+
+    def test_via_vai_para_a_linha(self):
+        vol = _linhas('7_centro-bairro', DIAS_UTEIS, 7, 50)
+        postos = {'7_centro-bairro': _posto('7_centro-bairro', '7', 'Centro/Bairro')}
+        linhas, _ = prep.agrega_contagens_auto(vol, postos, 7)
+        self.assertEqual(linhas[0][5], 'avenida amazonas')
 
 
 if __name__ == '__main__':

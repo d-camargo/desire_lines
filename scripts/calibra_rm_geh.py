@@ -43,6 +43,7 @@ from bench_rm_osm import (  # noqa: E402
     BBOX_RECORTES, CLASSES_PROIBIDAS_PADRAO, GISBR_PADRAO, MAX_DIST_PAINEL_M,
     _memoria_gb, _modelo_cpu, _status_kb, _versao_gisbr)
 from desire_lines.traffic import calibration  # noqa: E402
+from prepara_contagens_bhtrans import normaliza_via  # noqa: E402
 
 CENTRO_PADRAO = '-43.9386,-19.9191'  # Praça Sete, Belo Horizonte
 RAIO_POSTO_PADRAO_M = 50.0
@@ -95,28 +96,71 @@ def indices_no_sentido(extremos, centro, modo):
     return saida
 
 
-def escolhe_arcos_direcionais(candidatos, extremos_por_arco, centro, modo, tol_m=1.0):
-    """Arcos do posto no sentido ``modo``, entre TODOS os candidatos no raio (qualquer link).
+# Hierarquia funcional OSM (maior = mais importante); ``*_link`` fica abaixo da classe-base.
+RANK_CLASSE = {'motorway': 9, 'trunk': 8, 'primary': 7, 'secondary': 6, 'tertiary': 5,
+               'unclassified': 4, 'residential': 3, 'living_street': 2, 'service': 1}
 
-    Filtra os candidatos que vão no sentido pedido (``indices_no_sentido``) e, entre eles,
-    aplica ``calibration.selecionar_no_posto``: fica o link mais próximo do posto, somando
-    os arcos do mesmo link a até ``tol_m`` da distância mínima. Assim a pista dupla com
-    links separados por sentido casa com o link certo, mesmo que o outro esteja mais perto.
+
+def rank_classe(classe):
+    """Posto da classe funcional OSM na hierarquia (``*_link`` = base - 0,5; desconhecida = 0)."""
+    c = (classe or '').lower()
+    if c.endswith('_link'):
+        return RANK_CLASSE.get(c[:-5], 0.5) - 0.5
+    return RANK_CLASSE.get(c, 0)
+
+
+def prefere_via(candidatos, info, via):
+    """Restringe os candidatos à via do posto: nome igual, senão classe mais alta.
 
     Args:
-        candidatos: ``[(dist_m, link_id, id_do_arco), ...]`` (todos os arcos no raio).
-        extremos_por_arco: ``{id_do_arco: ((x0, y0), (x1, y1))}``.
-        centro: ``(x, y)`` métrico.
-        modo: ``'afasta'`` ou ``'aproxima'``.
+        candidatos: ``[(dist_m, link_id, id_do_arco), ...]``.
+        info: ``{id_do_arco: (nome_normalizado, classe_funcional)}`` ou ``None``.
+        via: nome normalizado da via do posto (``''`` se a coluna ``via`` não existe).
 
     Returns:
-        list: ids dos arcos escolhidos (terceiro elemento da tupla); ``[]`` se nenhum arco
-        no raio anda no sentido pedido.
+        tuple: ``(filtrados, criterio)``. ``criterio`` = ``'nome'`` (algum arco tem o nome da
+        via; só eles ficam), ``'classe'`` (sem nome casando; ficam os de maior classe, e isso
+        descartou algum) ou ``'distancia'`` (nada a preferir; todos ficam).
     """
-    ok = indices_no_sentido([extremos_por_arco[c[2]] for c in candidatos], centro, modo)
-    filtrados = [candidatos[i] for i in ok]
+    if not candidatos or info is None:
+        return list(candidatos), 'distancia'
+    if via:
+        por_nome = [c for c in candidatos if info[c[2]][0] == via]
+        if por_nome:
+            return por_nome, 'nome'
+    topo = max(rank_classe(info[c[2]][1]) for c in candidatos)
+    por_classe = [c for c in candidatos if rank_classe(info[c[2]][1]) == topo]
+    if len(por_classe) < len(candidatos):
+        return por_classe, 'classe'
+    return list(candidatos), 'distancia'
+
+
+def escolhe_arcos_posto(candidatos, extremos_por_arco, centro, modo, info=None, via='',
+                        tol_m=1.0):
+    """Arcos do posto: sentido (se ``modo``), depois via (``prefere_via``), depois distância.
+
+    ``modo`` = ``'afasta'``/``'aproxima'`` filtra os candidatos que vão no sentido pedido,
+    entre TODOS os arcos do raio (qualquer link); ``None`` (posto de soma) não filtra.
+    Sobre o que sobra aplica ``prefere_via`` e ``calibration.selecionar_no_posto`` (link mais
+    próximo, somando arcos do mesmo link a até ``tol_m``). Pista dupla com links separados
+    por sentido casa com o link certo mesmo que o outro esteja mais perto.
+
+    Returns:
+        tuple: ``(ids, criterio, filtrados)``: ids dos arcos escolhidos, critério de
+        ``prefere_via`` e candidatos que entraram na escolha final. ``ids == []`` se nenhum
+        arco do raio anda no sentido pedido.
+    """
+    if modo is not None:
+        ok = indices_no_sentido([extremos_por_arco[c[2]] for c in candidatos], centro, modo)
+        candidatos = [candidatos[i] for i in ok]
+    filtrados, criterio = prefere_via(candidatos, info, via)
     sel = calibration.selecionar_no_posto(filtrados, tol_m=tol_m)
-    return [filtrados[i][2] for i in sel]
+    return [filtrados[i][2] for i in sel], criterio, filtrados
+
+
+def escolhe_arcos_direcionais(candidatos, extremos_por_arco, centro, modo, tol_m=1.0):
+    """Atalho de ``escolhe_arcos_posto`` sem preferência de via (só sentido e distância)."""
+    return escolhe_arcos_posto(candidatos, extremos_por_arco, centro, modo, tol_m=tol_m)[0]
 
 
 def fator_global(pares):
@@ -160,7 +204,8 @@ def le_contagens(caminho):
         for r in csv.DictReader(fh):
             saida.append({'posto': r['posto'], 'x': float(r['x']), 'y': float(r['y']),
                           'volume': float(r['volume']),
-                          'sentido': (r.get('sentido') or '').strip().lower()})
+                          'sentido': (r.get('sentido') or '').strip().lower(),
+                          'via': normaliza_via(r.get('via') or '')})
     return saida
 
 
@@ -265,6 +310,8 @@ def _executar(args, QgsCrs, QgsTransform, QgsPointXY, QgsProject, QgsVectorLayer
     crs_metrico = camada.crs()
     rel['malha']['crs'] = crs_metrico.authid()
     feicoes = list(camada.getFeatures())
+    attr_link = {f['link_id']: (normaliza_via(f['name'] or ''), (f['classe_funcional'] or '').lower())
+                 for f in feicoes}
     arcs_raw = cron('build_network', lambda: network.build_network(feicoes, id_field='link_id'))
     rel['malha']['arcos_dirigidos'] = len(arcs_raw)
     del feicoes, camada
@@ -330,6 +377,7 @@ def _executar(args, QgsCrs, QgsTransform, QgsPointXY, QgsProject, QgsVectorLayer
     reais = [a for a in arcs_all if a.scope not in network.VIRTUAL_SCOPES]
     cands = cron('casar_postos', lambda: candidatos_dos_postos(pts, reais, args.raio_posto_m))
     postos = []
+    criterios = {}
     sem_arco = []
     sem_sentido = []
     for c, cand in zip(contagens, cands):
@@ -337,22 +385,23 @@ def _executar(args, QgsCrs, QgsTransform, QgsPointXY, QgsProject, QgsVectorLayer
             sem_arco.append(c['posto'])
             continue
         # candidatos: (dist, link_id, indice em `reais`)
-        if c['sentido'] in ('afasta', 'aproxima'):
-            ext = {i: (tuple(reais[i].geometry[0]), tuple(reais[i].geometry[-1]))
-                   for _d, _l, i in cand}
-            idxs = escolhe_arcos_direcionais(cand, ext, centro, c['sentido'])
-            if not idxs:
-                sem_sentido.append(c['posto'])
-                continue
-        else:
-            sel = calibration.selecionar_no_posto(cand)
-            idxs = [cand[j][2] for j in sel]
+        modo = c['sentido'] if c['sentido'] in ('afasta', 'aproxima') else None
+        ext = {i: (tuple(reais[i].geometry[0]), tuple(reais[i].geometry[-1]))
+               for _d, _l, i in cand} if modo else None
+        info = {i: attr_link.get(reais[i].link_id, ('', '')) for _d, _l, i in cand}
+        idxs, criterio, filtrados = escolhe_arcos_posto(
+            cand, ext, centro, modo, info=info, via=c['via'])
+        if not idxs:
+            sem_sentido.append(c['posto'])
+            continue
+        criterios[criterio] = criterios.get(criterio, 0) + 1
+        cand = filtrados
         postos.append({'posto': c['posto'], 'sentido': c['sentido'], 'contado': c['volume'],
-                       'cand': cand, 'arcos_idx': idxs,
+                       'cand': cand, 'arcos_idx': idxs, 'criterio': criterio,
                        'arc_ids': [reais[i].arc_id for i in idxs]})
     rel['postos'] = {'lidos': len(contagens), 'casados': len(postos),
                      'sem_arco_no_raio': sem_arco, 'sem_arco_no_sentido': sem_sentido,
-                     'raio_m': args.raio_posto_m}
+                     'raio_m': args.raio_posto_m, 'criterios': criterios}
     print(f'[postos] lidos {len(contagens)}, casados {len(postos)}, sem arco no raio '
           f'{len(sem_arco)}, sem arco no sentido {len(sem_sentido)}', flush=True)
     if not postos:
@@ -451,10 +500,10 @@ def _executar(args, QgsCrs, QgsTransform, QgsPointXY, QgsProject, QgsVectorLayer
     with open(os.path.join(args.saida_dir, f'geh_{rot}.csv'), 'w', newline='',
               encoding='utf-8') as fh:
         w = csv.writer(fh)
-        w.writerow(['posto', 'sentido', 'contado', 'modelado_bruto', 'geh_bruto',
+        w.writerow(['posto', 'sentido', 'criterio_via', 'contado', 'modelado_bruto', 'geh_bruto',
                     'modelado_calibrado', 'geh_calibrado', 'faixa_calibrada', 'n_arcos', 'arco'])
         for p, a, b in zip(postos, res0, res1):
-            w.writerow([p['posto'], p['sentido'], f"{p['contado']:g}", f"{a['modelado']:.1f}",
+            w.writerow([p['posto'], p['sentido'], p['criterio'], f"{p['contado']:g}", f"{a['modelado']:.1f}",
                         f"{a['geh']:.2f}", f"{b['modelado']:.1f}", f"{b['geh']:.2f}",
                         b['faixa'], len(p['pos_all']),
                         ';'.join(str(x) for x in p['arc_ids'])])
@@ -504,6 +553,9 @@ def formata_relatorio(rel, args, amb):
     p = r['postos']
     L += [f'- Contagens lidas: {p["lidos"]}; casadas com arco: {p["casados"]} (raio de busca '
           f'{p["raio_m"]:.0f} m)',
+          '- Casados por nome da via: {}; por classe funcional: {}; por distância: {}'.format(
+              p['criterios'].get('nome', 0), p['criterios'].get('classe', 0),
+              p['criterios'].get('distancia', 0)),
           f'- Sem arco no raio: {len(p["sem_arco_no_raio"])}'
           + (' (' + ', '.join(p['sem_arco_no_raio']) + ')' if p['sem_arco_no_raio'] else ''),
           f'- Sem arco no sentido (afasta/aproxima): {len(p["sem_arco_no_sentido"])}'

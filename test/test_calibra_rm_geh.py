@@ -58,6 +58,68 @@ class SentidoTest(unittest.TestCase):
         self.assertEqual(cal.escolhe_arcos_direcionais([], ext, CENTRO, 'afasta'), [])
 
 
+class ViaTest(unittest.TestCase):
+    # arco 1: service a 3 m (sem nome); arco 2: avenida a 25 m; arco 3: rua residencial a 10 m
+    CANDS = [(3.0, 'S', 1), (25.0, 'A', 2), (10.0, 'R', 3)]
+    INFO = {1: ('', 'service'), 2: ('avenida amazonas', 'primary'), 3: ('rua x', 'residential')}
+
+    def test_nome_vence_distancia(self):
+        f, crit = cal.prefere_via(self.CANDS, self.INFO, 'avenida amazonas')
+        self.assertEqual((crit, [c[2] for c in f]), ('nome', [2]))
+
+    def test_sem_nome_casando_vale_a_classe_mais_alta(self):
+        f, crit = cal.prefere_via(self.CANDS, self.INFO, 'avenida outra')
+        self.assertEqual((crit, [c[2] for c in f]), ('classe', [2]))
+
+    def test_sem_coluna_via_cai_em_classe_e_distancia(self):
+        f, crit = cal.prefere_via(self.CANDS, self.INFO, '')
+        self.assertEqual((crit, [c[2] for c in f]), ('classe', [2]))
+        # mesma classe: fica tudo e a distância decide
+        info = {1: ('', 'residential'), 2: ('', 'residential'), 3: ('', 'residential')}
+        f, crit = cal.prefere_via(self.CANDS, info, '')
+        self.assertEqual((crit, len(f)), ('distancia', 3))
+        self.assertEqual(cal.calibration.selecionar_no_posto(f), [0])
+
+    def test_link_abaixo_da_classe_base(self):
+        self.assertLess(cal.rank_classe('trunk_link'), cal.rank_classe('trunk'))
+        self.assertGreater(cal.rank_classe('trunk_link'), cal.rank_classe('primary'))
+
+    def test_posto_na_via_de_servico_vai_para_a_avenida(self):
+        # os três arcos andam no sentido 'afasta'; a via de serviço (mais perto) não vence
+        ext = {i: ((100.0, 0.0), (200.0, 0.0)) for i in (1, 2, 3)}
+        ids, crit, _ = cal.escolhe_arcos_posto(self.CANDS, ext, CENTRO, 'afasta',
+                                               info=self.INFO, via='avenida amazonas')
+        self.assertEqual((ids, crit), ([2], 'nome'))
+        ids, crit, _ = cal.escolhe_arcos_posto(self.CANDS, ext, CENTRO, 'afasta',
+                                               info=self.INFO, via='')
+        self.assertEqual((ids, crit), ([2], 'classe'))
+
+    def test_via_so_entre_arcos_no_sentido_certo(self):
+        # avenida (arco 2) só aproxima; o pedido é afasta -> o nome não ressuscita o arco errado
+        ext = {1: ((100.0, 0.0), (200.0, 0.0)), 2: ((200.0, 0.0), (100.0, 0.0)),
+               3: ((100.0, 0.0), (200.0, 0.0))}
+        ids, crit, _ = cal.escolhe_arcos_posto(self.CANDS, ext, CENTRO, 'afasta',
+                                               info=self.INFO, via='avenida amazonas')
+        self.assertEqual(ids, [3])  # sem nome casando: classe mais alta entre os que afastam
+        self.assertEqual(crit, 'classe')
+
+    def test_posto_de_soma_sem_sentido(self):
+        ids, crit, _ = cal.escolhe_arcos_posto(self.CANDS, None, CENTRO, None,
+                                               info=self.INFO, via='avenida amazonas')
+        self.assertEqual((ids, crit), ([2], 'nome'))
+
+    def test_le_contagens_via_opcional(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = os.path.join(d, 'c.csv')
+            with open(c, 'w', encoding='utf-8') as fh:
+                fh.write('posto,x,y,volume,sentido,via\nA,-43.9,-19.9,1,afasta,avenida amazonas\n')
+            self.assertEqual(cal.le_contagens(c)[0]['via'], 'avenida amazonas')
+            with open(c, 'w', encoding='utf-8') as fh:
+                fh.write('posto,x,y,volume\nA,-43.9,-19.9,1\n')
+            r = cal.le_contagens(c)[0]
+            self.assertEqual((r['via'], r['sentido']), ('', ''))
+
+
 class NumericoTest(unittest.TestCase):
     def test_fator_global_minimos_quadrados(self):
         # c = 2 m exato => k = 2

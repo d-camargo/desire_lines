@@ -18,7 +18,7 @@ Uso:
 
 Modo ``--contagens-auto`` (passo 17 da issue #12): a partir de
 ``volumes_horarios.csv`` + ``postos.csv`` ja gerados em ``--saida-dir`` (sem ``--zip``),
-escreve ``contagens_auto_h7.csv``, ``contagens_auto_h17.csv`` (``posto,x,y,volume,sentido``)
+escreve ``contagens_auto_h7.csv``, ``contagens_auto_h17.csv`` (``posto,x,y,volume,sentido,via``)
 e ``relatorio_contagens_auto.md``:
 
     python3 scripts/prepara_contagens_bhtrans.py --contagens-auto --saida-dir agregado/
@@ -327,6 +327,28 @@ def analise(saida, datas_dado, excluir):
     return linhas, pico_m, pico_t, saidas
 
 
+_ABREV_VIA = {"av": "avenida", "r": "rua", "rod": "rodovia", "pca": "praca", "pc": "praca",
+              "al": "alameda", "tv": "travessa", "est": "estrada", "trav": "travessa"}
+
+
+def normaliza_via(texto):
+    """Nome da via sem acento, minusculo, sem numero nem complemento.
+
+    ``"Av. Amazonas nº 7800"`` -> ``"avenida amazonas"``; o complemento depois da primeira
+    virgula (``", esquina com ..."``, ``", oposto ao nº ..."``) tambem cai. Abreviaturas
+    iniciais (Av., R., Rod., Pça., Al., Tv., Est.) viram a palavra inteira.
+    """
+    t = unicodedata.normalize("NFKD", str(texto or "").lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = t.split(",")[0]
+    t = re.split(r"\bn[o°º]?\.?\s*\d|\bn[°º]", t)[0]
+    t = re.sub(r"[.\-]", " ", t)
+    palavras = [w for w in t.split() if not w.isdigit()]
+    if palavras and palavras[0] in _ABREV_VIA:
+        palavras[0] = _ABREV_VIA[palavras[0]]
+    return " ".join(palavras)
+
+
 def sentido_centro(sentido):
     """'afasta' (Centro/Bairro), 'aproxima' (Bairro/Centro) ou None (par de bairros)."""
     n = norm_sentido(sentido)
@@ -404,7 +426,8 @@ def agrega_contagens_auto(volumes, postos, hora, excluir=(), min_dias=MIN_DIAS_A
         x, y = sum(lons) / len(lons), sum(lats) / len(lats)
         if len(ps) >= 2:
             rel["enderecos_dois_sentidos"] += 1
-            linhas.append((str(end), x, y, sum(medianas[p] for p in ps), ""))
+            linhas.append((str(end), x, y, sum(medianas[p] for p in ps), "",
+                           normaliza_via(postos[ps[0]].get("endereco"))))
             continue
         p = ps[0]
         s = sentido_centro(postos[p]["sentido"])
@@ -412,7 +435,7 @@ def agrega_contagens_auto(volumes, postos, hora, excluir=(), min_dias=MIN_DIAS_A
             rel["sentido_unico_excluido"].append((p, postos[p]["sentido"]))
             continue
         rel["enderecos_" + s] += 1
-        linhas.append((p, x, y, medianas[p], s))
+        linhas.append((p, x, y, medianas[p], s, normaliza_via(postos[p].get("endereco"))))
     return linhas, rel
 
 
@@ -433,9 +456,9 @@ def contagens_auto(saida, excluir):
         linhas, rel = agrega_contagens_auto(volumes, postos, h, excl)
         with open(saida / f"contagens_auto_h{h}.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow(["posto", "x", "y", "volume", "sentido"])
-            for p, x, y, v, s in linhas:
-                w.writerow([p, f"{x:.6f}", f"{y:.6f}", f"{v:g}", s])
+            w.writerow(["posto", "x", "y", "volume", "sentido", "via"])
+            for p, x, y, v, s, via in linhas:
+                w.writerow([p, f"{x:.6f}", f"{y:.6f}", f"{v:g}", s, via])
         r += [f"## Hora {h}h ({h:02d}:00-{h:02d}:59)", "",
               f"- Postos (id_endereco, sentido) com dado na hora: {rel['postos_com_dado']}",
               f"- Horas parciais descartadas (radar com menos faixas que o maximo): "
