@@ -334,6 +334,33 @@ VC_CLASSES = [
 ]
 
 
+def _renderer_por_regras(regras):
+    """QgsRuleBasedRenderer sem nenhuma Rule construida em Python.
+
+    No QGIS 3.34 `~Rule` nao e virtual: uma Rule criada em Python (wrapper
+    derivado do sip, maior que a base) e apagada pelo C++ com o tamanho da
+    base, corrompendo o heap. Por isso todas as regras nascem no C++
+    (construtor do renderer + clone()).
+
+    Args:
+        regras (list[tuple]): (simbolo, filtro, rotulo) na ordem de desenho.
+
+    Returns:
+        QgsRuleBasedRenderer: renderer com as regras sob a raiz.
+    """
+    renderer = QgsRuleBasedRenderer(regras[0][0].clone())
+    raiz = renderer.rootRule()
+    molde = raiz.children()[0].clone()
+    raiz.removeChildAt(0)
+    for simbolo, filtro, rotulo in regras:
+        regra = molde.clone()
+        regra.setSymbol(simbolo)
+        regra.setFilterExpression(filtro)
+        regra.setLabel(rotulo)
+        raiz.appendChild(regra)
+    return renderer
+
+
 def apply_vc_style(layer):
     """Aplica o estilo de simbologia baseado em regras (QgsRuleBasedRenderer).
 
@@ -345,8 +372,7 @@ def apply_vc_style(layer):
     if not layer or not layer.isValid():
         return
 
-    root_rule = QgsRuleBasedRenderer.Rule(None)
-
+    regras = []
     # Regras das classes A-F de v/c (D2, D4)
     for idx, (min_val, max_val, label, color_hex, width) in enumerate(VC_CLASSES):
         op = '<=' if idx == len(VC_CLASSES) - 1 else '<'
@@ -355,14 +381,9 @@ def apply_vc_style(layer):
             'color': color_hex,
             'width': str(width),
         })
-        rule = QgsRuleBasedRenderer.Rule(
-            symbol,
-            filterExp=filter_exp,
-            label=label,
-        )
-        root_rule.appendChild(rule)
+        regras.append((symbol, filter_exp, label))
 
-    renderer = QgsRuleBasedRenderer(root_rule)
+    renderer = _renderer_por_regras(regras)
     layer.setRenderer(renderer)
     layer.triggerRepaint()
 
@@ -748,20 +769,17 @@ def apply_delta_style(layer, rotulos=None):
             if dvol is not None and dvol != NULL:
                 m = max(m, abs(float(dvol)))
 
-    root = QgsRuleBasedRenderer.Rule(None)
-    root.appendChild(QgsRuleBasedRenderer.Rule(
-        _linha_simbolo('#1a9641', 1.2, True),
-        filterExp='"status" = \'so_proposto\'', label=_rot(rotulos, 'New link')))
-    root.appendChild(QgsRuleBasedRenderer.Rule(
-        _linha_simbolo('#969696', 1.2, True),
-        filterExp='"status" = \'so_base\'',
-        label=_rot(rotulos, 'Removed link')))
+    regras = [
+        (_linha_simbolo('#1a9641', 1.2, True),
+         '"status" = \'so_proposto\'', _rot(rotulos, 'New link')),
+        (_linha_simbolo('#969696', 1.2, True),
+         '"status" = \'so_base\'', _rot(rotulos, 'Removed link')),
+    ]
 
     ambos = '"status" = \'ambos\''
     if m == 0.0:
-        root.appendChild(QgsRuleBasedRenderer.Rule(
-            _linha_simbolo('#bdbdbd', 0.4),
-            filterExp=ambos, label=_rot(rotulos, 'No change')))
+        regras.append((_linha_simbolo('#bdbdbd', 0.4),
+                       ambos, _rot(rotulos, 'No change')))
     else:
         l1, l2 = _fmt_limite(-0.5 * m), _fmt_limite(-0.1 * m)
         l3, l4 = _fmt_limite(0.1 * m), _fmt_limite(0.5 * m)
@@ -779,11 +797,9 @@ def apply_delta_style(layer, rotulos=None):
              f'{l4} to {lmax}', '#b2182b', 2.0),
         ]
         for filtro, rotulo, cor, largura in classes:
-            root.appendChild(QgsRuleBasedRenderer.Rule(
-                _linha_simbolo(cor, largura),
-                filterExp=filtro, label=rotulo))
+            regras.append((_linha_simbolo(cor, largura), filtro, rotulo))
 
-    layer.setRenderer(QgsRuleBasedRenderer(root))
+    layer.setRenderer(_renderer_por_regras(regras))
     layer.triggerRepaint()
 
 

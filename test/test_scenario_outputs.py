@@ -2,6 +2,7 @@
 """Testes das camadas de cenário (outputs.py): registros, resumo, comparação e estilos."""
 
 import unittest
+from qgis.PyQt import sip
 from test.utilities import get_qgis_app
 
 # Inicializa ambiente QGIS
@@ -24,6 +25,7 @@ from desire_lines.traffic.outputs import (
     ler_resumo,
     comparacao_to_layer,
     apply_delta_style,
+    apply_vc_style,
     apply_los_change_style,
 )
 
@@ -104,6 +106,26 @@ class TestScenarioOutputs(unittest.TestCase):
         self.assertAlmostEqual(feats["(1, 'fw')"]['dvol'], 700.0)
         self.assertEqual(feats["(1, 'fw')"]['mudanca_los'], 'piorou')
         self.assertEqual(feats["(3, 'fw')"]['mudanca_los'], 'novo')
+
+    def _assert_regras_do_cpp(self, layer):
+        """Nenhuma Rule pode ser wrapper criado em Python (heap, QGIS 3.34)."""
+        raiz = layer.renderer().rootRule()
+        self.assertFalse(sip.ispycreated(raiz))
+        regras = raiz.children()
+        self.assertTrue(regras)
+        for r in regras:
+            self.assertFalse(sip.ispycreated(r))
+
+    def test_regras_nao_criadas_em_python(self):
+        _, layer = self._comparacao()
+        apply_delta_style(layer)
+        self._assert_regras_do_cpp(layer)
+        rb, gb = registros_da_camada(self.layer_base)
+        layer0 = comparacao_to_layer(comparar(rb, rb), gb, gb, self.crs, 'cmp0')
+        apply_delta_style(layer0)
+        self._assert_regras_do_cpp(layer0)
+        apply_vc_style(self.layer_base)
+        self._assert_regras_do_cpp(self.layer_base)
 
     def test_apply_delta_style_classes(self):
         _, layer = self._comparacao()
