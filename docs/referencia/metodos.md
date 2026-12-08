@@ -521,6 +521,27 @@ Para evitar ambiguidades metodológicas, destaca-se uma premissa fundamental do 
 
 * **O GEH mede aderência, não é teste estatístico formal**: O GEH é uma métrica heurística e empírica consagrada na engenharia de tráfego. Ele **não constitui um teste estatístico de hipóteses** (como qui-quadrado, ANOVA ou teste $t$ de Student) e não estabelece distribuições amostrais teóricas ou níveis de significância probabilística ($p$-valor).
 
+### 7.7 Aplicação urbana: RMBH
+
+Calibração GEH da alocação de autos da RMBH nas horas-pico das 7h e das 17h, medida em 2026-12-08 por `scripts/calibra_rm_geh.py` (2 CPUs, 7,8 GiB RAM; Python 3.12.3, QGIS 3.34.4, GISBR 1.4.1, SciPy 1.17.1). **É um exercício de aplicação, não uma calibração bem-sucedida: os critérios do DNIT não são atendidos (tabela abaixo).**
+
+* **Contagens**: radares da BHTrans, **abril/2023** (dados abertos da PBH; 88 postos por endereço e sentido). Volume = mediana de `volume_auto` na hora (07:00-07:59 e 17:00-17:59) em terças, quartas e quintas, sem 2023-04-06 (Quinta Santa) e sem horas com menos faixas vistas que o máximo do posto (radar parcial: 5 horas descartadas às 7h e 2 às 17h); mínimo de 4 dias válidos (nenhum posto saiu por isso). Endereços com os dois sentidos medidos têm os dois somados (9); com um só sentido, só `Centro/Bairro` (`afasta`, 25) ou `Bairro/Centro` (`aproxima`, 29) entram. **16 postos de sentido único entre bairros foram excluídos** (ex.: `Betânia/Barreiro`, `Savassi / Sta. Efigênia`); ficaram **63 contagens** por hora-pico.
+* **Casamento posto-arco**: raio de 50 m, sobre a rede antes da contração. Para `afasta`/`aproxima`, vale o arco de qualquer link do raio cuja extremidade final está mais longe/mais perto da Praça Sete (-43,9386; -19,9191) que a inicial, o mais próximo do posto. Resultado: **63 de 63 postos casados em ambas as horas**, 0 sem arco no raio, 0 sem arco no sentido. Nos 9 postos de soma, só 1 arco foi selecionado (nenhum com 2 ou mais), isto é, o modelado desses postos não soma dois sentidos. O mesmo arco serve a mais de um posto (62 arcos distintos nos 63 postos). Em **10 postos o modelado é zero** nas duas horas.
+* **Demanda**: OD 2019 por telefonia (ARMBH; todos os modos, pessoas, 393 UEs) multiplicada pela fração auto por UE e hora da OD 2012. 55.347 pares e 168.817 veíc/h às 7h; 55.031 pares e 142.428 veíc/h às 17h; toda a demanda foi alocável.
+* **Malha**: OSM via GISBR, bbox declarado da RMBH `(-44,50; -20,35; -43,45; -19,20)`, cache baixado em 2026-12-08 (mesmo do benchmark da seção 5): 149.555 ways, 251.258 arcos após a consolidação, 457.579 arcos dirigidos; com conectores das 393 UEs (786 arcos; nenhuma UE sem conector; classes proibidas `motorway`, `trunk` e seus `_link`), 458.993 arcos; contração para 426.279, protegendo os arcos dos postos. Capacidades pela tabela padrão por classe (89% dos arcos sem `lanes`).
+* **Motor**: BFW com o AoN do SciPy (`AON_MOTOR = 'scipy'`); 1ª iteração 15,4 s e iterações seguintes ~15,2 s às 7h (15,0 s e 15,8 s às 17h). `--max-iter 30`, gap-alvo 1e-3.
+
+| Hora | Situação | Postos | % GEH<5 | % GEH<10 | %RMSE | k | Iterações; gap final |
+|---|---|---:|---:|---:|---:|---:|---|
+| 7h | antes (fator 1) | 63 | 6,3% | 17,5% | 80,7% | | 30; 2,0e-3 |
+| 7h | depois (matriz × k, realocada) | 63 | 6,3% | 14,3% | 80,9% | 0,9437 | 28; 8,8e-4 |
+| 17h | antes (fator 1) | 63 | 11,1% | 19,0% | 82,7% | | 12; 8,2e-4 |
+| 17h | depois (matriz × k, realocada) | 63 | 9,5% | 20,6% | 81,6% | 1,1085 | 26; 7,6e-4 |
+
+O fator global k é o de mínimos quadrados, Σ(m·c)/Σ(m²). Escalar a matriz e realocar **não melhora** a aderência: o erro não é de escala global, mas de distribuição espacial dos fluxos (o %RMSE fica em ~81-83%).
+
+**Limitações**: defasagem entre a OD (2019) e as contagens (2023), e conversão de pessoas em veículos absorvida em k; fração auto de 2012 aplicada a 2019; a OD só tem adultos e viagens acima de 500 m; tráfego de passagem externo à RMBH e carga (veículos pesados) não são modelados; carona fora do numerador; capacidades pela tabela padrão; o recorte é um retângulo, não o polígono da RM; os 10 postos com modelado zero e os 9 postos de soma com um só arco não foram investigados.
+
 ---
 
 ## 8. Comparação de cenários

@@ -521,6 +521,27 @@ To prevent methodological ambiguity, one key scope principle is emphasized:
 
 * **GEH measures goodness-of-fit, not a formal statistical test**: GEH is a heuristic and empirical metric standard in traffic engineering. It **does not constitute a formal statistical hypothesis test** (such as Chi-squared, ANOVA, or Student's $t$-test) and does not assume theoretical sampling distributions or probabilistic significance levels ($p$-value).
 
+### 7.7 Urban application: RMBH
+
+GEH calibration of the RMBH auto assignment for the 7 a.m. and 5 p.m. peak hours, measured on 2026-12-08 by `scripts/calibra_rm_geh.py` (2 CPUs, 7.8 GiB RAM; Python 3.12.3, QGIS 3.34.4, GISBR 1.4.1, SciPy 1.17.1). **This is an application exercise, not a successful calibration: the DNIT criteria are not met (table below).**
+
+* **Counts**: BHTrans radars, **April 2023** (PBH open data; 88 stations by address and direction). Volume = median of `volume_auto` in the hour (07:00-07:59 and 17:00-17:59) on Tuesdays, Wednesdays and Thursdays, excluding 2023-04-06 (Holy Thursday) and hours with fewer lanes seen than the station maximum (partial radar: 5 hours dropped at 7 a.m. and 2 at 5 p.m.); at least 4 valid days (no station dropped for that). Addresses with both directions measured have both summed (9); with a single direction, only `Centro/Bairro` (`afasta`, 25) or `Bairro/Centro` (`aproxima`, 29) are kept. **16 single-direction stations between neighborhoods were excluded** (e.g. `Betânia/Barreiro`, `Savassi / Sta. Efigênia`); **63 counts** remain per peak hour.
+* **Station-to-arc matching**: 50 m radius, on the network before contraction. For `afasta`/`aproxima`, the arc of any link within the radius whose end is farther from / closer to Praça Sete (-43.9386; -19.9191) than its start is used, the one closest to the station. Result: **63 of 63 stations matched in both hours**, 0 without an arc in the radius, 0 without an arc in the direction. For the 9 summed stations only 1 arc was selected (none with 2 or more), i.e. their modeled value does not add two directions. The same arc serves more than one station (62 distinct arcs for 63 stations). **10 stations have a modeled value of zero** in both hours.
+* **Demand**: 2019 mobile-phone OD (ARMBH; all modes, persons, 393 UEs) times the auto share by UE and hour from the 2012 OD. 55,347 pairs and 168,817 veh/h at 7 a.m.; 55,031 pairs and 142,428 veh/h at 5 p.m.; all demand was assignable.
+* **Network**: OSM via GISBR, declared RMBH bbox `(-44.50, -20.35, -43.45, -19.20)`, cache downloaded on 2026-12-08 (same as the section 5 benchmark): 149,555 ways, 251,258 arcs after consolidation, 457,579 directed arcs; with connectors for the 393 UEs (786 arcs; no UE without a connector; forbidden classes `motorway`, `trunk` and their `_link`), 458,993 arcs; contraction to 426,279, protecting the stations' arcs. Capacities from the default table by class (89% of arcs without `lanes`).
+* **Engine**: BFW with the SciPy AoN (`AON_MOTOR = 'scipy'`); 1st iteration 15.4 s and later iterations ~15.2 s at 7 a.m. (15.0 s and 15.8 s at 5 p.m.). `--max-iter 30`, target gap 1e-3.
+
+| Hour | Situation | Stations | % GEH<5 | % GEH<10 | %RMSE | k | Iterations; final gap |
+|---|---|---:|---:|---:|---:|---:|---|
+| 7 a.m. | before (factor 1) | 63 | 6.3% | 17.5% | 80.7% | | 30; 2.0e-3 |
+| 7 a.m. | after (matrix × k, reassigned) | 63 | 6.3% | 14.3% | 80.9% | 0.9437 | 28; 8.8e-4 |
+| 5 p.m. | before (factor 1) | 63 | 11.1% | 19.0% | 82.7% | | 12; 8.2e-4 |
+| 5 p.m. | after (matrix × k, reassigned) | 63 | 9.5% | 20.6% | 81.6% | 1.1085 | 26; 7.6e-4 |
+
+The global factor k is the least-squares one, Σ(m·c)/Σ(m²). Scaling the matrix and reassigning does **not improve** the fit: the error is not a global scale but the spatial distribution of flows (%RMSE stays at ~81-83%).
+
+**Limitations**: lag between the OD (2019) and the counts (2023), and the persons-to-vehicles conversion absorbed in k; 2012 auto share applied to 2019; the OD covers only adults and trips over 500 m; through traffic from outside the RMBH and freight (heavy vehicles) are not modeled; carpooling is left out of the numerator; default capacity table; the extent is a rectangle, not the RM polygon; the 10 stations with zero modeled value and the 9 summed stations with a single arc were not investigated.
+
 ---
 
 ## 8. Scenario comparison
