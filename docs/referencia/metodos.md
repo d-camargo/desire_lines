@@ -297,6 +297,53 @@ Na passagem **"depois do grafo"**, 1 Dijkstra completo cai para metade do tempo 
 
 **Escopo da contração.** O painel contrai só onde o resultado passa por `assignment.assign`/`multiclass.assign_multiclasse` e depois vira saída por arco: a **alocação** (classe única e multiclasse; AoN, MSA, FW, CFW e BFW) e o **modelo gravitacional** (a alocação e o laço de realimentação). **SUE**, **ODME**, **calibração**, **select link** e **skims** usam o grafo por índice de arco e rodam na malha original, sem contração (o SUE com aviso no log). O checkbox *Contrair nós de grau 2* (ligado por padrão) controla a contração, e o resumo `<tabela>_resumo` registra `arcos_antes` e `arcos_depois`.
 
+### Desempenho na RMBH sobre malha OSM real (benchmark)
+
+Medido por `scripts/bench_rm_osm.py` com QGIS headless e GISBR (download Overpass, consolidação e camada reais), seguido de `build_network`, `anchor_centroids`, contração, `build_graph` e BFW com o padrão do painel.
+
+* **Data da medição**: 2026-12-08.
+* **Máquina e versões**: AMD EPYC 9354P 32-Core Processor (VM, 2 CPUs, 7,8 GiB RAM); Python 3.12.3, QGIS 3.34.4-Prizren, GISBR 1.4.1.
+* **Recorte**: bbox declarado da RMBH `(-44,50; -20,35; -43,45; -19,20)` em EPSG:4674. O polígono da RM via GISBR falhou em modo headless (`Erro ao obter camada para recorte tipo='rm', id='04501': No module named 'processing'`); por isso não há filtro por polígono, e os números valem para esse retângulo (que inclui áreas fora dos municípios da RM).
+* **Overpass**: consulta única com **1.237.355 nós** OSM e **149.555 ways**; consolidação com raio de 20 m.
+* **Zonas e demanda (sintéticas, declaradas)**: **200 zonas** em grade 13×16 (1 sem conector a até 5.000 m de via elegível); demanda gravitacional 1/max(d; 1 km)², massas iguais, total declarado de **150.000 veíc/h** (148.994 alocáveis) em **39.402 pares OD**. Classes proibidas para conectores: `motorway`, `trunk`, `motorway_link`, `trunk_link`.
+
+| Etapa | Tempo (s) | Pico RSS (MiB) | Pico `tracemalloc` (MiB) | Observação |
+|---|---:|---:|---:|---|
+| download sem cache | 367,7 | 2.618 | n/m | 3 tentativas falhas (servidor Overpass), espera total de 210 s; sem as esperas, 157,7 s |
+| download com cache | 40,9 | 2.643 | 1.894 | rede não tocada (origem `cache`); `tracemalloc` em passe separado |
+| leitura da camada | 0,5 | 3.040 | n/m | 251.258 feições |
+| `build_network` | 135,1 | 3.356 | 787 | 457.579 arcos dirigidos |
+| `anchor_centroids` | 7,6 | 3.570 | 241 | 457.895 arcos reais + 398 conectores |
+| contração | 6,7 | 3.545 | 389 | 458.293 → 425.558 arcos (18.230 nós removidos) |
+| `build_graph` | 0,8 | 3.545 | 62 | 425.558 arcos, 162.823 nós |
+| BFW (orçamento de tempo esgotado) | 1.014,8 | 3.545 | 101 | **8 iterações**; ~126,8 s/iter; gap final não registrado |
+
+Os tempos de etapa são medidos sem `tracemalloc`; o pico `tracemalloc` vem de passe separado (no BFW, sobre 3 iterações). O pico RSS do processo (VmHWM, **3.545 MiB**) inclui a camada QGIS e objetos de etapas anteriores ainda vivos; não houve OOM na máquina de 7 GiB.
+
+**Consolidação.** Nós: **215.988 → 180.697**; arcos: **289.050 → 251.258**. **Contração**: **458.293 → 425.558 arcos (−7,1%)**.
+
+**BFW com o padrão do painel (500 iterações, gap 1e-4) não cabe em 60 min nesta máquina.** Foram **8 iterações em 1.014,8 s**, ou **126,8 s/iter** (constante entre 122,3 e 135,1 s). O script interrompeu no orçamento de 900 s, checado ao fim de cada iteração (daí os 1.014,8 s), e o gap da última iteração não foi registrado na interrupção. A extrapolação linear de 500 iterações, **~17,6 h**, **não foi medida**.
+
+**Overpass.** `overpass-api.de` respondeu "at capacity"; `overpass.kumi.systems` e `overpass.private.coffee` responderam, de forma intermitente, com `runtime error` e **HTTP 200**. O GISBR 1.4.1 não troca para o mirror seguinte quando o erro vem com HTTP 200; por isso o script repete a chamada (até 6 vezes, espera de 30 s × 2ⁿ, máx. 300 s). Na RMBH foram 3 tentativas falhas e sucesso na 4ª.
+
+**Atributos OSM.** Dos 251.258 arcos consolidados, **223.569 (89%)** não têm `lanes` e **231.056 (92%)** não têm `maxspeed`; quase tudo cai na tabela por classe (proveniência `padrao`).
+
+**Recorte de Belo Horizonte (execução parcial).** Medido em execução anterior do mesmo script (`--recorte bh --zonas 50`), antes de corrigir um `UnboundLocalError` no fim do BFW interrompido; por isso só há log, sem o bloco BFW no JSON.
+
+| Item | Valor |
+|---|---|
+| bbox | `(-44,06; -20,06; -43,85; -19,77)` |
+| download sem cache | 819,2 s com 5 tentativas falhas (espera total de 750 s); consulta bem-sucedida: 59,6 s |
+| download com cache | 18,0 s (`tracemalloc` 514 MiB) |
+| consolidação | nós 77.313 → 60.977; arcos 106.772 → 89.259 |
+| `build_network` | 91,9 s; 155.395 arcos (`tracemalloc` 257 MiB) |
+| `anchor_centroids` | 9,5 s; 50 zonas, 0 sem conector, 100 conectores (`tracemalloc` 73 MiB) |
+| contração | 2,8 s; 155.562 → 144.995 arcos (6.384 nós removidos; `tracemalloc` 126 MiB) |
+| `build_graph` | 0,9 s; 54.677 nós (`tracemalloc` 20 MiB) |
+| BFW (orçamento de 60 s) | 4 iterações em 69,9 s (~17,5 s/iter, do log) |
+
+**Comparação com a grade sintética.** Na grade sintética com cadeias de grau 2 a contração remove ~80% dos arcos; na malha real da RMBH ela rende pouco (**−7,1%**), porque a consolidação já quebra a rede nas interseções e há heterogeneidade de atributos entre os trechos. Os gargalos antes do equilíbrio são `build_network` (**135,1 s**) e, sobretudo, o BFW (**~127 s por iteração**), que decide a viabilidade do padrão de 500 iterações nesta escala.
+
 ---
 
 ## 6. Validação com Sioux Falls

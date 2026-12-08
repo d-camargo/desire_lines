@@ -297,6 +297,53 @@ In the **"after graph"** pass, 1 full Dijkstra takes half the time (**0.55 s →
 
 **Scope of contraction.** The panel contracts only where the result goes through `assignment.assign`/`multiclass.assign_multiclasse` and then becomes a per-arc output: **Assignment** (single and multiclass; AoN, MSA, FW, CFW and BFW) and the **gravity model** (the allocation and the feedback loop). **SUE**, **ODME**, **calibration**, **select link** and **skims** use the graph by arc index and run on the original network, without contraction (SUE with a log warning). The *Contract degree-2 nodes* checkbox (on by default) controls it, and the `<table>_resumo` summary records `arcos_antes` and `arcos_depois`.
 
+### Performance on the real OSM network of the Belo Horizonte metropolitan region (benchmark)
+
+Measured by `scripts/bench_rm_osm.py` with headless QGIS and GISBR (real Overpass download, consolidation and layer), followed by `build_network`, `anchor_centroids`, contraction, `build_graph` and BFW with the panel defaults.
+
+* **Measurement date**: 2026-12-08.
+* **Machine and versions**: AMD EPYC 9354P 32-Core Processor (VM, 2 CPUs, 7.8 GiB RAM); Python 3.12.3, QGIS 3.34.4-Prizren, GISBR 1.4.1.
+* **Clip**: declared RMBH bbox `(-44.50, -20.35, -43.45, -19.20)` in EPSG:4674. The metropolitan-region polygon via GISBR failed in headless mode (`Erro ao obter camada para recorte tipo='rm', id='04501': No module named 'processing'`); there is therefore no polygon filter, and the numbers hold for this rectangle (which includes areas outside the region's municipalities).
+* **Overpass**: single query returning **1,237,355 OSM nodes** and **149,555 ways**; consolidation with a 20 m radius.
+* **Zones and demand (synthetic, declared)**: **200 zones** on a 13×16 grid (1 without a connector within 5,000 m of an eligible road); gravity demand 1/max(d, 1 km)², equal masses, declared total of **150,000 veh/h** (148,994 allocatable) over **39,402 OD pairs**. Classes forbidden for connectors: `motorway`, `trunk`, `motorway_link`, `trunk_link`.
+
+| Stage | Time (s) | Peak RSS (MiB) | Peak `tracemalloc` (MiB) | Note |
+|---|---:|---:|---:|---|
+| download without cache | 367.7 | 2,618 | n/m | 3 failed attempts (Overpass server), total wait of 210 s; 157.7 s without the waits |
+| download with cache | 40.9 | 2,643 | 1,894 | network not touched (origin `cache`); `tracemalloc` in a separate pass |
+| layer read | 0.5 | 3,040 | n/m | 251,258 features |
+| `build_network` | 135.1 | 3,356 | 787 | 457,579 directed arcs |
+| `anchor_centroids` | 7.6 | 3,570 | 241 | 457,895 real arcs + 398 connectors |
+| contraction | 6.7 | 3,545 | 389 | 458,293 → 425,558 arcs (18,230 nodes removed) |
+| `build_graph` | 0.8 | 3,545 | 62 | 425,558 arcs, 162,823 nodes |
+| BFW (time budget exhausted) | 1,014.8 | 3,545 | 101 | **8 iterations**; ~126.8 s/iter; final gap not recorded |
+
+Stage times are measured without `tracemalloc`; the `tracemalloc` peak comes from a separate pass (for BFW, over 3 iterations). The process peak RSS (VmHWM, **3,545 MiB**) includes the QGIS layer and objects from earlier stages still alive; there was no OOM on the 7 GiB machine.
+
+**Consolidation.** Nodes: **215,988 → 180,697**; arcs: **289,050 → 251,258**. **Contraction**: **458,293 → 425,558 arcs (−7.1%)**.
+
+**BFW with the panel defaults (500 iterations, gap 1e-4) does not fit in 60 min on this machine.** It ran **8 iterations in 1,014.8 s**, or **126.8 s/iter** (steady between 122.3 and 135.1 s). The script stopped at the 900 s budget, checked at the end of each iteration (hence 1,014.8 s), and the gap of the last iteration was not recorded at the interruption. The linear extrapolation of 500 iterations, **~17.6 h**, was **not measured**.
+
+**Overpass.** `overpass-api.de` answered "at capacity"; `overpass.kumi.systems` and `overpass.private.coffee` intermittently answered with a `runtime error` and **HTTP 200**. GISBR 1.4.1 does not switch to the next mirror when the error comes with HTTP 200; the script therefore repeats the call (up to 6 times, wait of 30 s × 2ⁿ, max. 300 s). For the RMBH there were 3 failed attempts and success on the 4th.
+
+**OSM attributes.** Of the 251,258 consolidated arcs, **223,569 (89%)** have no `lanes` and **231,056 (92%)** have no `maxspeed`; almost everything falls back to the per-class table (provenance `padrao`).
+
+**Belo Horizonte clip (partial run).** Measured in an earlier run of the same script (`--recorte bh --zonas 50`), before fixing an `UnboundLocalError` at the end of the interrupted BFW; only the log exists, with no BFW block in the JSON.
+
+| Item | Value |
+|---|---|
+| bbox | `(-44.06, -20.06, -43.85, -19.77)` |
+| download without cache | 819.2 s with 5 failed attempts (total wait of 750 s); successful query: 59.6 s |
+| download with cache | 18.0 s (`tracemalloc` 514 MiB) |
+| consolidation | nodes 77,313 → 60,977; arcs 106,772 → 89,259 |
+| `build_network` | 91.9 s; 155,395 arcs (`tracemalloc` 257 MiB) |
+| `anchor_centroids` | 9.5 s; 50 zones, 0 without a connector, 100 connectors (`tracemalloc` 73 MiB) |
+| contraction | 2.8 s; 155,562 → 144,995 arcs (6,384 nodes removed; `tracemalloc` 126 MiB) |
+| `build_graph` | 0.9 s; 54,677 nodes (`tracemalloc` 20 MiB) |
+| BFW (60 s budget) | 4 iterations in 69.9 s (~17.5 s/iter, from the log) |
+
+**Comparison with the synthetic grid.** On the synthetic grid with degree-2 chains, contraction removes ~80% of the arcs; on the real RMBH network it yields little (**−7.1%**), because consolidation already breaks the network at intersections and attributes are heterogeneous across segments. The bottlenecks before equilibrium are `build_network` (**135.1 s**) and, above all, BFW (**~127 s per iteration**), which decides whether the 500-iteration default is viable at this scale.
+
 ---
 
 ## 6. Validation on Sioux Falls
