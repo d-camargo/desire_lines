@@ -13,6 +13,11 @@ import math
 
 from . import vdf
 from .sue import assign_sue
+from . import aon_csgraph
+
+# Motor da carga AoN: 'python' (heapq, padrão) ou 'scipy' (aon_csgraph, se
+# numpy/SciPy estiverem disponíveis; senão cai no Python puro). Protótipo.
+AON_MOTOR = 'python'
 
 
 def bpr_time(t0, v, c, alpha=0.15, beta=4.0):
@@ -83,6 +88,17 @@ def _bpr_coeffs(arcs, alpha=0.15, beta=4.0):
     return alphas, betas
 
 
+
+def _prepara_od(graph, od_pairs, zone_node):
+    """Com o motor SciPy, classifica os pares OD uma vez para todas as iterações.
+
+    O Dijkstra compilado deixa a classificação dos pares (Python puro) como o
+    maior custo de cada carga AoN; preparar antes do laço evita repeti-la.
+    """
+    if AON_MOTOR == 'scipy' and aon_csgraph.DISPONIVEL and od_pairs:
+        return aon_csgraph.ODPreparado(graph, od_pairs, zone_node)
+    return od_pairs
+
 def aon_load(graph, custos=None, od_pairs=None, zone_node=None):
     """Executa uma passada All-or-Nothing (AoN) sobre o grafo com os custos dados.
 
@@ -113,6 +129,10 @@ def aon_load(graph, custos=None, od_pairs=None, zone_node=None):
                 - `'unreachable'`: pares com nó de origem e destino na rede, mas sem rota.
                 - `'ignored'`: pares com fluxo <= 0, origem == destino ou sem nó na rede.
     """
+    if AON_MOTOR == 'scipy' and aon_csgraph.DISPONIVEL:
+        return aon_csgraph.aon_load(
+            graph, custos=custos, od_pairs=od_pairs, zone_node=zone_node)
+
     if custos is not None:
         graph.update_costs(custos)
 
@@ -322,6 +342,7 @@ def assign_msa(
     """
     if arcs is None:
         arcs = graph.arcs
+    od_pairs = _prepara_od(graph, od_pairs, zone_node)
 
     num_arcs = len(arcs)
     t0_costs = [float(arc.t0) for arc in arcs]
@@ -478,6 +499,7 @@ def assign_fw(
     """
     if arcs is None:
         arcs = graph.arcs
+    od_pairs = _prepara_od(graph, od_pairs, zone_node)
 
     num_arcs = len(arcs)
     t0_costs = [float(arc.t0) for arc in arcs]
@@ -649,6 +671,7 @@ def _assign_conjugado(
     """
     if arcs is None:
         arcs = graph.arcs
+    od_pairs = _prepara_od(graph, od_pairs, zone_node)
 
     num_arcs = len(arcs)
     t0_costs = [float(arc.t0) for arc in arcs]
