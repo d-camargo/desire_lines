@@ -208,12 +208,21 @@ Esses arcos recebem `escopo = 'rodoviario'` (exceto quando marcados como travess
 
 ### 4.2 Escopo Urbano Macroscópico
 
-Para redes urbanas (como malhas extraídas do OpenStreetMap ou cadastros municipais), o motor combina quatro mecanismos macroscópicos opcionais e composáveis:
+Para redes urbanas (como malhas extraídas do OpenStreetMap ou cadastros municipais), o motor combina mecanismos macroscópicos opcionais e composáveis, sobre a malha OSM baixada via GISBR ou sobre uma malha própria (camada existente ou GMNS):
 
-1. **Capacidade e velocidade livre por classe funcional urbana** ([seção 13](#13-capacidade-por-classe-funcional-urbana)): quando o arco possui `classe_funcional` reconhecida na hierarquia OSM (`motorway` a `service`, incluindo `*_link`), a capacidade padrão é calculada por $C_{\text{faixa}} \times \text{lanes}$ (em vez do HCM rodoviário) e o arco recebe `escopo = 'urbano'`. Valores da tabela entram sempre com proveniência `padrao` e cedem lugar a `capacidade`, `lanes` ou `vel_livre` informados na camada, no complemento ou pelo usuário.
+1. **Capacidade e velocidade livre por classe funcional urbana** ([seção 13](#13-capacidade-por-classe-funcional-urbana)): quando o arco possui `classe_funcional` reconhecida na hierarquia OSM (`motorway` a `service`, incluindo `*_link`), a capacidade padrão é calculada por $C_{\text{faixa}} \times \text{lanes}$ (em vez do HCM rodoviário) e o arco recebe `escopo = 'urbano'`. Valores da tabela entram com proveniência `padrao` e cedem lugar a `capacidade`, `lanes` ou `vel_livre` informados na camada, no complemento, pelo usuário ou pela **tabela de classes em CSV** (proveniência `usuario`).
 2. **Funções de atraso para redes urbanas e saturadas** ([seção 11](#11-funcoes-de-atraso-vdf)): além da BPR, cada arco pode usar a função **cônica** (Spiess, 1990) ou a função de **Akçelik** (1991, com atraso aditivo dependente do período de análise $T$).
 3. **Alocação estocástica — SUE logit de Dial** ([seção 1.5](#15-equilibrio-estocastico-do-usuario-sue-logit-de-dial)): distribui fluxos entre rotas eficientes concorrentes em malhas densas.
 4. **Conversões e controle de interseções** ([seção 12](#12-conversoes-e-intersecoes)): expansão seletiva de nós com proibições de conversão (`de_link` → `para_link` ou importação direta de `type=restriction` do OSM), penalidades fixas por tipo de controle (`semaforo`, `pare`, `rotatoria`, `preferencial`) e atraso dependente do fluxo opcional e macroscópico por aproximação (Akçelik), publicando volumes e atrasos por movimento em `<tabela>_movimentos`.
+
+Além desses quatro mecanismos, a escala urbana e metropolitana apoia-se em quatro recursos de malha e de montagem do grafo:
+
+* **Malha OSM via GISBR** (decisão D17): o painel baixa a malha viária do OpenStreetMap (Overpass) por limite — Região Metropolitana, micro, meso, UF ou extensão dos centroides — e a grava em `malha_osm_<recorte>`. A malha OSM é **exclusiva**: não se soma à SNV/DER, que o OSM já cobre. As interseções complexas (por exemplo, duas pistas de uma avenida cruzando outra) são **consolidadas em um nó** dentro de 20 m, e o relatório informa nós e arcos antes e depois. `lanes` e `maxspeed` vêm das tags do OSM (proveniência `oficial`); quando ausentes, vale o padrão da classe (`padrao`), e a contagem de vias sem esses atributos aparece na mensagem final.
+* **Conectores urbanos** (decisão D19): o controle *Conectores por zona* liga cada centroide a até *k* pontos distintos da malha, com a demanda **dividida igualmente** entre eles; *Classes proibidas para conector* impede que o centroide ancore em, por exemplo, uma via expressa (recomendado para redes urbanas: `motorway,trunk,motorway_link,trunk_link`). **A ODME exige 1 conector por zona**: com *k* > 1 o painel avisa e não executa.
+* **Contração de nós de grau 2** (decisão D18): cadeias de nós intermediários são fundidas num único arco antes da alocação e os fluxos são devolvidos aos arcos originais. A contração é **exata por construção**: só funde arcos de mesma capacidade, com BPR ou cônica de mesmos parâmetros; a função de **Akçelik nunca é contraída**. Vale **só para a alocação** (AoN, MSA, FW, CFW e BFW, classe única e multiclasse) e para o modelo gravitacional. **SUE, ODME, calibração, *select link* e skims rodam na malha original** (o SUE, com aviso no log).
+* **GMNS** (decisão D20): importação e exportação do formato `node.csv`/`link.csv` (e `movement.csv`). A capacidade GMNS é em veíc/h **por faixa**; os parâmetros importados entram com proveniência `usuario`.
+
+Os tempos de execução em rede metropolitana estão na [seção 5](#5-envelope-de-desempenho-decisao-d4), e a calibração GEH contra contagens urbanas, na [seção 7](#7-calibracao-da-macrossimulacao-pelo-geh); ver §5 e §7 para o estado atual de cada uma.
 
 ### 4.3 Travessias Urbanas em Malhas Rodoviárias (Decisão D11)
 
@@ -782,17 +791,26 @@ $$C = C_{\text{faixa}}(\text{classe}) \times \text{lanes}$$
 
 | `classe_funcional` (OSM `highway`) | Faixas padrão / sentido (`lanes`) | Velocidade livre padrão (`vel_livre`, km/h) | Capacidade padrão / faixa (veíc/h/faixa) | Capacidade padrão resultante (veíc/h/sentido) |
 |---|---:|---:|---:|---:|
-| `motorway` | 2 | 90 | 2 000 | 4 000 |
+| `motorway` | 2 | 80 | 2 000 | 4 000 |
 | `trunk` | 2 | 80 | 1 800 | 3 600 |
 | `primary` | 2 | 60 | 900 | 1 800 |
-| `secondary` | 1 | 50 | 800 | 800 |
+| `secondary` | 1 | 60 | 800 | 800 |
 | `tertiary` | 1 | 40 | 700 | 700 |
 | `unclassified` | 1 | 40 | 600 | 600 |
 | `residential` | 1 | 30 | 500 | 500 |
-| `living_street` | 1 | 20 | 300 | 300 |
-| `service` | 1 | 20 | 400 | 400 |
+| `living_street` | 1 | 30 | 300 | 300 |
+| `service` | 1 | 30 | 400 | 400 |
 
-### Fonte e proveniência
+### Fonte de cada número
 
-* **Fonte**: valores padrão de **macromodelo urbano** mapeados para a hierarquia `highway` do OpenStreetMap (`PADRAO_POR_CLASSE` e `CAPACIDADE_POR_FAIXA_CLASSE` em [`traffic/params.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/params.py)), coerentes com ordens de grandeza típicas de planejamento de transportes (HCM 6ª Edição e Ortúzar & Willumsen: ~1 800–2 000 veíc/h/faixa em vias expressas sem semáforos, ~800–900 veíc/h/faixa em arteriais urbanas semaforizadas e 300–700 veíc/h/faixa em coletoras e vias locais).
-* **Natureza aproximada (Regra D7)**: esses valores **não** constituem norma oficial brasileira (DNIT/CET); entram sempre com proveniência **`padrao`** e devem ser sobrescritos por contagens, larguras/faixas reais ou capacidades locais sempre que disponíveis. Veja a cascata completa de resolução em [Parâmetros HCM e Regra de Proveniência](parametros-hcm.md).
+| Número | Fonte | Situação |
+|---|---|---|
+| `vel_livre` das classes urbanas | **CTB** (Lei nº 9.503/1997), **art. 61, § 1º, I**: via de trânsito rápido 80 km/h, arterial 60 km/h, coletora 40 km/h, local 30 km/h. O mapeamento das classes OSM para essas categorias é do plugin: `motorway` e `trunk` → trânsito rápido; `primary` e `secondary` → arterial; `tertiary` e `unclassified` → coletora; `residential`, `living_street` e `service` → local | Fonte nacional |
+| Faixas por sentido (`lanes`) | Padrão do plugin, para quando o OSM não traz `lanes` | Sem fonte publicada |
+| Capacidade por faixa (`cap_faixa`) | **Padrão de macromodelo adotado pelo plugin**; ordem de grandeza conferida com o `default_capacity_dict` do osm2gmns (de origem norte-americana) e com faixas típicas de planejamento (HCM 6ª Edição; Ortúzar & Willumsen) | **Sem fonte nacional publicada — pendência explícita** |
+
+### Proveniência e substituição pelo usuário
+
+* **Natureza aproximada (Regra D7)**: os valores de capacidade por faixa e de faixas **não** constituem norma oficial brasileira (DNIT/CET); entram com proveniência **`padrao`** e devem ser sobrescritos por contagens, larguras/faixas reais ou capacidades locais sempre que disponíveis. Veja a cascata completa de resolução em [Parâmetros HCM e Regra de Proveniência](parametros-hcm.md).
+* **Tabela de classes do usuário (CSV)**: o campo *Tabela de classes (CSV)* do painel aceita um arquivo com as colunas `classe,lanes,vel_livre,cap_faixa`, separado por vírgula ou ponto e vírgula; células vazias mantêm o padrão da classe e classe desconhecida ou valor inválido interrompe a leitura com o número da linha. O valor que vem do CSV tem proveniência **`usuario`**; o valor presente na feição (por exemplo, `maxspeed` do OSM) continua prevalecendo como `oficial`.
+* **Classe `_link`**: usa a linha da classe base.

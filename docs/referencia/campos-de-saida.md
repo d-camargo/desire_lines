@@ -416,3 +416,57 @@ Gerada pelo botão **Rodar modelo gravitacional** (*Run gravity model*) na aba *
 | `demanda` | Decimal (`Double`) | **a mesma da matriz de entrada** | Demanda distribuída do par. Não é convertida para hora de pico: se a entrada é `veíc/dia`, a saída é `veíc/dia`. |
 
 Por seguir o formato longo, a tabela pode ser selecionada diretamente nos combos de *Matriz OD* das demais abas do plugin.
+
+---
+
+## 12. Malha urbana OSM e malha GMNS (Aba 4)
+
+Camadas e arquivos do escopo urbano: a malha baixada do OSM (`malha_osm_*`), a malha e as regras importadas de uma pasta GMNS (`malha_gmns_*`, `regras_gmns_*`), as linhas novas do resumo da alocação e a pasta de exportação GMNS. Passo a passo no [guia](../guias/alocacao-rodovias.md#malha-urbana-osm-via-gisbr).
+
+### Camada `malha_osm_<recorte>`
+
+Gerada pelo botão **Baixar malha** com *Tipo de malha* = *Urbana OSM (Overpass)*. O sufixo é a UF (ou `centroides`) ou, nos recortes regionais, o tipo e o nome do recorte (ex.: `malha_osm_mg` ou `malha_osm_rm_<nome-do-recorte>`).
+
+* **Tipo de Geometria:** Linha (`LineString`), em CRS métrico (UTM da região ou SIRGAS 2000 / Brazil Albers), no GeoPackage compartilhado de saída.
+* **Módulos responsáveis:** `traffic/malha_osm.py` e `traffic/osm_urbano.py`.
+* **Valores ausentes:** `lanes`, `vel_livre` e `mao_unica` ficam `NULL` quando o OSM não traz o dado; a cascata de parâmetros usa então o padrão da classe (`src_* = 'padrao'`). Valor presente entra como `oficial`.
+
+| Campo | Tipo | Unidade | Descrição |
+|---|---|---|---|
+| `link_id` | Inteiro 64 bits (`Integer64`) | - | Identificador do trecho na malha. |
+| `osm_way_id` | Inteiro 64 bits (`Integer64`) | - | Identificador do *way* do OSM de origem. |
+| `fonte` | Texto (`String`) | - | Sempre `osm`. |
+| `name` | Texto (`String`) | - | Nome da via (tag `name`). |
+| `classe_funcional` | Texto (`String`) | - | Tag `highway` (`motorway` … `service`, com `*_link`). |
+| `lanes` | Inteiro (`Integer`) | faixas | Faixas **por sentido** (de `lanes:forward`/`lanes:backward`, ou `lanes` dividido em mão dupla). |
+| `vel_livre` | Decimal (`Real`) | km/h | De `maxspeed` (`mph` convertido); valor não numérico fica `NULL`. |
+| `mao_unica` | Inteiro (`Integer`) | 0/1 | 1 se o trecho é de mão única no sentido da geometria (geometria invertida quando o OSM manda `oneway=-1`). |
+
+A mensagem final do download e o log informam o recorte e a consolidação de interseções: nós e arcos **antes e depois**, os trechos **sem `lanes`** e **sem `maxspeed`**, e os tempos por fase.
+
+### Camada `malha_gmns_<pasta>` e tabela `regras_gmns_<pasta>`
+
+Gerados por **Importar GMNS…**; `<pasta>` é o nome da pasta GMNS (sem acentos nem espaços).
+
+* **`malha_gmns_<pasta>`**: Linha (`LineString`), em CRS métrico (reprojetada de EPSG:4326, mesma regra da malha OSM). Campos: `link_id` (inteiro 64 bits ou texto, conforme o arquivo), `name`, `classe_funcional` (somente se `facility_type`/`link_type_name` traz uma classe OSM em texto), `lanes` (por sentido), `vel_livre` (km/h, de `free_speed`), `capacidade` (veíc/h **por sentido**, de `capacity × lanes`), `tempo_livre`, `mao_unica` (0/1) e `fonte` (sempre `gmns`). A proveniência `usuario` depende da propriedade de camada `desire_lines/origem=gmns`, que fica no projeto QGIS e **não** no GeoPackage.
+* **`regras_gmns_<pasta>`** (só quando há `movement.csv`): tabela sem geometria com `de_link`, `para_link`, `proibido` (0/1) e `penalidade_s` (segundos; `NULL` quando proibido), no formato lido pelo campo de conversões da aba Alocação ([Métodos §12](metodos.md#12-conversoes-e-intersecoes)).
+
+### Linhas novas na tabela `<tabela>_resumo`
+
+A tabela de resumo da alocação (campos `chave`, `valor`, `texto`) ganhou duas linhas, gravadas quando a alocação é feita pelo painel:
+
+| `chave` | `valor` | Descrição |
+|---|---|---|
+| `arcos_antes` | Decimal | Arcos da malha de alocação antes da contração de nós de grau 2. |
+| `arcos_depois` | Decimal | Arcos depois da contração. Igual a `arcos_antes` quando a contração está desligada ou não se aplica (por exemplo, SUE). |
+
+### Pasta de exportação GMNS
+
+Gerada pela opção **Exportar GMNS** após a alocação: pasta `<nome do GeoPackage sem extensão>_gmns_<tabela>`, ao lado do GeoPackage de saída, com coordenadas em graus WGS84.
+
+| Arquivo | Conteúdo |
+|---|---|
+| `node.csv` | `node_id`, `x_coord`, `y_coord`, `ctrl_type`. |
+| `link.csv` | `link_id`, `name`, `from_node_id`, `to_node_id`, `directed`, `geometry` (WKT), `dir_flag`, `length`, `facility_type`, `link_type_name`, `free_speed`, `lanes`, `capacity` (veíc/h **por faixa**, convenção GMNS), `allowed_uses` e as colunas extras `escopo`, `t0` (min), `volume` e `vc`. |
+
+Cada arco real vira um link direcionado. A exportação **inclui os pedaços de link criados pelas âncoras de centroides** (ids com sufixo `_p<k>`; o sentido reverso leva `_bw` no fim), omite conectores e arcos de movimento e **não exporta regras de conversão** (não há `movement.csv` na exportação do painel).

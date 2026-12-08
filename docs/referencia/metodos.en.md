@@ -208,12 +208,21 @@ These arcs receive `escopo = 'rodoviario'` (except when flagged as an urban cros
 
 ### 4.2 Macroscopic Urban Scope
 
-For urban networks (such as OpenStreetMap extracts or municipal street layers), the engine combines four optional, composable macroscopic mechanisms:
+For urban networks (such as OpenStreetMap extracts or municipal street layers), the engine combines optional, composable macroscopic mechanisms, on the OSM network downloaded via GISBR or on your own network (an existing layer or GMNS):
 
-1. **Capacity and free-flow speed by urban functional class** ([section 13](#13-capacity-by-urban-functional-class)): when an arc carries a recognized `classe_funcional` from the OSM hierarchy (`motorway` through `service`, including `*_link`), default capacity is computed as $C_{\text{lane}} \times \text{lanes}$ (instead of highway HCM) and the arc receives `escopo = 'urbano'`. Table values are always tagged with `padrao` provenance and give way to `capacidade`, `lanes`, or `vel_livre` supplied in the layer, complementary layer, or UI.
+1. **Capacity and free-flow speed by urban functional class** ([section 13](#13-capacity-by-urban-functional-class)): when an arc carries a recognized `classe_funcional` from the OSM hierarchy (`motorway` through `service`, including `*_link`), default capacity is computed as $C_{\text{lane}} \times \text{lanes}$ (instead of highway HCM) and the arc receives `escopo = 'urbano'`. Table values are tagged with `padrao` provenance and give way to `capacidade`, `lanes`, or `vel_livre` supplied in the layer, complementary layer, UI, or the **class table CSV** (`usuario` provenance).
 2. **Delay functions suited to urban and saturated networks** ([section 11](#11-delay-functions-vdf)): in addition to BPR, each arc can use the **conical** function (Spiess, 1990) or **Akçelik's** function (1991, with additive queuing delay dependent on the analysis period $T$).
 3. **Stochastic assignment — Dial logit SUE** ([section 1.5](#15-stochastic-user-equilibrium-sue-dial-logit)): spreads flow across competing efficient paths in dense street grids.
 4. **Turns and intersection control** ([section 12](#12-turns-and-intersections)): selective node expansion supporting turn prohibitions (`de_link` → `para_link` or direct import of OSM `type=restriction` files), fixed movement penalties by control type (`semaforo`, `pare`, `rotatoria`, `preferencial`), and optional macroscopic flow-dependent approach delay (Akçelik), writing per-movement volumes and delays to `<tabela>_movimentos`.
+
+Besides these four mechanisms, urban and metropolitan scale rests on four network and graph-assembly features:
+
+* **OSM network via GISBR** (decision D17): the panel downloads the OpenStreetMap (Overpass) street network by boundary — metropolitan area, micro-region, meso-region, state or centroid extent — and writes it to `malha_osm_<area>`. The OSM network is **exclusive**: it is not added to SNV/DER, which OSM already covers. Complex intersections (for example, the two carriageways of an avenue crossing another road) are **consolidated into one node** within 20 m, and the report gives nodes and arcs before and after. `lanes` and `maxspeed` come from the OSM tags (`oficial` provenance); when absent, the class default applies (`padrao`), and the count of roads without those attributes appears in the final message.
+* **Urban connectors** (decision D19): the *Connectors per zone* control links each centroid to up to *k* distinct points of the network, with demand **split equally** among them; *Classes forbidden for connector* keeps a centroid from anchoring on, for instance, an expressway (recommended for urban networks: `motorway,trunk,motorway_link,trunk_link`). **ODME requires 1 connector per zone**: with *k* > 1 the panel warns and does not run.
+* **Degree-2 node contraction** (decision D18): chains of intermediate nodes are merged into a single arc before assignment and flows are returned to the original arcs. The contraction is **exact by construction**: it only merges arcs with the same capacity, using BPR or conical with the same parameters; the **Akçelik** function is **never contracted**. It applies **to the assignment only** (AoN, MSA, FW, CFW and BFW, single-class and multiclass) and to the gravity model. **SUE, ODME, calibration, select link and skims run on the original network** (SUE with a log warning).
+* **GMNS** (decision D20): import and export of the `node.csv`/`link.csv` format (and `movement.csv`). GMNS capacity is in veh/h **per lane**; imported parameters carry `usuario` provenance.
+
+Run times on a metropolitan network are in [section 5](#5-performance-envelope-decision-d4), and the GEH calibration against urban counts is in [section 7](#7-geh-macro-simulation-calibration); see §5 and §7 for the current status of each.
 
 ### 4.3 Urban Crossings on Highway Networks (Decision D11)
 
@@ -782,17 +791,26 @@ $$C = C_{\text{lane}}(\text{class}) \times \text{lanes}$$
 
 | `classe_funcional` (OSM `highway`) | Default lanes / dir (`lanes`) | Default free-flow speed (`vel_livre`, km/h) | Default capacity / lane (veh/h/lane) | Resulting default capacity (veh/h/dir) |
 |---|---:|---:|---:|---:|
-| `motorway` | 2 | 90 | 2,000 | 4,000 |
+| `motorway` | 2 | 80 | 2,000 | 4,000 |
 | `trunk` | 2 | 80 | 1,800 | 3,600 |
 | `primary` | 2 | 60 | 900 | 1,800 |
-| `secondary` | 1 | 50 | 800 | 800 |
+| `secondary` | 1 | 60 | 800 | 800 |
 | `tertiary` | 1 | 40 | 700 | 700 |
 | `unclassified` | 1 | 40 | 600 | 600 |
 | `residential` | 1 | 30 | 500 | 500 |
-| `living_street` | 1 | 20 | 300 | 300 |
-| `service` | 1 | 20 | 400 | 400 |
+| `living_street` | 1 | 30 | 300 | 300 |
+| `service` | 1 | 30 | 400 | 400 |
 
-### Source and provenance
+### Source of each number
 
-* **Source**: **urban macro-model default values** mapped to the OpenStreetMap `highway` hierarchy (`PADRAO_POR_CLASSE` and `CAPACIDADE_POR_FAIXA_CLASSE` in [`traffic/params.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/params.py)), consistent with typical transport-planning ranges (HCM 6th Edition and Ortúzar & Willumsen: ~1,800–2,000 veh/h/lane on uninterrupted expressways, ~800–900 veh/h/lane on signalized urban arterials, and 300–700 veh/h/lane on collectors and local streets).
-* **Approximate nature (Rule D7)**: these values are **not** an official national standard (DNIT/CET); they always carry **`padrao`** provenance and should be overridden by local counts, actual lane counts, or measured capacities whenever available. See the full resolution cascade in [HCM Parameters and the Provenance Rule](parametros-hcm.en.md).
+| Number | Source | Status |
+|---|---|---|
+| `vel_livre` of the urban classes | **CTB** (Brazilian Traffic Code, Law 9,503/1997), **art. 61, §1, I**: expressway 80 km/h, arterial 60 km/h, collector 40 km/h, local 30 km/h. Mapping OSM classes to those categories is the plugin's: `motorway` and `trunk` → expressway; `primary` and `secondary` → arterial; `tertiary` and `unclassified` → collector; `residential`, `living_street` and `service` → local | National source |
+| Lanes per direction (`lanes`) | Plugin default, for when OSM carries no `lanes` | No published source |
+| Capacity per lane (`cap_faixa`) | **Macro-model default adopted by the plugin**; order of magnitude checked against osm2gmns's `default_capacity_dict` (of North American origin) and typical planning ranges (HCM 6th Edition; Ortúzar & Willumsen) | **No published national source — explicit pending item** |
+
+### Provenance and user override
+
+* **Approximate nature (Rule D7)**: the capacity-per-lane and lane values are **not** an official Brazilian standard (DNIT/CET); they carry **`padrao`** provenance and should be overridden by local counts, actual lane counts or measured capacities whenever available. See the full resolution cascade in [HCM Parameters and the Provenance Rule](parametros-hcm.en.md).
+* **User class table (CSV)**: the panel's *Class table (CSV)* field accepts a file with the columns `classe,lanes,vel_livre,cap_faixa`, comma- or semicolon-separated; empty cells keep the class default, and an unknown class or invalid value stops the read with the line number. A value coming from the CSV has **`usuario`** provenance; a value present on the feature (for example OSM's `maxspeed`) still prevails as `oficial`.
+* **`_link` classes**: use the base class row.
