@@ -15,6 +15,13 @@ Posto = (ID DE ENDERECO, SENTIDO normalizado). So biblioteca padrao.
 Uso:
     python3 scripts/prepara_contagens_bhtrans.py \
         --zip ABRIL_2023.zip --saida-dir agregado/ [--excluir-datas 2023-04-07,...]
+
+Modo ``--contagens-auto`` (passo 17 da issue #12): a partir de
+``volumes_horarios.csv`` + ``postos.csv`` ja gerados em ``--saida-dir`` (sem ``--zip``),
+escreve ``contagens_auto_h7.csv``, ``contagens_auto_h17.csv`` (``posto,x,y,volume,sentido``)
+e ``relatorio_contagens_auto.md``:
+
+    python3 scripts/prepara_contagens_bhtrans.py --contagens-auto --saida-dir agregado/
 """
 import argparse
 import calendar
@@ -45,6 +52,10 @@ TARDE = range(14, 21)  # janela de busca da hora-pico da tarde (14h-20h)
 MIN_HORAS_DIA_VALIDO = 20
 FRACAO_DIAS_VALIDOS = 0.70
 LIMIAR_COORD_M = 50.0
+# Modo --contagens-auto
+QUINTA_SANTA = dt.date(2023, 4, 6)
+MIN_DIAS_AUTO = 4
+HORAS_AUTO = (7, 17)
 
 
 def norm_texto(s):
@@ -316,9 +327,142 @@ def analise(saida, datas_dado, excluir):
     return linhas, pico_m, pico_t, saidas
 
 
+def sentido_centro(sentido):
+    """'afasta' (Centro/Bairro), 'aproxima' (Bairro/Centro) ou None (par de bairros)."""
+    n = norm_sentido(sentido)
+    if n == "centro-bairro":
+        return "afasta"
+    if n == "bairro-centro":
+        return "aproxima"
+    return None
+
+
+def agrega_contagens_auto(volumes, postos, hora, excluir=(), min_dias=MIN_DIAS_AUTO):
+    """Contagem de autos de uma hora por endereco (funcao pura; ver --contagens-auto).
+
+    Args:
+        volumes: iteravel de dicts com as colunas de ``volumes_horarios.csv``.
+        postos: dict ``posto_id -> dict`` com as colunas de ``postos.csv``
+            (``id_endereco``, ``sentido``, ``lat``, ``lon``).
+        hora: hora cheia (7 = 07:00-07:59).
+        excluir: datas (``datetime.date``) excluidas.
+        min_dias: minimo de dias validos por posto.
+
+    Regras: so terca a quinta; hora com ``n_faixas_vistas`` menor que o maximo do
+    posto no periodo (radar parcial) nao conta; volume do posto = mediana de
+    ``volume_auto`` nos dias validos (>= ``min_dias``, senao o posto sai).
+    Endereco com 2+ postos validos: soma das medianas, ``sentido`` vazio. Endereco
+    com um posto: ``afasta``/``aproxima`` se Centro/Bairro ou Bairro/Centro; demais
+    sentidos unicos saem.
+
+    Returns:
+        tuple: ``(linhas, rel)``; ``linhas`` = lista de ``(posto, x, y, volume,
+        sentido)``; ``rel`` = contadores e listas de exclusoes.
+    """
+    excluir = set(excluir)
+    max_faixas = defaultdict(int)
+    registros = defaultdict(dict)  # posto -> data -> (volume_auto, n_faixas) na hora
+    for r in volumes:
+        p = r["posto"]
+        nf = int(r["n_faixas_vistas"])
+        if nf > max_faixas[p]:
+            max_faixas[p] = nf
+        if int(r["hora"]) != hora:
+            continue
+        registros[p][r["data"]] = (float(r["volume_auto"]), nf)
+    rel = {"postos_com_dado": len(registros), "sem_dias_minimos": [],
+           "dias_parciais_descartados": 0, "sentido_unico_excluido": [],
+           "sem_cadastro": [], "enderecos_dois_sentidos": 0, "enderecos_afasta": 0,
+           "enderecos_aproxima": 0}
+    medianas = {}
+    for p, dias in registros.items():
+        vals = []
+        for data, (v, nf) in dias.items():
+            d = dt.date.fromisoformat(data)
+            if d.weekday() not in (1, 2, 3) or d in excluir:
+                continue
+            if nf < max_faixas[p]:
+                rel["dias_parciais_descartados"] += 1
+                continue
+            vals.append(v)
+        if len(vals) < min_dias:
+            rel["sem_dias_minimos"].append((p, len(vals)))
+            continue
+        medianas[p] = statistics.median(vals)
+    por_end = defaultdict(list)
+    for p, m in medianas.items():
+        c = postos.get(p)
+        if not c or not c.get("lat") or not c.get("lon"):
+            rel["sem_cadastro"].append(p)
+            continue
+        por_end[c["id_endereco"]].append(p)
+    linhas = []
+    for end in sorted(por_end, key=lambda e: str(e).zfill(12)):
+        ps = sorted(por_end[end])
+        lats = [float(postos[p]["lat"]) for p in ps]
+        lons = [float(postos[p]["lon"]) for p in ps]
+        x, y = sum(lons) / len(lons), sum(lats) / len(lats)
+        if len(ps) >= 2:
+            rel["enderecos_dois_sentidos"] += 1
+            linhas.append((str(end), x, y, sum(medianas[p] for p in ps), ""))
+            continue
+        p = ps[0]
+        s = sentido_centro(postos[p]["sentido"])
+        if s is None:
+            rel["sentido_unico_excluido"].append((p, postos[p]["sentido"]))
+            continue
+        rel["enderecos_" + s] += 1
+        linhas.append((p, x, y, medianas[p], s))
+    return linhas, rel
+
+
+def contagens_auto(saida, excluir):
+    """Gera contagens_auto_h{7,17}.csv e relatorio_contagens_auto.md em ``saida``."""
+    with open(saida / "postos.csv", encoding="utf-8") as f:
+        postos = {r["posto_id"]: r for r in csv.DictReader(f)}
+    with open(saida / "volumes_horarios.csv", encoding="utf-8") as f:
+        volumes = list(csv.DictReader(f))
+    excl = {QUINTA_SANTA} | set(excluir)
+    r = ["# Relatorio - contagens de autos por hora-pico", "",
+         "Fonte: `volumes_horarios.csv` + `postos.csv` (radares BHTrans, abril/2023). "
+         "Volume = mediana de `volume_auto` na hora sobre tercas, quartas e quintas, "
+         f"excluindo {', '.join(sorted(d.isoformat() for d in excl))} e horas com "
+         "`n_faixas_vistas` menor que o maximo do posto no periodo (radar parcial); "
+         f"minimo de {MIN_DIAS_AUTO} dias validos por posto.", ""]
+    for h in HORAS_AUTO:
+        linhas, rel = agrega_contagens_auto(volumes, postos, h, excl)
+        with open(saida / f"contagens_auto_h{h}.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["posto", "x", "y", "volume", "sentido"])
+            for p, x, y, v, s in linhas:
+                w.writerow([p, f"{x:.6f}", f"{y:.6f}", f"{v:g}", s])
+        r += [f"## Hora {h}h ({h:02d}:00-{h:02d}:59)", "",
+              f"- Postos (id_endereco, sentido) com dado na hora: {rel['postos_com_dado']}",
+              f"- Horas parciais descartadas (radar com menos faixas que o maximo): "
+              f"{rel['dias_parciais_descartados']}",
+              f"- Postos fora por < {MIN_DIAS_AUTO} dias validos: {len(rel['sem_dias_minimos'])}"
+              + "".join(f"\n  - {p}: {n} dias" for p, n in rel["sem_dias_minimos"]),
+              f"- Postos sem cadastro/coordenada: {len(rel['sem_cadastro'])}",
+              f"- Linhas no CSV: {len(linhas)} (enderecos com dois sentidos somados: "
+              f"{rel['enderecos_dois_sentidos']}; so Centro/Bairro `afasta`: "
+              f"{rel['enderecos_afasta']}; so Bairro/Centro `aproxima`: "
+              f"{rel['enderecos_aproxima']})",
+              f"- Excluidos por sentido unico que nao e Centro/Bairro nem Bairro/Centro: "
+              f"{len(rel['sentido_unico_excluido'])}"
+              + "".join(f"\n  - {p} ({s})" for p, s in rel["sentido_unico_excluido"]), ""]
+        print(f"h{h}: linhas={len(linhas)} dois_sentidos={rel['enderecos_dois_sentidos']} "
+              f"afasta={rel['enderecos_afasta']} aproxima={rel['enderecos_aproxima']} "
+              f"sem_dias={len(rel['sem_dias_minimos'])} "
+              f"sentido_unico_excluido={len(rel['sentido_unico_excluido'])}", flush=True)
+    (saida / "relatorio_contagens_auto.md").write_text("\n".join(r) + "\n", encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--zip", required=True)
+    ap.add_argument("--zip", default=None)
+    ap.add_argument("--contagens-auto", action="store_true",
+                    help="gera contagens_auto_h7/h17.csv a partir dos CSVs ja agregados em "
+                         "--saida-dir (nao usa --zip)")
     ap.add_argument("--saida-dir", required=True)
     ap.add_argument("--excluir-datas", default="",
                     help="datas AAAA-MM-DD separadas por virgula, excluidas da analise")
@@ -327,6 +471,11 @@ def main():
     saida = Path(a.saida_dir)
     saida.mkdir(parents=True, exist_ok=True)
     excluir = {dt.date.fromisoformat(s) for s in a.excluir_datas.split(",") if s.strip()}
+    if a.contagens_auto:
+        contagens_auto(saida, excluir)
+        return
+    if not a.zip:
+        ap.error("--zip e obrigatorio fora do modo --contagens-auto")
     t0 = time.time()
     with zipfile.ZipFile(a.zip) as z:
         nomes = sorted(n for n in z.namelist() if n.lower().endswith(".json"))
