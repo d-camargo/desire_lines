@@ -25,7 +25,7 @@ except ImportError:
     QMetaType = None
 
 from desire_lines.traffic.network import Arc, CONNECTOR_LINK_ID
-from desire_lines.traffic_panel import TrafficAssignmentPanel
+from desire_lines.traffic_panel import HighwayPanel
 
 from test.close_nodes import (
     CENTROIDS,
@@ -131,7 +131,7 @@ class TestCloseNodesRegression(unittest.TestCase):
         QgsProject.instance().addMapLayers([road_lyr, centroid_lyr, od_lyr])
         self._layers_to_remove.extend([road_lyr, centroid_lyr, od_lyr])
 
-        panel = TrafficAssignmentPanel(None)
+        panel = HighwayPanel(None)
         self.addCleanup(sip.delete, panel)
         panel.taNetFromLayer.setChecked(True)
         panel.taNetworkCombo.setLayer(road_lyr)
