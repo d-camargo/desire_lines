@@ -10,7 +10,7 @@ from desire_lines.traffic import gmns
 from desire_lines.traffic.assignment import assign
 from desire_lines.traffic.graph import build_graph
 from desire_lines.traffic.movimentos import expandir
-from desire_lines.traffic.network import MOVIMENTO_SCOPE, build_network
+from desire_lines.traffic.network import MOVIMENTO_SCOPE, anchor_centroids, build_network
 
 
 def _escreve(pasta, nome, colunas, linhas):
@@ -335,6 +335,87 @@ class TestMovimentos(unittest.TestCase):
         por_para = {r['para']: r for r in regras}
         self.assertEqual(por_para[2]['penalidade_s'], 20.0)
         self.assertTrue(por_para[3]['proibido'])
+
+
+FIXTURE_OSM2GMNS = os.path.join(os.path.dirname(__file__), 'data', 'gmns_osm2gmns')
+# Recorte do centro de Belo Horizonte (ver README.md da fixture); o centro do bbox
+# serve de origem da projeção local.
+_CENTRO_LON, _CENTRO_LAT = -43.938, -19.9365
+# Quatro nós da maior componente fortemente conexa da malha (a rede é de mão única
+# em boa parte e o recorte corta ruas na borda: nós fora dela não se alcançam).
+_CENTROIDES_LONLAT = [
+    (-43.9414608, -19.9394077), (-43.9344167, -19.9399341),
+    (-43.9377492, -19.9331754), (-43.9342483, -19.9332679),
+]
+
+
+class TestFixtureOsm2gmns(unittest.TestCase):
+    """Saída real do osm2gmns importada, ancorada e alocada (passo 14)."""
+
+    @classmethod
+    def setUpClass(cls):
+        tf, inv = gmns.projecao_equiretangular(_CENTRO_LON, _CENTRO_LAT)
+        cls.tf, cls.inv = staticmethod(tf), staticmethod(inv)
+        cls.feats, cls.regras, cls.rel = gmns.ler_gmns(FIXTURE_OSM2GMNS, transformar=tf)
+        cls.arcs = build_network(cls.feats)
+
+    def test_importacao(self):
+        rel = self.rel
+        self.assertEqual(rel['links_lidos'], 240)
+        self.assertEqual(rel['links_importados'], 240)
+        self.assertEqual(rel['descartados_allowed_uses'], 0)
+        self.assertEqual(rel['nos_lidos'], 182)
+        self.assertEqual(self.regras, [])
+        # osm2gmns 1.0.1 deixa capacity vazio e free_speed/lanes parcialmente vazios
+        self.assertEqual(rel['sem_capacity'], 240)
+        self.assertGreater(rel['sem_free_speed'], 0)
+        classes = {f['attributes'].get('classe_funcional') for f in self.feats}
+        self.assertEqual(classes, {'primary', 'secondary', 'tertiary', 'residential'})
+        self.assertTrue(all(f['attributes']['mao_unica'] for f in self.feats))
+        self.assertEqual(len(self.arcs), 240)
+        self.assertTrue(all(a.scope == 'urbano' for a in self.arcs))
+        # comprimento da geometria projetada ~ coluna length (m) do osm2gmns
+        with open(os.path.join(FIXTURE_OSM2GMNS, 'link.csv'), encoding='utf-8') as fh:
+            comp = {int(lin['link_id']): float(lin['length']) for lin in csv.DictReader(fh)}
+        for a in self.arcs:
+            self.assertAlmostEqual(a.length, comp[a.link_id], delta=comp[a.link_id] * 0.01 + 0.5)
+
+    def test_proveniencia_usuario(self):
+        n = gmns.marcar_proveniencia_usuario(self.arcs, self.rel)
+        self.assertEqual(n, 240)
+        self.assertEqual({a.sources['classe_funcional'] for a in self.arcs}, {'usuario'})
+
+    def test_ancora_e_aloca_bfw_conservando_fluxo(self):
+        centroides = [self.tf(x, y) for x, y in _CENTROIDES_LONLAT]
+        net, conectores, zona_no, rep = anchor_centroids(self.arcs, centroides, 300.0)
+        self.assertEqual(rep['unconnected'], [])
+        self.assertEqual(len(zona_no), 4)
+        demanda = 500.0
+        od = [(o, d, demanda) for o in range(4) for d in range(4) if o != d]
+        todos = net + conectores
+        fluxos, _, stats = assign(build_graph(todos), od_pairs=od, method='bfw',
+                                  zone_node=zona_no, max_iter=30)
+        self.assertEqual(stats['inalcancaveis'], 0)
+        self.assertEqual(stats['alocados'], len(od))
+        total = demanda * len(od)
+        saem = sum(f for f, a in zip(fluxos, todos)
+                   if a.scope == 'conector' and a.from_node[0] == 'conector')
+        entram = sum(f for f, a in zip(fluxos, todos)
+                     if a.scope == 'conector' and a.to_node[0] == 'conector')
+        self.assertAlmostEqual(saem, total, places=4)
+        self.assertAlmostEqual(entram, total, places=4)
+        self.assertTrue(all(f >= -1e-9 for f in fluxos))
+        self.assertGreater(sum(f * a.length for f, a in zip(fluxos, todos)
+                               if a.scope != 'conector'), 0.0)
+
+    def test_ida_e_volta_da_fixture(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            gmns.escrever_gmns(pasta, self.arcs, inversa=self.inv)
+            feats, _, rel = gmns.ler_gmns(pasta, transformar=self.tf)
+        self.assertEqual(rel['links_importados'], 240)
+        arcs2 = build_network(feats)
+        d1, d2 = _por_extremos(self.arcs), _por_extremos(arcs2)
+        self.assertEqual(len(d1), len(d2))
 
 
 if __name__ == '__main__':
