@@ -84,7 +84,7 @@ except ImportError:
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
     os.path.dirname(__file__), 'traffic_panel_base.ui'))
 
-class MacroPanelBase(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS):
+class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS):
     """Common base of the macro-simulation docks (#31); never instantiated by the plugin.
 
     ``HighwayPanel`` and ``UrbanPanel`` share this code and the same .ui. The
@@ -124,11 +124,15 @@ class MacroPanelBase(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS):
     HIGHWAY_ONLY_WIDGETS = ('taSources', 'taLabelSources')
 
     def tr(self, text, disambiguation=None, n=-1):
-        """Translate in the historical context so the .qm keeps working in the subclasses.
+        """Translate in the context named after this base class.
 
-        ``QObject.tr`` uses the runtime class name as context; with the split
-        into ``HighwayPanel``/``UrbanPanel`` that would silently orphan every
-        existing translation.
+        ``QObject.tr`` uses the runtime class name as context, so in
+        ``HighwayPanel``/``UrbanPanel`` it would look up 'HighwayPanel'/
+        'UrbanPanel', which the .ts does not have. pylupdate, in turn, extracts
+        every ``self.tr(...)`` written in this class body under the class name
+        where the call is written, i.e. 'TrafficAssignmentPanel'. Pinning the
+        context to that name keeps extraction and lookup in agreement (and the
+        historical translations working) for every subclass.
         """
         return QCoreApplication.translate(
             'TrafficAssignmentPanel', text, disambiguation, n)
@@ -5236,7 +5240,7 @@ class MacroPanelBase(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS):
             )
 
 
-class HighwayPanel(MacroPanelBase):
+class HighwayPanel(TrafficAssignmentPanel):
     """Macro-simulation (Highway): official SNV/DER network, no urban-only inputs."""
 
     ESCOPO = 'rodoviario'
@@ -5247,15 +5251,12 @@ class HighwayPanel(MacroPanelBase):
             'DesireLinesTrafficPanel', 'Desire Lines — Macro-simulation (Highway)'))
 
 
-class UrbanPanel(MacroPanelBase):
+class UrbanPanel(TrafficAssignmentPanel):
     """Macro-simulation (Urban): OSM network, intersections, turns, class table, GMNS."""
 
     ESCOPO = 'urbano'
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(self.tr('Desire Lines — Macro-simulation (Urban)'))
-
-
-# Compatibility alias: the panel used to be a single class (highway scope).
-TrafficAssignmentPanel = HighwayPanel
+        self.setWindowTitle(QCoreApplication.translate(
+            'TrafficAssignmentPanel', 'Desire Lines — Macro-simulation (Urban)'))

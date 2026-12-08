@@ -17,7 +17,7 @@ from qgis.PyQt import sip
 
 from desire_lines.traffic import params as traffic_params
 from desire_lines.traffic_panel import (
-    HighwayPanel, MacroPanelBase, TrafficAssignmentPanel, UrbanPanel,
+    HighwayPanel, TrafficAssignmentPanel, UrbanPanel,
 )
 
 from .utilities import get_qgis_app
@@ -49,15 +49,14 @@ class HighwayPanelScopeTest(_PainelTest):
 
     PANEL_CLS = HighwayPanel
 
-    def test_alias_and_title(self):
-        self.assertIs(TrafficAssignmentPanel, HighwayPanel)
-        self.assertTrue(issubclass(HighwayPanel, MacroPanelBase))
+    def test_base_and_title(self):
+        self.assertTrue(issubclass(HighwayPanel, TrafficAssignmentPanel))
         self.assertEqual(
             self.dialog.windowTitle(), 'Desire Lines — Macro-simulation (Highway)')
         self.assertEqual(self.dialog.ESCOPO, 'rodoviario')
 
     def test_urban_controls_are_hidden(self):
-        for nome in MacroPanelBase.URBAN_ONLY_WIDGETS:
+        for nome in TrafficAssignmentPanel.URBAN_ONLY_WIDGETS:
             with self.subTest(widget=nome):
                 self.assertTrue(getattr(self.dialog, nome).isHidden(), nome)
         # as fontes oficiais continuam disponíveis
@@ -66,14 +65,14 @@ class HighwayPanelScopeTest(_PainelTest):
 
     def test_no_urban_parameter_rows(self):
         widgets = self.dialog._traffic_param_widgets
-        for chave in MacroPanelBase.URBAN_PARAM_KEYS:
+        for chave in TrafficAssignmentPanel.URBAN_PARAM_KEYS:
             self.assertNotIn(chave, widgets)
-        esperado = set(traffic_params.PARAMS) - set(MacroPanelBase.URBAN_PARAM_KEYS)
+        esperado = set(traffic_params.PARAMS) - set(TrafficAssignmentPanel.URBAN_PARAM_KEYS)
         self.assertEqual(set(widgets), esperado)
         # nem em overrides/defaults/field_map, mesmo com tudo marcado
         for editor, fix, _fld in widgets.values():
             fix.setChecked(True)
-        for chave in MacroPanelBase.URBAN_PARAM_KEYS:
+        for chave in TrafficAssignmentPanel.URBAN_PARAM_KEYS:
             self.assertNotIn(chave, self.dialog._traffic_overrides())
             self.assertNotIn(chave, self.dialog._traffic_defaults())
             self.assertNotIn(chave, self.dialog._traffic_field_map())
@@ -152,11 +151,11 @@ class UrbanPanelScopeTest(_PainelTest):
         self.assertEqual(
             self.dialog.windowTitle(), 'Desire Lines — Macro-simulation (Urban)')
         self.assertEqual(self.dialog.ESCOPO, 'urbano')
-        self.assertTrue(issubclass(UrbanPanel, MacroPanelBase))
+        self.assertTrue(issubclass(UrbanPanel, TrafficAssignmentPanel))
 
     def test_urban_controls_are_in_the_layout(self):
         escondidos_por_desenho = {'taMalhaTipo', 'taLabelMalhaTipo'}
-        for nome in MacroPanelBase.URBAN_ONLY_WIDGETS:
+        for nome in TrafficAssignmentPanel.URBAN_ONLY_WIDGETS:
             if nome in escondidos_por_desenho:
                 continue
             with self.subTest(widget=nome):
@@ -171,7 +170,7 @@ class UrbanPanelScopeTest(_PainelTest):
 
     def test_urban_parameter_rows_present(self):
         widgets = self.dialog._traffic_param_widgets
-        for chave in MacroPanelBase.URBAN_PARAM_KEYS:
+        for chave in TrafficAssignmentPanel.URBAN_PARAM_KEYS:
             self.assertIn(chave, widgets)
         self.assertEqual(set(widgets), set(traffic_params.PARAMS))
 

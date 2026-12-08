@@ -458,9 +458,9 @@ def main():
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     from test.utilities import get_qgis_app
     get_qgis_app()
-    from desire_lines.traffic_panel import TrafficAssignmentPanel
+    from desire_lines.traffic_panel import HighwayPanel
 
-    ref = executa_cenarios(lambda: TrafficAssignmentPanel(None))
+    ref = executa_cenarios(lambda: HighwayPanel(None))
     os.makedirs(os.path.dirname(CAMINHO_JSON), exist_ok=True)
     with open(CAMINHO_JSON, 'w', encoding='utf-8') as fh:
         json.dump(ref, fh, indent=1, sort_keys=True, ensure_ascii=False)

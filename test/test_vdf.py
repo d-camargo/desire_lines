@@ -294,10 +294,10 @@ class TestCatalogoEPainelVdf(unittest.TestCase):
             self.assertEqual(orig[chave], 'oficial')
 
     def test_assignment_param_keys_contem_vdf(self):
-        from desire_lines.traffic_panel import TrafficAssignmentPanel
+        from desire_lines.traffic_panel import HighwayPanel
 
         for chave in ('funcao_atraso', 'conica_alpha', 'akcelik_j', 'akcelik_t'):
-            self.assertIn(chave, TrafficAssignmentPanel.ASSIGNMENT_PARAM_KEYS)
+            self.assertIn(chave, HighwayPanel.ASSIGNMENT_PARAM_KEYS)
 
 
 class TestEquilibrioComVdfPorArco(unittest.TestCase):
