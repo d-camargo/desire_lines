@@ -20,7 +20,7 @@ from desire_lines.traffic.network import (
     clip_and_clean,
     reproject_layer,
 )
-from desire_lines.traffic_panel import TrafficAssignmentPanel
+from desire_lines.traffic_panel import HighwayPanel
 from desire_lines.traffic import assignment, outputs
 from test.sioux_falls import (
     init_processing,
@@ -229,7 +229,7 @@ class TestSiouxFallsFixture(unittest.TestCase):
     def _run_sioux_falls_assignment(self, method, **kwargs):
         """Executa o pipeline ponta a ponta com o painel e retorna a camada de saída e contexto."""
         init_processing()
-        panel = TrafficAssignmentPanel(None)
+        panel = HighwayPanel(None)
         self.addCleanup(sip.delete, panel)
         layer = road_layer('EPSG:4326')
         nodes_4326 = load_nodes()
@@ -373,7 +373,7 @@ class TestSiouxFallsFixture(unittest.TestCase):
     def test_end_to_end_reference_ue(self):
         """Regressão ponta a ponta Sioux Falls contra a referência UE pela porta do painel (D7)."""
         init_processing()
-        panel = TrafficAssignmentPanel(None)
+        panel = HighwayPanel(None)
         self.addCleanup(sip.delete, panel)
         layer = road_layer('EPSG:4326', tntp_attrs=True)
         nodes_4326 = load_nodes()

@@ -23,7 +23,7 @@ from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QFont
 from qgis.PyQt.QtWidgets import QDialogButtonBox, QDialog, QScrollArea, QApplication
 
-from desire_lines.traffic_panel import TrafficAssignmentPanel
+from desire_lines.traffic_panel import HighwayPanel, UrbanPanel
 from desire_lines.traffic import assignment, network
 from desire_lines.traffic import params as traffic_params
 
@@ -38,19 +38,1256 @@ ROADS = [
 CENTROIDS = [(0.0, 1.0), (100.0, 99.0)]
 
 
-class TrafficAssignmentPanelTest(unittest.TestCase):
-    """Test traffic panel works."""
+class _PanelTestBase(unittest.TestCase):
+    """Fixtures and helpers shared by the Highway and Urban panel tests (#31)."""
+
+    PANEL_CLS = HighwayPanel
+    # Output-table prefix of the panel under test ('' highway, 'urb_' urban).
+    PREF = ''
 
     def setUp(self):
         """Runs before each test."""
-        self.dialog = TrafficAssignmentPanel(None)
+        self.dialog = self.PANEL_CLS(None)
         self.addCleanup(sip.delete, self.dialog)
-    def test_params_rows_cover_the_catalogue(self):
-        """Every D7 parameter gets a global editor, a fix checkbox and a field-override combo (D5)."""
-        widgets = self.dialog._traffic_param_widgets
-        self.assertEqual(set(widgets), set(traffic_params.PARAMS))
-        for key, triple in widgets.items():
-            self.assertEqual(len(triple), 3)
+
+    # --- D1/D2/D9: download button and source list ---------------------------
+
+    RELATORIO = {
+        'uf': 'MG', 'bbox_4674': (1.0, 2.0, 3.0, 4.0), 'crs': 'EPSG:31983',
+        'fontes': [{'id': 'dnit_snv', 'nome': 'Malha DNIT', 'baixadas': 3,
+                    'nulas': 0, 'fora_do_recorte': 0, 'limpeza': {},
+                    'removidas_inteiras': 0, 'aparadas': 0,
+                    'metros_removidos': 0.0, 'linhas': 3, 'vazia': False}],
+        'costura': {'no_no': 0, 't': 0, 'total': 0, 'costuradas': 0},
+        'feicoes': 3,
+    }
+
+    def _run_download_to_task(self, mock_fontes, sources=None):
+        """Call run_download with addTask mocked; return the task and the mock app (D1)."""
+        mock_fontes.return_value = sources or [{'id': 'dnit_snv', 'nome': 'Malha DNIT'}]
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic.gisbr_bridge.is_available',
+                   return_value=True), \
+             patch('desire_lines.traffic_panel.QgsApplication') as mock_app:
+            self.dialog.taNetFromGisbr.setChecked(True)
+            self.dialog.taUf.setText('MG')
+            self.dialog.run_download()
+            button_enabled = self.dialog.taDownloadNetwork.isEnabled()
+        add_task = mock_app.taskManager.return_value.addTask
+        add_task.assert_called_once()
+        return add_task.call_args[0][0], button_enabled
+
+    def _finish_task(self, task, baixar_kwargs):
+        """Run the task inline (no task manager) and emit finished, with iface mocked (D1)."""
+        from qgis.core import QgsProject, QgsVectorLayer
+        loaded = []
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            QgsProject.instance().addMapLayers([lyr])
+            self.addCleanup(
+                lambda: QgsProject.instance().removeMapLayers([lyr.id()]))
+            loaded.append(lyr)
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic.gisbr_bridge.is_available',
+                   return_value=True), \
+             patch('desire_lines.traffic.malha_gisbr.baixar_malha',
+                   **baixar_kwargs) as mock_baixar:
+            ok = task.run()
+            task.finished(ok)
+            button_enabled = self.dialog.taDownloadNetwork.isEnabled()
+        return ok, mock_baixar, loaded, button_enabled
+
+    def _done_task(self, **kwargs):
+        from types import SimpleNamespace
+        fields = {'cancelado': False, 'erro': None, 'uri': None,
+                  'tabela': 'malha_gisbr_mg', 'relatorio': None}
+        fields.update(kwargs)
+        return SimpleNamespace(**fields)
+
+    # --- Issue #12: urban OSM download mode ---------------------------------
+
+    RELATORIO_OSM = {
+        'fonte': 'osm',
+        'bbox_4674': (-44.0, -20.0, -43.9, -19.9),
+        'crs': 'EPSG:31983',
+        'consolidacao': {
+            'raio_m': 20.0,
+            'nos_antes': 120,
+            'nos_depois': 95,
+            'arcos_antes': 180,
+            'arcos_depois': 160,
+            'grupos': 12,
+        },
+        'atributos': {
+            'total': 160,
+            'sem_lanes': 14,
+            'sem_maxspeed': 22,
+            'por_classe': {},
+        },
+        'feicoes': 160,
+        'tempos_s': {
+            'download': 1.2,
+            'topologia': 0.3,
+            'filtro': 0.1,
+            'consolidacao': 0.4,
+            'camada': 0.2,
+            'total': 2.2,
+        },
+    }
+
+    # --- D1/D4: metric working CRS ------------------------------------------
+
+    # Sioux Falls area (UTM zone 14N): an L of two links and a centroid near
+    # each end, all in EPSG:4326.
+    GEO_LINES = [
+        [(-96.770, 43.610), (-96.760, 43.610)],
+        [(-96.760, 43.610), (-96.760, 43.620)],
+    ]
+    GEO_CENTROIDS = [(-96.7701, 43.6101), (-96.7601, 43.6199)]
+
+    @staticmethod
+    def _point_layer(authid, points):
+        """Memory Point layer in ``authid`` with integer field ``id``."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
+        layer = QgsVectorLayer(
+            'Point?crs={}&field=id:integer'.format(authid), 'centroids', 'memory')
+        feats = []
+        for zid, x, y in points:
+            feat = QgsFeature(layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat['id'] = zid
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        layer.updateExtents()
+        return layer
+
+    @staticmethod
+    def _line_layer(authid, lines):
+        """Memory LineString layer in ``authid`` with one feature per line."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
+        layer = QgsVectorLayer('LineString?crs={}'.format(authid), 'roads', 'memory')
+        feats = []
+        for line in lines:
+            feat = QgsFeature()
+            feat.setGeometry(QgsGeometry.fromPolylineXY(
+                [QgsPointXY(x, y) for x, y in line]))
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        layer.updateExtents()
+        return layer
+
+    @staticmethod
+    def _to_crs(points, src, dst):
+        from qgis.core import (QgsCoordinateReferenceSystem,
+                               QgsCoordinateTransform, QgsPointXY, QgsProject)
+        xform = QgsCoordinateTransform(QgsCoordinateReferenceSystem(src),
+                                       QgsCoordinateReferenceSystem(dst),
+                                       QgsProject.instance())
+        return [(p.x(), p.y()) for p in
+                (xform.transform(QgsPointXY(x, y)) for x, y in points)]
+
+    def _run_assignment_with_gap(self, final_gap, gap_tol, method_index=4):
+        """Roda run_assignment numa rede mínima com o gap final dublado em `final_gap`."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
+        from desire_lines.traffic import assignment as assignment_mod
+
+        road_layer = self._line_layer('EPSG:32614', [
+            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
+            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
+        ])
+        cent_layer = QgsVectorLayer('Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
+        c_feats = []
+        for zid, (x, y) in [(1, (700000.0, 4830005.0)), (2, (700100.0, 4830050.0))]:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        matrix_layer = QgsVectorLayer('None?field=origem:int&field=destino:int&field=fluxo:double', 'od', 'memory')
+        m_feat = QgsFeature(matrix_layer.fields())
+        m_feat.setAttribute('origem', 1)
+        m_feat.setAttribute('destino', 2)
+        m_feat.setAttribute('fluxo', 100.0)
+        matrix_layer.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers([road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+
+        self.dialog.taNetFromLayer.setChecked(True)
+        self.dialog.taNetworkCombo.setLayer(road_layer)
+        self.dialog.taCentroidsCombo.setLayer(cent_layer)
+        self.dialog.taZoneIdField.setField('zone_id')
+        self.dialog.taMatrixCombo.setLayer(matrix_layer)
+        self.dialog.taOriginField.setField('origem')
+        self.dialog.taDestField.setField('destino')
+        self.dialog.taValueField.setField('fluxo')
+        self.dialog.taMethod.setCurrentIndex(method_index)
+        self.dialog.taGapTol.setValue(gap_tol)
+
+        published_layers = []
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published_layers.append(layer)
+            return layer
+
+        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in published_layers]))
+
+        real_assign = assignment_mod.assign
+
+        def falso_assign(*args, **kwargs):
+            flows, historico, stats = real_assign(*args, **kwargs)
+            stats['gap'] = final_gap
+            return flows, historico, stats
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch.object(assignment_mod, 'assign', falso_assign):
+            self.dialog.run_assignment()
+
+    def _create_calib_assign_layer(self, crs='EPSG:31983', with_volume=True):
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
+        fields_def = 'field=link_id:string'
+        if with_volume:
+            fields_def += '&field=volume:double'
+        layer = QgsVectorLayer('LineString?crs={}&{}'.format(crs, fields_def), 'assign_layer', 'memory')
+        feat = QgsFeature(layer.fields())
+        feat.setGeometry(QgsGeometry.fromPolylineXY([
+            QgsPointXY(500000.0, 7400000.0),
+            QgsPointXY(501000.0, 7400000.0),
+        ]))
+        feat['link_id'] = 'L1'
+        if with_volume:
+            feat['volume'] = 500.0
+        layer.dataProvider().addFeatures([feat])
+        layer.updateExtents()
+        return layer
+
+    def _create_calib_posts_layer(self, crs='EPSG:31983', count=500.0):
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
+        layer = QgsVectorLayer('Point?crs={}&field=contagem:double&field=posto_id:string'.format(crs), 'posts_layer', 'memory')
+        feat = QgsFeature(layer.fields())
+        feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500500.0, 7400050.0)))
+        feat['contagem'] = count
+        feat['posto_id'] = 'P1'
+        layer.dataProvider().addFeatures([feat])
+        layer.updateExtents()
+        return layer
+
+    # --- D5: export calibrated OD matrix button in calibration tab ----------
+
+    @staticmethod
+    def _create_od_matrix_layer(rows, fields=('orig_id', 'dest_id', 'demanda_h')):
+        """Create an in-memory no-geometry OD matrix layer with given field names."""
+        from qgis.core import QgsFeature, QgsVectorLayer
+        o_fld, d_fld, v_fld = fields
+        uri = f'None?field={o_fld}:int&field={d_fld}:int&field={v_fld}:double'
+        layer = QgsVectorLayer(uri, 'od_matrix', 'memory')
+        feats = []
+        for o_val, d_val, v_val in rows:
+            feat = QgsFeature(layer.fields())
+            feat.setAttribute(o_fld, o_val)
+            feat.setAttribute(d_fld, d_val)
+            if v_val is not None:
+                feat.setAttribute(v_fld, v_val)
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        return layer
+
+    # --- D3, D5 (ODME): UI widgets, enabling rule and run_odme() ------------
+
+    @staticmethod
+    def _create_sioux_falls_centroids_layer(crs_auth='EPSG:32614'):
+        """Create an in-memory point layer with the 24 Sioux Falls centroids."""
+        from qgis.core import (
+            QgsCoordinateReferenceSystem,
+            QgsCoordinateTransform,
+            QgsFeature,
+            QgsGeometry,
+            QgsPointXY,
+            QgsProject,
+            QgsVectorLayer,
+        )
+        from test import sioux_falls
+
+        layer = QgsVectorLayer(
+            f'Point?crs={crs_auth}&field=zone_id:int',
+            'sioux_falls_centroids',
+            'memory',
+        )
+        src_crs = QgsCoordinateReferenceSystem('EPSG:4326')
+        dst_crs = QgsCoordinateReferenceSystem(crs_auth)
+        xform = QgsCoordinateTransform(src_crs, dst_crs, QgsProject.instance())
+        feats = []
+        for nid, (x, y) in sorted(sioux_falls.load_nodes().items()):
+            pt = xform.transform(QgsPointXY(x, y))
+            feat = QgsFeature(layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(pt))
+            feat.setAttribute('zone_id', nid)
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        layer.updateExtents()
+        return layer
+
+    @staticmethod
+    def _create_posts_layer(points_and_counts, crs_auth='EPSG:32614',
+                            count_field='contagem', id_field='posto_id'):
+        """Create an in-memory point layer of traffic count posts."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
+
+        uri = f'Point?crs={crs_auth}&field={id_field}:string&field={count_field}:double'
+        layer = QgsVectorLayer(uri, 'count_posts', 'memory')
+        feats = []
+        for pid, (x, y), val in points_and_counts:
+            feat = QgsFeature(layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute(id_field, pid)
+            feat.setAttribute(count_field, float(val))
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        layer.updateExtents()
+        return layer
+
+    # --- Demand classes, matrix unit and K (issue #4) -----------------------
+
+    def _multiclass_setup(self, with_p2=True):
+        """Rede, centroides e matriz larga PNT no projeto; combos do painel apontados."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
+
+        road_layer = self._line_layer('EPSG:32614', [
+            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
+            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
+        ])
+        cent_layer = QgsVectorLayer('Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
+        c_feats = []
+        for zid, (x, y) in [(1, (700000.0, 4830005.0)), (2, (700100.0, 4830050.0))]:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+
+        campos = 'field=origem:int&field=destino:int&field=Matriz_L:double&field=Matriz_P_I:double'
+        if with_p2:
+            campos += '&field=Matriz_P_II:double'
+        matrix_layer = QgsVectorLayer('None?' + campos, 'od', 'memory')
+        m_feat = QgsFeature(matrix_layer.fields())
+        m_feat.setAttribute('origem', 1)
+        m_feat.setAttribute('destino', 2)
+        m_feat.setAttribute('Matriz_L', 1000.0)
+        m_feat.setAttribute('Matriz_P_I', 200.0)
+        if with_p2:
+            m_feat.setAttribute('Matriz_P_II', 100.0)
+        matrix_layer.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+        d = self.dialog
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road_layer)
+        d.taCentroidsCombo.setLayer(cent_layer)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix_layer)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        return matrix_layer
+
+    # --- Importação das matrizes por classe (issue #4) ----------------------
+
+    def _import_xlsx(self, abas, escolhidos=None):
+        """Importa um XLSX sintético pelo botão, com diálogo e gravação dublados."""
+        from qgis.core import QgsProject
+        from test.xlsx_sintetico import escrever_xlsx
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        caminho = os.path.join(tmpdir, 'pnt.xlsx')
+        escrever_xlsx(caminho, abas)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        publicadas = []
+
+        def _write(layer, table):
+            QgsProject.instance().addMapLayer(layer)
+            publicadas.append((layer, table))
+            return layer
+        d._write_layer_to_gpkg = MagicMock(side_effect=_write)
+        self.addCleanup(lambda: QgsProject.instance().removeMapLayers(
+            [l.id() for l, _t in publicadas]))
+        with patch('desire_lines.traffic_panel.QFileDialog.getOpenFileNames',
+                   return_value=(escolhidos or [caminho], '')):
+            d.taImportClassMatrices.click()
+        return publicadas
+
+    PNT_GRADE = lambda self, a, b, c: [['O/D', 1, 2], [1, a, b], [2, c, None]]
+
+    # --- Counts by class UI for multiclass ODME (issue #19, D3) -------------
+
+    def _multiclass_counts_layer(self, fields=('cont_leves', 'cont_pesados', 'cont_total'),
+                                 name='count_posts_mc'):
+        from qgis.core import QgsProject, QgsVectorLayer
+        field_spec = '&'.join(
+            ['field=posto_id:string'] + [f'field={f}:double' for f in fields]
+        )
+        layer = QgsVectorLayer(f'Point?crs=EPSG:32614&{field_spec}', name, 'memory')
+        project = QgsProject.instance()
+        project.addMapLayers([layer])
+        self.addCleanup(lambda: project.removeMapLayers([layer.id()]))
+        return layer
+
+    # --- Multiclass ODME and K factor end-to-end (issue #19, D4-D6) ---------
+
+    def _create_multiclass_posts_layer(
+        self, points_and_values, count_fields, crs_auth='EPSG:32614',
+        id_field='posto_id', name='count_posts_mc',
+    ):
+        """Create an in-memory point layer with multiple numeric count columns."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
+
+        field_spec = '&'.join(
+            [f'field={id_field}:string']
+            + [f'field={f}:double' for f in count_fields]
+        )
+        layer = QgsVectorLayer(f'Point?crs={crs_auth}&{field_spec}', name, 'memory')
+        feats = []
+        for pid, (x, y), vals_map in points_and_values:
+            feat = QgsFeature(layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute(id_field, pid)
+            for fname in count_fields:
+                v = vals_map.get(fname)
+                if v is not None:
+                    feat.setAttribute(fname, float(v))
+            feats.append(feat)
+        layer.dataProvider().addFeatures(feats)
+        layer.updateExtents()
+        return layer
+
+    def _setup_sioux_falls_multiclass_odme(
+        self,
+        class_defs,
+        count_defs,
+        seed_scale=0.7,
+        unit='hora',
+        k_val=None,
+        count_scale=1.0,
+        null_first_post_field=None,
+    ):
+        """Prepare Sioux Falls multiclass ODME inputs and reference counts.
+
+        Args:
+            class_defs: list of (field_name, ucp, heavy, share_of_ref_trips).
+            count_defs: list of (count_field, [class_names]).
+            seed_scale: multiplier applied to the reference OD matrix.
+            unit: 'hora' or 'dia'.
+            k_val: K factor when unit == 'dia'.
+            count_scale: multiplier from peak-hour model flow to count values.
+            null_first_post_field: optional count_field left NULL on post 0.
+
+        Returns:
+            dict with layers, reference/seed rows, and expected post counts.
+        """
+        from qgis.core import QgsProject
+        from desire_lines.traffic import counts, multiclass, outputs
+        from test import sioux_falls
+
+        sioux_falls.init_processing()
+        project = QgsProject.instance()
+
+        sf_roads = sioux_falls.road_layer('EPSG:32614', tntp_attrs=True)
+        sf_cents = self._create_sioux_falls_centroids_layer('EPSG:32614')
+        ref_trips = sioux_falls.load_trips()
+
+        # When unit is daily, scale input OD demands by 1/K so K * daily == ref_trips
+        input_scale = (1.0 / k_val) if (unit == 'dia' and k_val) else 1.0
+        class_names = [c[0] for c in class_defs]
+        ref_linhas = [
+            (
+                o,
+                d,
+                {name: dem * share * input_scale for name, _u, _h, share in class_defs},
+            )
+            for o, d, dem in ref_trips
+        ]
+        seed_linhas = [
+            (
+                o,
+                d,
+                {
+                    name: dem * share * input_scale * seed_scale
+                    for name, _u, _h, share in class_defs
+                },
+            )
+            for o, d, dem in ref_trips
+        ]
+        ref_matrix = self.dialog._build_class_matrix_layer(
+            ref_linhas, class_names, layer_name='sf_ref_mc'
+        )
+        seed_matrix = self.dialog._build_class_matrix_layer(
+            seed_linhas, class_names, layer_name='sf_seed_mc'
+        )
+        base_layers = [sf_roads, sf_cents, ref_matrix, seed_matrix]
+        project.addMapLayers(base_layers)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in base_layers]))
+
+        d = self.dialog
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(sf_roads)
+        d.taCentroidsCombo.setLayer(sf_cents)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(ref_matrix)
+        d.taOriginField.setField('Origem')
+        d.taDestField.setField('Destino')
+        d.taMethod.setCurrentIndex(0)  # AoN
+
+        d.taClassTable.setRowCount(0)
+        for name, ucp, heavy, _share in class_defs:
+            d._add_class_row(name, '{:g}'.format(ucp), heavy)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData(unit))
+        if k_val is not None:
+            d.taPeakFactorK.setValue(k_val)
+
+        specs = d._validate_class_inputs()
+        self.assertIsNotNone(specs)
+        g_ref, arcs_ref, _zn_ref, classes_ref, _unm = d._prepare_assignment(
+            class_specs=specs
+        )
+        if unit == 'dia' and k_val:
+            classes_ref = multiclass.aplicar_fator_k(classes_ref, k_val)
+        flows_ref, _, stats_ref = multiclass.assign_multiclasse(
+            g_ref, arcs=arcs_ref, classes=classes_ref, method='aon'
+        )
+        ref_assign_layer = outputs.flows_to_layer(
+            arcs_ref, flows_ref, stats=stats_ref, crs=d.traffic_crs
+        )
+
+        # Pick ~10 distinct link midpoints with positive total volume
+        cand_points = []
+        seen_midpoints = set()
+        for feat in ref_assign_layer.getFeatures():
+            if (feat['volume'] or 0.0) <= 0.0:
+                continue
+            geom = feat.geometry()
+            mid = geom.interpolate(geom.length() * 0.5).asPoint()
+            key = (round(mid.x(), 1), round(mid.y(), 1))
+            if key in seen_midpoints:
+                continue
+            seen_midpoints.add(key)
+            cand_points.append((mid.x(), mid.y()))
+        step = max(1, len(cand_points) // 10)
+        chosen_pts = cand_points[::step][:10]
+        self.assertEqual(len(chosen_pts), 10)
+
+        probe_layer = self._create_posts_layer(
+            [(f'P{i+1}', pt, 1.0) for i, pt in enumerate(chosen_pts)],
+            crs_auth=d.traffic_crs.authid(),
+        )
+        ref_matched, _ = counts.casar_postos(
+            assign_layer=ref_assign_layer,
+            posts_layer=probe_layer,
+            count_field='contagem',
+            id_field='posto_id',
+            max_dist_m=200.0,
+            fator=1.0,
+            transform_context=project.transformContext(),
+        )
+        arc_idx_by_id = {str(arc.arc_id): idx for idx, arc in enumerate(arcs_ref)}
+        fluxos_ref_cls = stats_ref['fluxos_classe']
+
+        posts_rows = []
+        for i, r in enumerate(ref_matched):
+            if r['faixa'] == 'sem_link':
+                continue
+            indices = {
+                arc_idx_by_id[aid]
+                for aid in (r.get('arc_ids') or [])
+                if aid in arc_idx_by_id
+            }
+            if not indices:
+                continue
+            vals = {}
+            for count_field, row_classes in count_defs:
+                vol = sum(
+                    fluxos_ref_cls[cname][idx]
+                    for cname in row_classes
+                    for idx in indices
+                )
+                vals[count_field] = vol * count_scale
+            if any(v > 0.0 for v in vals.values()):
+                posts_rows.append((r['posto'], chosen_pts[i], vals))
+        self.assertGreaterEqual(len(posts_rows), 8)
+        if null_first_post_field is not None:
+            posts_rows[0][2][null_first_post_field] = None
+
+        count_fields = [cf for cf, _cls in count_defs]
+        posts_layer = self._create_multiclass_posts_layer(
+            posts_rows, count_fields, crs_auth=d.traffic_crs.authid()
+        )
+        project.addMapLayers([posts_layer])
+        self.addCleanup(lambda: project.removeMapLayers([posts_layer.id()]))
+
+        # Switch panel to seed matrix and configure counts-by-class table
+        d.taMatrixCombo.setLayer(seed_matrix)
+        d.taOriginField.setField('Origem')
+        d.taDestField.setField('Destino')
+        d.taCountsCombo.setLayer(posts_layer)
+        d.taPostIdField.setField('posto_id')
+        d.taOdmeCountTable.setRowCount(0)
+        for count_field, row_classes in count_defs:
+            d._add_odme_count_row(count_field, row_classes)
+        d.taOdmeOuterIter.setValue(5)
+        d.taOdmeInnerIter.setValue(10)
+        d._update_traffic_tab_state()
+
+        return {
+            'ref_linhas': ref_linhas,
+            'seed_linhas': seed_linhas,
+            'posts_rows': posts_rows,
+            'posts_layer': posts_layer,
+            'seed_matrix': seed_matrix,
+        }
+
+    # --- Scenarios (issue #2) ------------------------------------------
+
+    def _prepared_assignment(self):
+        """Rede e pares OD mínimos, no formato de retorno de _prepare_assignment."""
+        g, arcs, zone_node, _unc = self.dialog.build_traffic_network(
+            road_layer=ROADS, centroids=CENTROIDS, zone_keys=[1, 2],
+            max_dist_m=50.0)
+        od_pairs, unmatched = self.dialog.read_od_pairs(
+            [{'origem': 1, 'destino': 2, 'fluxo': 500}], zone_node,
+            origin_field='origem', dest_field='destino', value_field='fluxo')
+        return g, arcs, zone_node, od_pairs, unmatched
+
+    def _run_assignment_headless(self, scenario_name, tmpdir):
+        """Roda run_assignment sem iface, com _write_layer_to_gpkg dublado."""
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        self.dialog.taScenarioName.setText(scenario_name)
+        self.dialog.taMethod.setCurrentIndex(0)
+        self.dialog._write_layer_to_gpkg = MagicMock(return_value=None)
+        self.dialog._prepare_assignment = MagicMock(
+            return_value=self._prepared_assignment())
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri') as mock_write:
+            self.dialog.run_assignment()
+        return mock_write
+
+    def _scenario_layers(self, drop_field=None):
+        """Duas camadas de alocação (base e proposto) no projeto."""
+        from qgis.core import QgsProject
+        from desire_lines.traffic import outputs
+        g, arcs, _zn, od_pairs, _u = self._prepared_assignment()
+        flows, _h, stats = assignment.assign(
+            g, arcs, od_pairs, method='aon', max_iter=1, gap_tol=0.01)
+        layers = []
+        for nome, fator in (('cen_base', 1.0), ('cen_prop', 1.5)):
+            layer = outputs.flows_to_layer(
+                arcs, [f * fator for f in flows], stats=stats,
+                crs='EPSG:31983', layer_name=nome)
+            if drop_field and nome == 'cen_prop':
+                idx = layer.fields().indexFromName(drop_field)
+                layer.dataProvider().deleteAttributes([idx])
+                layer.updateFields()
+            QgsProject.instance().addMapLayer(layer)
+            self.addCleanup(QgsProject.instance().removeMapLayer, layer.id())
+            layers.append(layer)
+        return layers
+
+    # --- Skim matrices (D3, D4) ----------------------------------------
+
+    def _run_assignment_for_skim(self, skim_checked=False, extra_zone=None,
+                                 scenario_name='', method_index=4):
+        """Roda run_assignment para testar gravação de <table>_skim (D3, D4).
+
+        ``extra_zone`` pode ser ``None`` (2 zonas conectadas), ``'connected'``
+        (3ª zona na mesma componente) ou ``'disconnected'`` (3ª zona ancorada
+        numa componente desconexa da rede).
+        """
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+
+        lines = [
+            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
+            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
+        ]
+        cent_specs = [
+            (1, (700000.0, 4830005.0)),
+            (2, (700100.0, 4830050.0)),
+        ]
+        if extra_zone == 'connected':
+            cent_specs.append((3, (700100.0, 4830095.0)))
+        elif extra_zone == 'disconnected':
+            lines.append([(701000.0, 4830000.0), (701100.0, 4830000.0)])
+            cent_specs.append((3, (701000.0, 4830005.0)))
+
+        road_layer = self._line_layer('EPSG:32614', lines)
+        cent_layer = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
+        c_feats = []
+        for zid, (x, y) in cent_specs:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+
+        matrix_layer = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double',
+            'od', 'memory')
+        m_feat = QgsFeature(matrix_layer.fields())
+        m_feat.setAttribute('origem', 1)
+        m_feat.setAttribute('destino', 2)
+        m_feat.setAttribute('fluxo', 100.0)
+        matrix_layer.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        self.dialog.taNetFromLayer.setChecked(True)
+        self.dialog.taNetworkCombo.setLayer(road_layer)
+        self.dialog.taCentroidsCombo.setLayer(cent_layer)
+        self.dialog.taZoneIdField.setField('zone_id')
+        self.dialog.taMatrixCombo.setLayer(matrix_layer)
+        self.dialog.taOriginField.setField('origem')
+        self.dialog.taDestField.setField('destino')
+        self.dialog.taValueField.setField('fluxo')
+        self.dialog.taMethod.setCurrentIndex(method_index)
+        self.dialog.taScenarioName.setText(scenario_name)
+        self.dialog.taSkimCheck.setChecked(skim_checked)
+
+        published = []
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published.append((table, layer))
+            return layer
+
+        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for _t, lyr in published]))
+
+        captured = {}
+        real_prepare = self.dialog._prepare_assignment
+
+        def _spy_prepare(*args, **kwargs):
+            res = real_prepare(*args, **kwargs)
+            if res is not None:
+                captured['zone_node'] = res[2]
+            return res
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch.object(self.dialog, '_prepare_assignment', side_effect=_spy_prepare):
+            self.dialog.run_assignment()
+
+        return published, captured.get('zone_node', {})
+
+    # --- Contração de nós de grau 2 na alocação (D8, passo 12) -----------
+
+    def _run_assignment_contracao(self, contrair, method_index, multiclass=False,
+                                  exportar_gmns=False):
+        """Roda run_assignment numa rede em laço com cadeias de grau 2.
+
+        Duas rotas entre as zonas 1 e 2: A (4 trechos retos, 400 m) e B (por
+        cima, 4 trechos, 600 m); os nós intermediários das duas têm grau 2.
+        Devolve ``(published, resumo, mensagem)``, onde ``published`` é
+        ``{tabela: camada}``.
+        """
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+
+        y0, y1 = 4830000.0, 4830100.0
+        x0 = 700000.0
+        lines = [
+            [(x0 + 100.0 * i, y0), (x0 + 100.0 * (i + 1), y0)] for i in range(4)
+        ]
+        lines += [
+            [(x0, y0), (x0, y1)],
+            [(x0, y1), (x0 + 200.0, y1)],
+            [(x0 + 200.0, y1), (x0 + 400.0, y1)],
+            [(x0 + 400.0, y1), (x0 + 400.0, y0)],
+        ]
+        road_layer = self._line_layer('EPSG:32614', lines)
+        cent_layer = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
+        c_feats = []
+        for zid, (x, y) in [(1, (x0, y0 - 5.0)), (2, (x0 + 400.0, y0 - 5.0))]:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+        matrix_layer = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double'
+            '&field=Matriz_L:double&field=Matriz_P_I:double&field=Matriz_P_II:double',
+            'od', 'memory')
+        m_feat = QgsFeature(matrix_layer.fields())
+        for nome, val in (('origem', 1), ('destino', 2), ('fluxo', 4000.0),
+                          ('Matriz_L', 3000.0), ('Matriz_P_I', 400.0),
+                          ('Matriz_P_II', 200.0)):
+            m_feat.setAttribute(nome, val)
+        matrix_layer.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road_layer)
+        d.taCentroidsCombo.setLayer(cent_layer)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix_layer)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('fluxo')
+        d.taMethod.setCurrentIndex(method_index)
+        d.taMaxIter.setValue(30)
+        d.taContractCheck.setChecked(contrair)
+        d.taExportGmnsCheck.setChecked(exportar_gmns)
+        self._ultimo_tmpdir = tmpdir
+        if multiclass:
+            d.taClassPnt.click()
+
+        published = {}
+        summaries = {}
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published[table] = layer
+            return layer
+
+        def _mock_gpkg(layer, path, table, ctx):
+            summaries[table] = layer
+            return 'uri'
+
+        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for lyr in published.values()]))
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   side_effect=_mock_gpkg):
+            d.run_assignment()
+        # 'warning' = gap alvo não atingido (SUE com poucas iterações); não é erro.
+        self.assertIn(d.last_message[0], ('success', 'warning'), d.last_message)
+        resumo = [t for t in summaries if t.endswith('_resumo')]
+        self.assertEqual(len(resumo), 1)
+        rows = {f['chave']: f['valor'] for f in summaries[resumo[0]].getFeatures()}
+        layer = [lyr for t, lyr in published.items() if not t.endswith('_skim')][0]
+        return layer, rows, d.last_message[1]
+
+    @staticmethod
+    def _saida_por_arco(layer):
+        """Linhas numéricas da camada de saída, na ordem das feições."""
+        from qgis.core import NULL
+        out = []
+        for feat in layer.getFeatures():
+            row = [feat.geometry().asWkt(3)]
+            for fld in layer.fields():
+                val = feat[fld.name()]
+                if isinstance(val, float):
+                    row.append(val)
+                elif val == NULL:
+                    row.append(None)
+            out.append(row)
+        return out
+
+    def _assert_saidas_iguais(self, a, b):
+        self.assertEqual(len(a), len(b))
+        for ra, rb in zip(a, b):
+            self.assertEqual(ra[0], rb[0])
+            self.assertEqual(len(ra), len(rb))
+            for va, vb in zip(ra[1:], rb[1:]):
+                if va is None or vb is None:
+                    self.assertEqual(va, vb)
+                else:
+                    self.assertAlmostEqual(va, vb, delta=1e-6 * max(1.0, abs(va)))
+
+    # --- GMNS: importar e exportar pelo painel (D9, passo 15) --------------
+
+    GMNS_FIXTURE = os.path.join(
+        os.path.dirname(__file__), 'data', 'gmns_osm2gmns')
+
+    def _mock_write_publicando(self):
+        """Mocka ``_write_layer_to_gpkg``: registra a camada no projeto e a devolve."""
+        from qgis.core import QgsProject
+        project = QgsProject.instance()
+        published = {}
+
+        def _write(layer, table):
+            project.addMapLayer(layer)
+            published[table] = layer
+            return layer
+
+        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for lyr in published.values()]))
+        return published
+
+    @staticmethod
+    def _escreve_gmns_sintetico(pasta):
+        """T com 4 nós em graus; link 5 só para bicicleta; 3 regras de movimento."""
+        import csv as _csv
+        nos = [(1, -43.950, -19.920), (2, -43.940, -19.920),
+               (3, -43.940, -19.910), (4, -43.930, -19.920)]
+        with open(os.path.join(pasta, 'node.csv'), 'w', newline='') as fh:
+            w = _csv.writer(fh)
+            w.writerow(['node_id', 'x_coord', 'y_coord'])
+            w.writerows(nos)
+        links = [  # id, de, para, directed, free_speed, lanes, capacity, allowed_uses
+            (1, 1, 2, 1, 50, 2, 900, 'auto'), (2, 2, 3, 1, 40, 1, 800, 'auto'),
+            (3, 2, 4, 1, 60, 2, 900, 'auto'), (4, 2, 1, 1, 50, 2, 900, 'auto'),
+            (5, 3, 4, 1, 20, 1, 500, 'bike'),
+        ]
+        with open(os.path.join(pasta, 'link.csv'), 'w', newline='') as fh:
+            w = _csv.writer(fh)
+            w.writerow(['link_id', 'from_node_id', 'to_node_id', 'directed',
+                        'free_speed', 'lanes', 'capacity', 'allowed_uses'])
+            w.writerows(links)
+        with open(os.path.join(pasta, 'movement.csv'), 'w', newline='') as fh:
+            w = _csv.writer(fh)
+            w.writerow(['mvmt_id', 'node_id', 'ib_link_id', 'ob_link_id',
+                        'penalty', 'prohibited'])
+            w.writerow([1, 2, 1, 2, '', 1])       # proibição
+            w.writerow([2, 2, 1, 3, 15, 0])       # penalidade
+            w.writerow([3, 2, 1, 99, '', 1])      # link inexistente: descartada
+
+    # --- Select link analysis (D4, D5) ---------------------------------
+
+    def _setup_select_link(self, scenario_name='Base', method_index=4):
+        """Prepara rede, centróides, matriz e camada de alocação para testes de select-link."""
+        published, zone_node = self._run_assignment_for_skim(
+            skim_checked=False, scenario_name=scenario_name,
+            method_index=method_index,
+        )
+        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
+        assign_table, assign_layer = published[0]
+        self.assertEqual(self.dialog.taCalibAssignCombo.currentLayer(), assign_layer)
+        return assign_table, assign_layer, zone_node
+
+    # --- Gravity demand model (issue #8, D7) ------------------------------
+
+    GRAVITY_DEMAND = {
+        (1, 2): 300.0, (2, 1): 280.0, (2, 3): 600.0,
+        (3, 2): 580.0, (1, 3): 40.0, (3, 1): 50.0,
+    }
+
+    def _gravity_setup(self, demand=None, with_fields=False, prod_attr=None,
+                       road_lines=None, cent_pos=None):
+        """Rede, 3 centroides e matriz OD completa; mocka a gravação no GPKG.
+
+        Devolve a lista ``published`` de ``(tabela, camada)`` gravadas.
+        """
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+
+        road_layer = self._line_layer('EPSG:32614', road_lines or [
+            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
+            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
+        ])
+        extra = '&field=prod:double&field=attr:double' if with_fields else ''
+        cent_layer = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int' + extra, 'centroids', 'memory')
+        prod_attr = prod_attr or {}
+        c_feats = []
+        for zid, (x, y) in (cent_pos or [(1, (700000.0, 4830005.0)),
+                                         (2, (700100.0, 4830050.0)),
+                                         (3, (700100.0, 4830095.0))]):
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            if with_fields:
+                p, a = prod_attr.get(zid, (None, None))
+                feat.setAttribute('prod', p)
+                feat.setAttribute('attr', a)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+
+        matrix_layer = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double',
+            'od', 'memory')
+        m_feats = []
+        for (o, d), v in (demand or self.GRAVITY_DEMAND).items():
+            feat = QgsFeature(matrix_layer.fields())
+            feat.setAttribute('origem', o)
+            feat.setAttribute('destino', d)
+            feat.setAttribute('fluxo', v)
+            m_feats.append(feat)
+        matrix_layer.dataProvider().addFeatures(m_feats)
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+
+        d = self.dialog
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road_layer)
+        d.taCentroidsCombo.setLayer(cent_layer)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix_layer)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('fluxo')
+        d.taMethod.setCurrentIndex(0)  # AoN: custos fixos, laço converge em 2
+
+        published = []
+
+        def _mock_write(layer, table):
+            project.addMapLayer(layer)
+            published.append((table, layer))
+            return layer
+
+        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for _t, lyr in published]))
+        return published
+
+    def _run_gravity(self):
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_gravity_model()
+
+    @staticmethod
+    def _layer_matrix(layer):
+        return {(f['origem'], f['destino']): f['demanda']
+                for f in layer.getFeatures()}
+
+    def _gravity_com_cadeias(self, contrair, feedback, method_index):
+        """Gravidade na rede em laço com cadeias de grau 2; devolve ``{(o, d): demanda}``."""
+        y0, y1, x0 = 4830000.0, 4830100.0, 700000.0
+        lines = [[(x0 + 100.0 * i, y0), (x0 + 100.0 * (i + 1), y0)] for i in range(4)]
+        lines += [
+            [(x0, y0), (x0, y1)], [(x0, y1), (x0 + 200.0, y1)],
+            [(x0 + 200.0, y1), (x0 + 400.0, y1)], [(x0 + 400.0, y1), (x0 + 400.0, y0)],
+        ]
+        published = self._gravity_setup(
+            road_lines=lines,
+            cent_pos=[(1, (x0, y0 - 5.0)), (2, (x0 + 400.0, y0 - 5.0)),
+                      (3, (x0 + 200.0, y1 + 5.0))])
+        d = self.dialog
+        d.taMethod.setCurrentIndex(method_index)
+        d.taContractCheck.setChecked(contrair)
+        d.taGravityFeedback.setChecked(feedback)
+        mapas = []
+        original = d._contrair_para_alocacao
+
+        def _espia(*args, **kwargs):
+            resultado = original(*args, **kwargs)
+            mapas.append(resultado[2])
+            return resultado
+
+        d._contrair_para_alocacao = _espia
+        self._run_gravity()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual([t for t, _l in published], [self.PREF + 'matriz_od_gravidade'])
+        # A contração de fato aconteceu (ou não) conforme a caixa.
+        self.assertEqual(len(mapas), 1)
+        self.assertEqual(mapas[0] is not None, contrair)
+        return self._layer_matrix(published[0][1])
+
+    # --- Controle de interseções e conversões (issue #9, passo 8) -----------
+
+    def _intersection_setup(self, demand=100.0):
+        """Rede em Y/losango com interseção C=(700100, 4830000) e duas rotas C -> D.
+
+        Links com ``link_id`` explícito:
+        - ``L_in``:   (700000, 4830000) -> C (100 m)
+        - ``L_fast``: C -> (700200, 4830000) (100 m, direto em frente)
+        - ``L_alt1``: C -> (700100, 4830150) (150 m, dobra à esquerda)
+        - ``L_alt2``: (700100, 4830150) -> (700200, 4830000) (~180 m)
+
+        Centróides: zona 1 em (700000, 4830000) e zona 2 em (700200, 4830000).
+        """
+        from qgis.core import (
+            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+        )
+
+        road = QgsVectorLayer(
+            'LineString?crs=EPSG:32614&field=link_id:string&field=vel_livre:double',
+            'malha_inter', 'memory')
+        segs = [
+            ('L_in', [(700000.0, 4830000.0), (700100.0, 4830000.0)], 60.0),
+            ('L_fast', [(700100.0, 4830000.0), (700200.0, 4830000.0)], 60.0),
+            ('L_alt1', [(700100.0, 4830000.0), (700100.0, 4830150.0)], 60.0),
+            ('L_alt2', [(700100.0, 4830150.0), (700200.0, 4830000.0)], 60.0),
+        ]
+        r_feats = []
+        for lid, pts, vel in segs:
+            feat = QgsFeature(road.fields())
+            feat.setGeometry(QgsGeometry.fromPolylineXY(
+                [QgsPointXY(x, y) for x, y in pts]))
+            feat.setAttribute('link_id', lid)
+            feat.setAttribute('vel_livre', vel)
+            r_feats.append(feat)
+        road.dataProvider().addFeatures(r_feats)
+        road.updateExtents()
+
+        cent = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int', 'cent_inter', 'memory')
+        c_feats = []
+        for zid, (x, y) in [(1, (700000.0, 4830000.0)), (2, (700200.0, 4830000.0))]:
+            feat = QgsFeature(cent.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent.dataProvider().addFeatures(c_feats)
+        cent.updateExtents()
+
+        od = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double',
+            'od_inter', 'memory')
+        m_feat = QgsFeature(od.fields())
+        m_feat.setAttribute('origem', 1)
+        m_feat.setAttribute('destino', 2)
+        m_feat.setAttribute('fluxo', float(demand))
+        od.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road, cent, od])
+        self.addCleanup(project.removeAllMapLayers)
+
+        d = self.dialog
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road)
+        d.taIdField.setField('link_id')
+        d.taCentroidsCombo.setLayer(cent)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(od)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('fluxo')
+        d.taMethod.setCurrentIndex(0)  # AoN
+        d.taScenarioName.setText('')
+        d.taIntersectionsCombo.setLayer(None)
+        d.taTurnsCombo.setLayer(None)
+        d.taOsmRestrictionsFile.setFilePath('')
+        d.taIntersectionFlowDelayCheck.setChecked(False)
+
+        published = []
+        d._write_layer_to_gpkg = lambda layer, table: (
+            published.append((table, layer)) or layer)
+        return published, (700100.0, 4830000.0)
+
+    def _class_table_urban_setup(self):
+        """Prepara rede urbana (1 link secondary de 1000 m), centróides, matriz OD e posto."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
+
+        d = self.dialog
+        project = QgsProject.instance()
+
+        road = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=link_id:string&field=classe_funcional:string',
+            'malha_urb_cls', 'memory',
+        )
+        rf = QgsFeature(road.fields())
+        rf.setGeometry(QgsGeometry.fromPolylineXY([
+            QgsPointXY(300000.0, 7400000.0),
+            QgsPointXY(301000.0, 7400000.0),
+        ]))
+        rf.setAttributes(['L1', 'secondary'])
+        road.dataProvider().addFeatures([rf])
+        road.updateExtents()
+
+        cents = QgsVectorLayer(
+            'Point?crs=EPSG:31983&field=zone_id:int', 'cents_cls', 'memory',
+        )
+        c_feats = []
+        for zid, x in ((1, 300000.0), (2, 301000.0)):
+            cf = QgsFeature(cents.fields())
+            cf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, 7400000.0)))
+            cf.setAttributes([zid])
+            c_feats.append(cf)
+        cents.dataProvider().addFeatures(c_feats)
+        cents.updateExtents()
+
+        matrix = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=fluxo:double',
+            'od_cls', 'memory',
+        )
+        mf = QgsFeature(matrix.fields())
+        mf.setAttributes([1, 2, 500.0])
+        matrix.dataProvider().addFeatures([mf])
+
+        posts = QgsVectorLayer(
+            'Point?crs=EPSG:31983&field=posto:string&field=vmd:double',
+            'postos_cls', 'memory',
+        )
+        pf = QgsFeature(posts.fields())
+        pf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(300500.0, 7400000.0)))
+        pf.setAttributes(['P1', 500.0])
+        posts.dataProvider().addFeatures([pf])
+        posts.updateExtents()
+
+        layers = [road, cents, matrix, posts]
+        project.addMapLayers(layers)
+        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in layers]))
+
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road)
+        d.taIdField.setField('link_id')
+        d.taCentroidsCombo.setLayer(cents)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('fluxo')
+        d.taCountsCombo.setLayer(posts)
+        d.taCountField.setField('vmd')
+        d.taPostIdField.setField('posto')
+        d.taMethod.setCurrentIndex(4)  # BFW
+        d.taMaxIter.setValue(20)
+        d.taOdmeOuterIter.setValue(2)
+        d.taOdmeInnerIter.setValue(5)
+
+        published = []
+
+        def _fake_write(mem, tbl):
+            project.addMapLayer(mem)
+            self.addCleanup(lambda lid=mem.id(): project.removeMapLayers([lid]))
+            published.append((tbl, mem))
+            return mem
+
+        d._write_layer_to_gpkg = _fake_write
+        return published
+
+
+class TrafficAssignmentPanelTest(_PanelTestBase):
+    """Highway panel (HighwayPanel): official network, no urban-only inputs."""
+
+    PANEL_CLS = HighwayPanel
+
 
     def test_all_tab_pages_are_resizable_scroll_areas(self):
         """All 5 pages of taTabs are (or contain) a QScrollArea with widgetResizable (D4)."""
@@ -86,58 +1323,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
                 self.assertTrue(page.isAncestorOf(self.dialog.taAssignParamsGroup))
             else:
                 self.assertFalse(page.isAncestorOf(self.dialog.taAssignParamsGroup))
-
-    def test_params_split_between_capacity_and_assignment_tabs(self):
-        """Parameters split cleanly between taParamsGroup and taAssignParamsGroup with FFS mirrored (D1–D3)."""
-        assign_keys = set(self.dialog.ASSIGNMENT_PARAM_KEYS)
-        shared_keys = set(self.dialog.SHARED_PARAM_KEYS)
-        self.assertIn('vel_livre', shared_keys)
-        self.assertIn('mao_unica', assign_keys)
-
-        for key in traffic_params.PARAMS:
-            editor, _fix, _fld = self.dialog._traffic_param_widgets[key]
-            if key not in assign_keys or key in shared_keys:
-                self.assertTrue(self.dialog.taParamsGroup.isAncestorOf(editor), key)
-                self.assertFalse(self.dialog.taAssignParamsGroup.isAncestorOf(editor), key)
-            else:
-                self.assertTrue(self.dialog.taAssignParamsGroup.isAncestorOf(editor), key)
-                self.assertFalse(self.dialog.taParamsGroup.isAncestorOf(editor), key)
-
-        self.assertIn('vel_livre', self.dialog._traffic_param_mirrors)
-        mirror_ed, mirror_fix, mirror_fld = self.dialog._traffic_param_mirrors['vel_livre']
-        for widget in (mirror_ed, mirror_fix, mirror_fld):
-            self.assertTrue(self.dialog.taAssignParamsGroup.isAncestorOf(widget))
-            self.assertFalse(self.dialog.taParamsGroup.isAncestorOf(widget))
-
-        mao_ed, mao_fix, mao_fld = self.dialog._traffic_param_widgets['mao_unica']
-        cap_page = self.dialog.taTabs.widget(1)
-        for widget in (mao_ed, mao_fix, mao_fld):
-            self.assertFalse(cap_page.isAncestorOf(widget))
-
-        # Check row counts (1 header + parameter rows) in catalogue order
-        cap_keys = [
-            k for k in traffic_params.PARAMS
-            if k not in assign_keys or k in shared_keys
-        ]
-        assign_ordered = [k for k in traffic_params.PARAMS if k in assign_keys]
-        self.assertEqual(self.dialog.taParamsGrid.rowCount(), len(cap_keys) + 1)
-        self.assertEqual(self.dialog.taAssignParamsGrid.rowCount(), len(assign_ordered) + 1)
-
-        # Shared FFS tooltip present on both tabs
-        expected_tip = self.dialog.tr(
-            'Shared with the Capacity/Assignment tab: it feeds both the HCM '
-            'base capacity and the free-flow time.'
-        )
-        ffs_cap_row = cap_keys.index('vel_livre') + 1
-        ffs_asg_row = assign_ordered.index('vel_livre') + 1
-        self.assertEqual(
-            self.dialog.taParamsGrid.itemAtPosition(ffs_cap_row, 0).widget().toolTip(),
-            expected_tip,
-        )
-        self.assertEqual(
-            self.dialog.taAssignParamsGrid.itemAtPosition(ffs_asg_row, 0).widget().toolTip(),
-            expected_tip,
-        )
 
     def test_ffs_mirror_synchronizes_both_ways_and_single_override(self):
         """Changing FFS value, Fix or field in either tab updates the other, and _traffic_overrides emits vel_livre once (D2)."""
@@ -584,18 +1769,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             self.assertEqual(self.dialog.last_message[0], 'critical')
             self.assertIn('Falha ao obter recorte', self.dialog.last_message[1])
 
-    # --- D1/D2/D9: download button and source list ---------------------------
-
-    RELATORIO = {
-        'uf': 'MG', 'bbox_4674': (1.0, 2.0, 3.0, 4.0), 'crs': 'EPSG:31983',
-        'fontes': [{'id': 'dnit_snv', 'nome': 'Malha DNIT', 'baixadas': 3,
-                    'nulas': 0, 'fora_do_recorte': 0, 'limpeza': {},
-                    'removidas_inteiras': 0, 'aparadas': 0,
-                    'metros_removidos': 0.0, 'linhas': 3, 'vazia': False}],
-        'costura': {'no_no': 0, 't': 0, 'total': 0, 'costuradas': 0},
-        'feicoes': 3,
-    }
-
     @patch('desire_lines.traffic_panel.gisbr_bridge.fontes_rodoviarias')
     def test_reload_sources_repopulates_on_uf_change(self, mock_fontes):
         """The source list repopulates when the UF changes; items are checked and carry the id (D2)."""
@@ -637,49 +1810,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
 
             self.dialog.taSources.item(0).setCheckState(Qt.CheckState.Checked)
             self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
-
-    def _run_download_to_task(self, mock_fontes, sources=None):
-        """Call run_download with addTask mocked; return the task and the mock app (D1)."""
-        mock_fontes.return_value = sources or [{'id': 'dnit_snv', 'nome': 'Malha DNIT'}]
-        mock_iface = MagicMock()
-        with patch('desire_lines.traffic_panel.iface', mock_iface), \
-             patch('desire_lines.ui_common.iface', mock_iface), \
-             patch('desire_lines.traffic.gisbr_bridge.is_available',
-                   return_value=True), \
-             patch('desire_lines.traffic_panel.QgsApplication') as mock_app:
-            self.dialog.taNetFromGisbr.setChecked(True)
-            self.dialog.taUf.setText('MG')
-            self.dialog.run_download()
-            button_enabled = self.dialog.taDownloadNetwork.isEnabled()
-        add_task = mock_app.taskManager.return_value.addTask
-        add_task.assert_called_once()
-        return add_task.call_args[0][0], button_enabled
-
-    def _finish_task(self, task, baixar_kwargs):
-        """Run the task inline (no task manager) and emit finished, with iface mocked (D1)."""
-        from qgis.core import QgsProject, QgsVectorLayer
-        loaded = []
-
-        def _add_vector_layer(uri, name, provider):
-            lyr = QgsVectorLayer(uri, name, provider)
-            QgsProject.instance().addMapLayers([lyr])
-            self.addCleanup(
-                lambda: QgsProject.instance().removeMapLayers([lyr.id()]))
-            loaded.append(lyr)
-            return lyr
-
-        mock_iface = MagicMock()
-        mock_iface.addVectorLayer.side_effect = _add_vector_layer
-        with patch('desire_lines.traffic_panel.iface', mock_iface), \
-             patch('desire_lines.ui_common.iface', mock_iface), \
-             patch('desire_lines.traffic.gisbr_bridge.is_available',
-                   return_value=True), \
-             patch('desire_lines.traffic.malha_gisbr.baixar_malha',
-                   **baixar_kwargs) as mock_baixar:
-            ok = task.run()
-            task.finished(ok)
-            button_enabled = self.dialog.taDownloadNetwork.isEnabled()
-        return ok, mock_baixar, loaded, button_enabled
 
     @patch('desire_lines.traffic_panel.gisbr_bridge.fontes_rodoviarias')
     def test_run_download_selects_layer_and_marks_from_layer(self, mock_fontes):
@@ -784,13 +1914,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(self.dialog.last_message[0], 'critical')
         self.assertIn('SP: limite indisponível', self.dialog.last_message[1])
 
-    def _done_task(self, **kwargs):
-        from types import SimpleNamespace
-        fields = {'cancelado': False, 'erro': None, 'uri': None,
-                  'tabela': 'malha_gisbr_mg', 'relatorio': None}
-        fields.update(kwargs)
-        return SimpleNamespace(**fields)
-
     def test_on_download_concluido_success_selects_layer(self):
         """A successful task loads its URI, selects it in taNetworkCombo and marks taNetFromLayer (D1)."""
         from qgis.core import QgsProject
@@ -869,36 +1992,20 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         mock_baixar.assert_not_called()
         self.assertEqual(self.dialog.last_message[0], 'critical')
 
-    # --- Issue #12: urban OSM download mode ---------------------------------
-
-    RELATORIO_OSM = {
-        'fonte': 'osm',
-        'bbox_4674': (-44.0, -20.0, -43.9, -19.9),
-        'crs': 'EPSG:31983',
-        'consolidacao': {
-            'raio_m': 20.0,
-            'nos_antes': 120,
-            'nos_depois': 95,
-            'arcos_antes': 180,
-            'arcos_depois': 160,
-            'grupos': 12,
-        },
-        'atributos': {
-            'total': 160,
-            'sem_lanes': 14,
-            'sem_maxspeed': 22,
-            'por_classe': {},
-        },
-        'feicoes': 160,
-        'tempos_s': {
-            'download': 1.2,
-            'topologia': 0.3,
-            'filtro': 0.1,
-            'consolidacao': 0.4,
-            'camada': 0.2,
-            'total': 2.2,
-        },
-    }
+    @patch('desire_lines.traffic_panel.gisbr_bridge.fontes_rodoviarias')
+    def test_highway_panel_official_mode_enables_sources_and_download(self, mock_fontes):
+        """Highway scope: network type fixed on 'oficial' — sources enabled, download needs only a UF (#31)."""
+        mock_fontes.return_value = [{'id': 'dnit_snv', 'nome': 'Malha DNIT'}]
+        with patch('desire_lines.traffic.gisbr_bridge.is_available',
+                   return_value=True), \
+             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel',
+                   return_value=False):
+            self.dialog.taNetFromGisbr.setChecked(True)
+            self.dialog.taUf.setText('MG')
+            self.assertEqual(self.dialog._malha_tipo(), 'oficial')
+            self.assertTrue(self.dialog.taSources.isEnabled())
+            self.assertTrue(self.dialog.taLabelSources.isEnabled())
+            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
 
     def test_malha_tipo_has_oficial_and_osm(self):
         """taMalhaTipo exposes 'oficial' (default) and 'osm' (decisão 3)."""
@@ -907,212 +2014,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         datas = [combo.itemData(i) for i in range(combo.count())]
         self.assertEqual(datas, ['oficial', 'osm'])
         self.assertEqual(self.dialog._malha_tipo(), 'oficial')
-
-    @patch('desire_lines.traffic_panel.gisbr_bridge.fontes_rodoviarias')
-    def test_osm_mode_disables_sources_and_gates_download_on_osm_disponivel(
-            self, mock_fontes):
-        """With 'osm', taSources is disabled and download requires gisbr_bridge.osm_disponivel()."""
-        from qgis.core import QgsProject
-        mock_fontes.return_value = [{'id': 'dnit_snv', 'nome': 'Malha DNIT'}]
-        with patch('desire_lines.traffic.gisbr_bridge.is_available',
-                   return_value=True), \
-             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel',
-                   return_value=False):
-            self.dialog.taNetFromGisbr.setChecked(True)
-            self.dialog.taUf.setText('MG')
-            self.dialog.taMalhaTipo.setCurrentIndex(
-                self.dialog.taMalhaTipo.findData('oficial'))
-            self.assertTrue(self.dialog.taSources.isEnabled())
-            self.assertTrue(self.dialog.taLabelSources.isEnabled())
-            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
-
-            # Switch to OSM with osm_disponivel() == False
-            self.dialog.taMalhaTipo.setCurrentIndex(
-                self.dialog.taMalhaTipo.findData('osm'))
-            self.assertFalse(self.dialog.taSources.isEnabled())
-            self.assertFalse(self.dialog.taLabelSources.isEnabled())
-            self.assertFalse(self.dialog.taDownloadNetwork.isEnabled())
-            self.assertIn('OSM', self.dialog.taGisbrWarning.text())
-
-        # With osm_disponivel() == True, download works even with no checked sources
-        with patch('desire_lines.traffic.gisbr_bridge.is_available',
-                   return_value=True), \
-             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel',
-                   return_value=True):
-            self.dialog.taSources.clear()
-            self.dialog._update_traffic_tab_state()
-            self.assertFalse(self.dialog.taSources.isEnabled())
-            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
-
-            # Regional recorte without selection disables download
-            self.dialog.taRecorte.clear()
-            self.dialog.taRecorteTipo.setCurrentIndex(
-                self.dialog.taRecorteTipo.findData('rm'))
-            self.dialog._update_traffic_tab_state()
-            self.assertFalse(self.dialog.taDownloadNetwork.isEnabled())
-            self.dialog.taRecorte.addItem('Grande BH', '04501')
-            self.dialog.taRecorte.setCurrentIndex(0)
-            self.dialog._update_traffic_tab_state()
-            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
-
-            # Centroid mode without UF: disabled until a centroids layer is chosen
-            self.dialog.taRecorteTipo.setCurrentIndex(
-                self.dialog.taRecorteTipo.findData('centroides'))
-            self.dialog.taUf.setText('')
-            self.dialog.taCentroidsCombo.setLayer(None)
-            self.dialog._update_traffic_tab_state()
-            self.assertFalse(self.dialog.taDownloadNetwork.isEnabled())
-
-            cent = self._point_layer('EPSG:31983', [(1, 0.0, 0.0), (2, 100.0, 100.0)])
-            QgsProject.instance().addMapLayers([cent])
-            self.addCleanup(lambda: QgsProject.instance().removeMapLayers([cent.id()]))
-            self.dialog.taCentroidsCombo.setLayer(cent)
-            self.dialog._update_traffic_tab_state()
-            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
-
-    @patch('desire_lines.traffic_panel.gisbr_bridge.limite_recorte')
-    @patch('desire_lines.traffic_panel.gisbr_bridge.limite_uf')
-    def test_run_download_osm_mode_table_names_for_uf_recorte_and_centroids(
-            self, mock_limite_uf, mock_limite_recorte):
-        """OSM run_download sets tipo_malha='osm' and table malha_osm_<uf ou recorte>."""
-        from qgis.core import QgsGeometry, QgsProject
-        pol_uf = QgsGeometry.fromWkt('POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))')
-        pol_rm = QgsGeometry.fromWkt('POLYGON((0 0, 0.5 0, 0.5 0.5, 0 0.5, 0 0))')
-        mock_limite_uf.return_value = pol_uf
-        mock_limite_recorte.return_value = pol_rm
-
-        mock_iface = MagicMock()
-        with patch('desire_lines.traffic_panel.iface', mock_iface), \
-             patch('desire_lines.ui_common.iface', mock_iface), \
-             patch('desire_lines.traffic.gisbr_bridge.is_available', return_value=True), \
-             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel', return_value=True), \
-             patch('desire_lines.traffic_panel.QgsApplication') as mock_app:
-            self.dialog.taNetFromGisbr.setChecked(True)
-            self.dialog.taMalhaTipo.setCurrentIndex(
-                self.dialog.taMalhaTipo.findData('osm'))
-            self.dialog.taUf.setText('MG')
-
-            # 1) Whole state (uf) -> malha_osm_mg
-            self.dialog.taRecorteTipo.setCurrentIndex(
-                self.dialog.taRecorteTipo.findData('uf'))
-            self.dialog.run_download()
-            task_uf = mock_app.taskManager.return_value.addTask.call_args[0][0]
-            self.assertEqual(task_uf.tipo_malha, 'osm')
-            self.assertEqual(task_uf.tabela, 'malha_osm_mg')
-            self.assertIs(task_uf.limite, pol_uf)
-            self.assertEqual(task_uf.ids_fontes, [])
-
-            # 2) Regional recorte (rm) -> malha_osm_rm_04501
-            self.dialog._download_task = None
-            self.dialog.taRecorteTipo.setCurrentIndex(
-                self.dialog.taRecorteTipo.findData('rm'))
-            self.dialog.taRecorte.clear()
-            self.dialog.taRecorte.addItem('Grande BH', '04501')
-            self.dialog.taRecorte.setCurrentIndex(0)
-            self.dialog.run_download()
-            task_rm = mock_app.taskManager.return_value.addTask.call_args[0][0]
-            self.assertEqual(task_rm.tipo_malha, 'osm')
-            self.assertEqual(task_rm.tabela, 'malha_osm_rm_04501')
-            self.assertIs(task_rm.limite, pol_rm)
-
-            # 3) Centroids without UF -> malha_osm_centroides
-            self.dialog._download_task = None
-            cent = self._point_layer('EPSG:31983', [(1, 0.0, 0.0), (2, 100.0, 100.0)])
-            QgsProject.instance().addMapLayers([cent])
-            self.addCleanup(lambda: QgsProject.instance().removeMapLayers([cent.id()]))
-            self.dialog.taCentroidsCombo.setLayer(cent)
-            self.dialog.taZoneIdField.setField('id')
-            self.dialog.taRecorteTipo.setCurrentIndex(
-                self.dialog.taRecorteTipo.findData('centroides'))
-            self.dialog.taUf.setText('')
-            self.dialog.run_download()
-            task_cent = mock_app.taskManager.return_value.addTask.call_args[0][0]
-            self.assertEqual(task_cent.tipo_malha, 'osm')
-            self.assertEqual(task_cent.tabela, 'malha_osm_centroides')
-            self.assertIsNone(task_cent.limite)
-            self.assertIsNotNone(task_cent.bbox)
-
-    @patch('desire_lines.traffic_panel.gisbr_bridge.limite_uf')
-    def test_run_download_osm_end_to_end_and_error(self, mock_limite_uf):
-        """OSM run_download -> task.run -> concluida loads malha_osm_mg and reports consolidation/attrs."""
-        import os
-        import tempfile
-        from qgis.core import QgsGeometry, QgsProject, QgsVectorLayer
-        from desire_lines.traffic import malha_osm
-        from desire_lines.traffic.outputs import _create_field
-
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        out_path = os.path.join(tmp.name, 'out.gpkg')
-        self.dialog.taOutputFile.setFilePath(out_path)
-        mock_limite_uf.return_value = QgsGeometry.fromWkt(
-            'POLYGON((-44 -20, -43.9 -20, -43.9 -19.9, -44 -19.9, -44 -20))')
-
-        layer = self._line_layer('EPSG:31983', self.GEO_LINES)
-        _tipo_qgis = {'Integer': 'int', 'Integer64': 'int64', 'Real': 'double'}
-        layer.dataProvider().addAttributes([
-            _create_field(n, _tipo_qgis.get(t, 'string'))
-            for n, t in malha_osm.ESQUEMA_OSM.items()
-        ])
-        layer.updateFields()
-
-        loaded = []
-
-        def _add_vector_layer(uri, name, provider):
-            lyr = QgsVectorLayer(uri, name, provider)
-            QgsProject.instance().addMapLayers([lyr])
-            self.addCleanup(
-                lambda: QgsProject.instance().removeMapLayers([lyr.id()]))
-            loaded.append(lyr)
-            return lyr
-
-        mock_iface = MagicMock()
-        mock_iface.addVectorLayer.side_effect = _add_vector_layer
-        with patch('desire_lines.traffic_panel.iface', mock_iface), \
-             patch('desire_lines.ui_common.iface', mock_iface), \
-             patch('desire_lines.traffic.gisbr_bridge.is_available', return_value=True), \
-             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel', return_value=True), \
-             patch('desire_lines.traffic_panel.QgsApplication') as mock_app:
-            self.dialog.taNetFromGisbr.setChecked(True)
-            self.dialog.taMalhaTipo.setCurrentIndex(
-                self.dialog.taMalhaTipo.findData('osm'))
-            self.dialog.taUf.setText('MG')
-            self.dialog.taRecorteTipo.setCurrentIndex(
-                self.dialog.taRecorteTipo.findData('uf'))
-            self.dialog.run_download()
-            task = mock_app.taskManager.return_value.addTask.call_args[0][0]
-
-            with patch('desire_lines.traffic.malha_osm.baixar_malha_osm',
-                       return_value=(layer, dict(self.RELATORIO_OSM))) as mock_osm:
-                ok = task.run()
-                task.finished(ok)
-
-        self.assertTrue(ok)
-        mock_osm.assert_called_once()
-        self.assertEqual(len(loaded), 1)
-        self.assertEqual(task.uri, out_path + '|layername=malha_osm_mg')
-        self.assertIs(self.dialog.taNetworkCombo.currentLayer(), loaded[0])
-        self.assertTrue(self.dialog.taNetFromLayer.isChecked())
-        self.assertIsNone(self.dialog._download_task)
-        level, msg = self.dialog.last_message
-        self.assertEqual(level, 'warning')
-        self.assertIn('malha_osm_mg', msg)
-        self.assertIn('120 → 95', msg)
-        self.assertIn('180 → 160', msg)
-        self.assertIn('14 without lanes', msg)
-        self.assertIn('22 without maxspeed', msg)
-
-        # Failure in OSM task becomes a critical message with error text
-        self.dialog._download_task = object()
-        with patch('desire_lines.traffic_panel.iface', mock_iface), \
-             patch('desire_lines.ui_common.iface', mock_iface):
-            self.dialog._on_download_concluido(self._done_task(
-                erro='OSM/Overpass: 429',
-                tabela='malha_osm_mg',
-                tipo_malha='osm',
-            ))
-        self.assertEqual(self.dialog.last_message[0], 'critical')
-        self.assertIn('OSM/Overpass: 429', self.dialog.last_message[1])
 
     @patch('desire_lines.traffic_panel.QgsMessageLog.logMessage')
     def test_report_download_osm_logs_consolidation_attrs_and_times(self, mock_log):
@@ -1177,57 +2078,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertIn('nós 120 → 95', msg)
         self.assertIn('arcos 180 → 160', msg)
         self.assertIn('14 sem lanes, 22 sem maxspeed', msg)
-
-    # --- D1/D4: metric working CRS ------------------------------------------
-
-    # Sioux Falls area (UTM zone 14N): an L of two links and a centroid near
-    # each end, all in EPSG:4326.
-    GEO_LINES = [
-        [(-96.770, 43.610), (-96.760, 43.610)],
-        [(-96.760, 43.610), (-96.760, 43.620)],
-    ]
-    GEO_CENTROIDS = [(-96.7701, 43.6101), (-96.7601, 43.6199)]
-
-    @staticmethod
-    def _point_layer(authid, points):
-        """Memory Point layer in ``authid`` with integer field ``id``."""
-        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
-        layer = QgsVectorLayer(
-            'Point?crs={}&field=id:integer'.format(authid), 'centroids', 'memory')
-        feats = []
-        for zid, x, y in points:
-            feat = QgsFeature(layer.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
-            feat['id'] = zid
-            feats.append(feat)
-        layer.dataProvider().addFeatures(feats)
-        layer.updateExtents()
-        return layer
-
-    @staticmethod
-    def _line_layer(authid, lines):
-        """Memory LineString layer in ``authid`` with one feature per line."""
-        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
-        layer = QgsVectorLayer('LineString?crs={}'.format(authid), 'roads', 'memory')
-        feats = []
-        for line in lines:
-            feat = QgsFeature()
-            feat.setGeometry(QgsGeometry.fromPolylineXY(
-                [QgsPointXY(x, y) for x, y in line]))
-            feats.append(feat)
-        layer.dataProvider().addFeatures(feats)
-        layer.updateExtents()
-        return layer
-
-    @staticmethod
-    def _to_crs(points, src, dst):
-        from qgis.core import (QgsCoordinateReferenceSystem,
-                               QgsCoordinateTransform, QgsPointXY, QgsProject)
-        xform = QgsCoordinateTransform(QgsCoordinateReferenceSystem(src),
-                                       QgsCoordinateReferenceSystem(dst),
-                                       QgsProject.instance())
-        return [(p.x(), p.y()) for p in
-                (xform.transform(QgsPointXY(x, y)) for x, y in points)]
 
     def test_geographic_layer_is_reprojected_to_utm(self):
         """A 4326 layer and 4326 centroids end up in UTM 14N, in metres (D1, D4)."""
@@ -1551,68 +2401,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
 
         self.assertEqual(reported_arcs, published_layer.featureCount())
 
-    def _run_assignment_with_gap(self, final_gap, gap_tol, method_index=4):
-        """Roda run_assignment numa rede mínima com o gap final dublado em `final_gap`."""
-        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
-        from desire_lines.traffic import assignment as assignment_mod
-
-        road_layer = self._line_layer('EPSG:32614', [
-            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
-            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
-        ])
-        cent_layer = QgsVectorLayer('Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
-        c_feats = []
-        for zid, (x, y) in [(1, (700000.0, 4830005.0)), (2, (700100.0, 4830050.0))]:
-            feat = QgsFeature(cent_layer.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
-            feat.setAttribute('zone_id', zid)
-            c_feats.append(feat)
-        cent_layer.dataProvider().addFeatures(c_feats)
-        matrix_layer = QgsVectorLayer('None?field=origem:int&field=destino:int&field=fluxo:double', 'od', 'memory')
-        m_feat = QgsFeature(matrix_layer.fields())
-        m_feat.setAttribute('origem', 1)
-        m_feat.setAttribute('destino', 2)
-        m_feat.setAttribute('fluxo', 100.0)
-        matrix_layer.dataProvider().addFeatures([m_feat])
-
-        project = QgsProject.instance()
-        project.addMapLayers([road_layer, cent_layer, matrix_layer])
-        self.addCleanup(lambda: project.removeMapLayers([road_layer.id(), cent_layer.id(), matrix_layer.id()]))
-
-        self.dialog.taNetFromLayer.setChecked(True)
-        self.dialog.taNetworkCombo.setLayer(road_layer)
-        self.dialog.taCentroidsCombo.setLayer(cent_layer)
-        self.dialog.taZoneIdField.setField('zone_id')
-        self.dialog.taMatrixCombo.setLayer(matrix_layer)
-        self.dialog.taOriginField.setField('origem')
-        self.dialog.taDestField.setField('destino')
-        self.dialog.taValueField.setField('fluxo')
-        self.dialog.taMethod.setCurrentIndex(method_index)
-        self.dialog.taGapTol.setValue(gap_tol)
-
-        published_layers = []
-
-        def _mock_write(layer, table):
-            project.addMapLayer(layer)
-            published_layers.append(layer)
-            return layer
-
-        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
-        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in published_layers]))
-
-        real_assign = assignment_mod.assign
-
-        def falso_assign(*args, **kwargs):
-            flows, historico, stats = real_assign(*args, **kwargs)
-            stats['gap'] = final_gap
-            return flows, historico, stats
-
-        mock_iface = MagicMock()
-        with patch('desire_lines.traffic_panel.iface', mock_iface), \
-             patch('desire_lines.ui_common.iface', mock_iface), \
-             patch.object(assignment_mod, 'assign', falso_assign):
-            self.dialog.run_assignment()
-
     def test_methods_cfw_bfw_in_combo_behave_like_fw(self):
         """O combo traz CFW (3), BFW (4) e SUE (5); CFW e BFW habilitam iterações e gap como o FW."""
         self.assertEqual(
@@ -1740,35 +2528,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(self.dialog.last_message[0], 'warning')
         self.assertIn('5 removed as duplicates, 3 trimmed, 7 stitched',
                       self.dialog.last_message[1])
-
-    def _create_calib_assign_layer(self, crs='EPSG:31983', with_volume=True):
-        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
-        fields_def = 'field=link_id:string'
-        if with_volume:
-            fields_def += '&field=volume:double'
-        layer = QgsVectorLayer('LineString?crs={}&{}'.format(crs, fields_def), 'assign_layer', 'memory')
-        feat = QgsFeature(layer.fields())
-        feat.setGeometry(QgsGeometry.fromPolylineXY([
-            QgsPointXY(500000.0, 7400000.0),
-            QgsPointXY(501000.0, 7400000.0),
-        ]))
-        feat['link_id'] = 'L1'
-        if with_volume:
-            feat['volume'] = 500.0
-        layer.dataProvider().addFeatures([feat])
-        layer.updateExtents()
-        return layer
-
-    def _create_calib_posts_layer(self, crs='EPSG:31983', count=500.0):
-        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
-        layer = QgsVectorLayer('Point?crs={}&field=contagem:double&field=posto_id:string'.format(crs), 'posts_layer', 'memory')
-        feat = QgsFeature(layer.fields())
-        feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500500.0, 7400050.0)))
-        feat['contagem'] = count
-        feat['posto_id'] = 'P1'
-        layer.dataProvider().addFeatures([feat])
-        layer.updateExtents()
-        return layer
 
     def test_calibration_button_disabled_without_posts_layer(self):
         """taRunCalibration fica desabilitado sem camada de postos ou camada de alocação ou campo de contagem (D5)."""
@@ -2239,33 +2998,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             self.assertAlmostEqual(arc.t0, expected_t0)
             self.assertEqual(arc.capacity, 1234.0)
 
-    # --- D6 (decisão 6): connectors per zone and forbidden classes ----------
-
-    def test_d6_conector_widgets_in_assignment_tab_with_defaults(self):
-        """taConectoresPorZona (padrão 1) e taClassesProibidasConector (vazio) na aba Alocação."""
-        tabs = self.dialog.taTabs
-        assignment_page = tabs.widget(2)
-        for widget in (self.dialog.taConectoresPorZona,
-                       self.dialog.taClassesProibidasConector):
-            self.assertTrue(assignment_page.isAncestorOf(widget))
-            self.assertTrue(self.dialog.taAssignGroup.isAncestorOf(widget))
-            for idx in (0, 1, 3):
-                self.assertFalse(tabs.widget(idx).isAncestorOf(widget))
-        self.assertEqual(self.dialog.taConectoresPorZona.value(), 1)
-        self.assertEqual(self.dialog.taConectoresPorZona.minimum(), 1)
-        self.assertEqual(self.dialog.taClassesProibidasConector.text(), '')
-
-    def test_d6_classes_proibidas_parsing_do_campo(self):
-        """_conector_classes_proibidas separa por vírgula, ponto e vírgula ou espaço."""
-        d = self.dialog
-        self.assertEqual(d._conector_classes_proibidas(), ())
-        d.taClassesProibidasConector.setText('motorway, motorway_link')
-        self.assertEqual(
-            d._conector_classes_proibidas(), ('motorway', 'motorway_link'))
-        d.taClassesProibidasConector.setText(' motorway;trunk\tprimary ')
-        self.assertEqual(
-            d._conector_classes_proibidas(), ('motorway', 'trunk', 'primary'))
-
     def test_d6_build_traffic_network_n_conectores_e_subzonas(self):
         """build_traffic_network com n_conectores=2: sub-zonas e mapa por zona; k=1 mantém o contrato."""
         roads = [
@@ -2333,36 +3065,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         conn_fw = next(a for a in arcs
                        if a.scope == network.CONNECTOR_LINK_ID and a.forward)
         self.assertEqual(conn_fw.to_node, (50.0, 30.0))
-
-    def test_d6_run_odme_bloqueada_com_k_maior_que_um(self):
-        """run_odme com Conectores por zona > 1 só avisa e não prepara a rede."""
-        d = self.dialog
-        d.taConectoresPorZona.setValue(2)
-        d._prepare_assignment = MagicMock()
-        d.run_odme()
-        d._prepare_assignment.assert_not_called()
-        self.assertEqual(d.last_message[0], 'warning')
-        self.assertIn('multiple connectors per zone', d.last_message[1])
-
-    # --- D5: export calibrated OD matrix button in calibration tab ----------
-
-    @staticmethod
-    def _create_od_matrix_layer(rows, fields=('orig_id', 'dest_id', 'demanda_h')):
-        """Create an in-memory no-geometry OD matrix layer with given field names."""
-        from qgis.core import QgsFeature, QgsVectorLayer
-        o_fld, d_fld, v_fld = fields
-        uri = f'None?field={o_fld}:int&field={d_fld}:int&field={v_fld}:double'
-        layer = QgsVectorLayer(uri, 'od_matrix', 'memory')
-        feats = []
-        for o_val, d_val, v_val in rows:
-            feat = QgsFeature(layer.fields())
-            feat.setAttribute(o_fld, o_val)
-            feat.setAttribute(d_fld, d_val)
-            if v_val is not None:
-                feat.setAttribute(v_fld, v_val)
-            feats.append(feat)
-        layer.dataProvider().addFeatures(feats)
-        return layer
 
     def test_d5_export_calibrated_od_starts_disabled(self):
         """taExportCalibratedOd começa desabilitado, após taRunCalibration, com tooltip de D5."""
@@ -2717,60 +3419,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(unm2, 1)
         self.assertEqual(od_ids, [(1, 2)])
 
-    # --- D3, D5 (ODME): UI widgets, enabling rule and run_odme() ------------
-
-    @staticmethod
-    def _create_sioux_falls_centroids_layer(crs_auth='EPSG:32614'):
-        """Create an in-memory point layer with the 24 Sioux Falls centroids."""
-        from qgis.core import (
-            QgsCoordinateReferenceSystem,
-            QgsCoordinateTransform,
-            QgsFeature,
-            QgsGeometry,
-            QgsPointXY,
-            QgsProject,
-            QgsVectorLayer,
-        )
-        from test import sioux_falls
-
-        layer = QgsVectorLayer(
-            f'Point?crs={crs_auth}&field=zone_id:int',
-            'sioux_falls_centroids',
-            'memory',
-        )
-        src_crs = QgsCoordinateReferenceSystem('EPSG:4326')
-        dst_crs = QgsCoordinateReferenceSystem(crs_auth)
-        xform = QgsCoordinateTransform(src_crs, dst_crs, QgsProject.instance())
-        feats = []
-        for nid, (x, y) in sorted(sioux_falls.load_nodes().items()):
-            pt = xform.transform(QgsPointXY(x, y))
-            feat = QgsFeature(layer.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(pt))
-            feat.setAttribute('zone_id', nid)
-            feats.append(feat)
-        layer.dataProvider().addFeatures(feats)
-        layer.updateExtents()
-        return layer
-
-    @staticmethod
-    def _create_posts_layer(points_and_counts, crs_auth='EPSG:32614',
-                            count_field='contagem', id_field='posto_id'):
-        """Create an in-memory point layer of traffic count posts."""
-        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
-
-        uri = f'Point?crs={crs_auth}&field={id_field}:string&field={count_field}:double'
-        layer = QgsVectorLayer(uri, 'count_posts', 'memory')
-        feats = []
-        for pid, (x, y), val in points_and_counts:
-            feat = QgsFeature(layer.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
-            feat.setAttribute(id_field, pid)
-            feat.setAttribute(count_field, float(val))
-            feats.append(feat)
-        layer.dataProvider().addFeatures(feats)
-        layer.updateExtents()
-        return layer
-
     def test_odme_widgets_in_calibration_tab_with_defaults_and_tooltip(self):
         """taOdmeGroup e taRunOdme ficam só na aba Calibração, com defaults 5/10 e tooltip de D5."""
         tabs = self.dialog.taTabs
@@ -3049,53 +3697,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(self.dialog.last_message[0], 'success')
         self.assertIn('alocacao_aon', added_layers)
         self.assertTrue(added_layers['alocacao_aon'].isValid())
-
-    # --- Demand classes, matrix unit and K (issue #4) -----------------------
-
-    def _multiclass_setup(self, with_p2=True):
-        """Rede, centroides e matriz larga PNT no projeto; combos do painel apontados."""
-        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
-
-        road_layer = self._line_layer('EPSG:32614', [
-            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
-            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
-        ])
-        cent_layer = QgsVectorLayer('Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
-        c_feats = []
-        for zid, (x, y) in [(1, (700000.0, 4830005.0)), (2, (700100.0, 4830050.0))]:
-            feat = QgsFeature(cent_layer.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
-            feat.setAttribute('zone_id', zid)
-            c_feats.append(feat)
-        cent_layer.dataProvider().addFeatures(c_feats)
-        cent_layer.updateExtents()
-
-        campos = 'field=origem:int&field=destino:int&field=Matriz_L:double&field=Matriz_P_I:double'
-        if with_p2:
-            campos += '&field=Matriz_P_II:double'
-        matrix_layer = QgsVectorLayer('None?' + campos, 'od', 'memory')
-        m_feat = QgsFeature(matrix_layer.fields())
-        m_feat.setAttribute('origem', 1)
-        m_feat.setAttribute('destino', 2)
-        m_feat.setAttribute('Matriz_L', 1000.0)
-        m_feat.setAttribute('Matriz_P_I', 200.0)
-        if with_p2:
-            m_feat.setAttribute('Matriz_P_II', 100.0)
-        matrix_layer.dataProvider().addFeatures([m_feat])
-
-        project = QgsProject.instance()
-        project.addMapLayers([road_layer, cent_layer, matrix_layer])
-        self.addCleanup(lambda: project.removeMapLayers(
-            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
-        d = self.dialog
-        d.taNetFromLayer.setChecked(True)
-        d.taNetworkCombo.setLayer(road_layer)
-        d.taCentroidsCombo.setLayer(cent_layer)
-        d.taZoneIdField.setField('zone_id')
-        d.taMatrixCombo.setLayer(matrix_layer)
-        d.taOriginField.setField('origem')
-        d.taDestField.setField('destino')
-        return matrix_layer
 
     def test_classes_default_is_single_class(self):
         """Tabela vazia = classe única: taValueField ativo, unidade veh/h e K desabilitado."""
@@ -3442,34 +4043,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual([x['field'] for x in d._class_specs()],
                          ['Matriz_L', 'Matriz_P_I', 'Matriz_P_II'])
 
-    # --- Importação das matrizes por classe (issue #4) ----------------------
-
-    def _import_xlsx(self, abas, escolhidos=None):
-        """Importa um XLSX sintético pelo botão, com diálogo e gravação dublados."""
-        from qgis.core import QgsProject
-        from test.xlsx_sintetico import escrever_xlsx
-        tmpdir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmpdir, True)
-        caminho = os.path.join(tmpdir, 'pnt.xlsx')
-        escrever_xlsx(caminho, abas)
-        d = self.dialog
-        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
-        publicadas = []
-
-        def _write(layer, table):
-            QgsProject.instance().addMapLayer(layer)
-            publicadas.append((layer, table))
-            return layer
-        d._write_layer_to_gpkg = MagicMock(side_effect=_write)
-        self.addCleanup(lambda: QgsProject.instance().removeMapLayers(
-            [l.id() for l, _t in publicadas]))
-        with patch('desire_lines.traffic_panel.QFileDialog.getOpenFileNames',
-                   return_value=(escolhidos or [caminho], '')):
-            d.taImportClassMatrices.click()
-        return publicadas
-
-    PNT_GRADE = lambda self, a, b, c: [['O/D', 1, 2], [1, a, b], [2, c, None]]
-
     def test_import_xlsx_pnt_applies_preset_and_runs(self):
         """XLSX no formato da PNT: tabela longa, tabela de classes = preset, proveniência 'padrao'."""
         import tempfile
@@ -3586,20 +4159,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             d.taImportClassMatrices.click()
         self.assertEqual(d.last_message[0], 'critical')
         d._write_layer_to_gpkg.assert_not_called()
-
-    # --- Counts by class UI for multiclass ODME (issue #19, D3) -------------
-
-    def _multiclass_counts_layer(self, fields=('cont_leves', 'cont_pesados', 'cont_total'),
-                                 name='count_posts_mc'):
-        from qgis.core import QgsProject, QgsVectorLayer
-        field_spec = '&'.join(
-            ['field=posto_id:string'] + [f'field={f}:double' for f in fields]
-        )
-        layer = QgsVectorLayer(f'Point?crs=EPSG:32614&{field_spec}', name, 'memory')
-        project = QgsProject.instance()
-        project.addMapLayers([layer])
-        self.addCleanup(lambda: project.removeMapLayers([layer.id()]))
-        return layer
 
     def test_odme_class_group_placement_and_enable_follows_multiclass(self):
         """taOdmeClassGroup fica só na aba Calibração abaixo de taOdmeGroup, desabilitado em classe única e habilitado com classes (D3)."""
@@ -3813,218 +4372,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertTrue(d.taRunOdme.isEnabled())
         d.taMatrixCombo.setLayer(None)
         self.assertFalse(d.taRunOdme.isEnabled())
-
-    # --- Multiclass ODME and K factor end-to-end (issue #19, D4-D6) ---------
-
-    def _create_multiclass_posts_layer(
-        self, points_and_values, count_fields, crs_auth='EPSG:32614',
-        id_field='posto_id', name='count_posts_mc',
-    ):
-        """Create an in-memory point layer with multiple numeric count columns."""
-        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer
-
-        field_spec = '&'.join(
-            [f'field={id_field}:string']
-            + [f'field={f}:double' for f in count_fields]
-        )
-        layer = QgsVectorLayer(f'Point?crs={crs_auth}&{field_spec}', name, 'memory')
-        feats = []
-        for pid, (x, y), vals_map in points_and_values:
-            feat = QgsFeature(layer.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
-            feat.setAttribute(id_field, pid)
-            for fname in count_fields:
-                v = vals_map.get(fname)
-                if v is not None:
-                    feat.setAttribute(fname, float(v))
-            feats.append(feat)
-        layer.dataProvider().addFeatures(feats)
-        layer.updateExtents()
-        return layer
-
-    def _setup_sioux_falls_multiclass_odme(
-        self,
-        class_defs,
-        count_defs,
-        seed_scale=0.7,
-        unit='hora',
-        k_val=None,
-        count_scale=1.0,
-        null_first_post_field=None,
-    ):
-        """Prepare Sioux Falls multiclass ODME inputs and reference counts.
-
-        Args:
-            class_defs: list of (field_name, ucp, heavy, share_of_ref_trips).
-            count_defs: list of (count_field, [class_names]).
-            seed_scale: multiplier applied to the reference OD matrix.
-            unit: 'hora' or 'dia'.
-            k_val: K factor when unit == 'dia'.
-            count_scale: multiplier from peak-hour model flow to count values.
-            null_first_post_field: optional count_field left NULL on post 0.
-
-        Returns:
-            dict with layers, reference/seed rows, and expected post counts.
-        """
-        from qgis.core import QgsProject
-        from desire_lines.traffic import counts, multiclass, outputs
-        from test import sioux_falls
-
-        sioux_falls.init_processing()
-        project = QgsProject.instance()
-
-        sf_roads = sioux_falls.road_layer('EPSG:32614', tntp_attrs=True)
-        sf_cents = self._create_sioux_falls_centroids_layer('EPSG:32614')
-        ref_trips = sioux_falls.load_trips()
-
-        # When unit is daily, scale input OD demands by 1/K so K * daily == ref_trips
-        input_scale = (1.0 / k_val) if (unit == 'dia' and k_val) else 1.0
-        class_names = [c[0] for c in class_defs]
-        ref_linhas = [
-            (
-                o,
-                d,
-                {name: dem * share * input_scale for name, _u, _h, share in class_defs},
-            )
-            for o, d, dem in ref_trips
-        ]
-        seed_linhas = [
-            (
-                o,
-                d,
-                {
-                    name: dem * share * input_scale * seed_scale
-                    for name, _u, _h, share in class_defs
-                },
-            )
-            for o, d, dem in ref_trips
-        ]
-        ref_matrix = self.dialog._build_class_matrix_layer(
-            ref_linhas, class_names, layer_name='sf_ref_mc'
-        )
-        seed_matrix = self.dialog._build_class_matrix_layer(
-            seed_linhas, class_names, layer_name='sf_seed_mc'
-        )
-        base_layers = [sf_roads, sf_cents, ref_matrix, seed_matrix]
-        project.addMapLayers(base_layers)
-        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in base_layers]))
-
-        d = self.dialog
-        d.taNetFromLayer.setChecked(True)
-        d.taNetworkCombo.setLayer(sf_roads)
-        d.taCentroidsCombo.setLayer(sf_cents)
-        d.taZoneIdField.setField('zone_id')
-        d.taMatrixCombo.setLayer(ref_matrix)
-        d.taOriginField.setField('Origem')
-        d.taDestField.setField('Destino')
-        d.taMethod.setCurrentIndex(0)  # AoN
-
-        d.taClassTable.setRowCount(0)
-        for name, ucp, heavy, _share in class_defs:
-            d._add_class_row(name, '{:g}'.format(ucp), heavy)
-        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData(unit))
-        if k_val is not None:
-            d.taPeakFactorK.setValue(k_val)
-
-        specs = d._validate_class_inputs()
-        self.assertIsNotNone(specs)
-        g_ref, arcs_ref, _zn_ref, classes_ref, _unm = d._prepare_assignment(
-            class_specs=specs
-        )
-        if unit == 'dia' and k_val:
-            classes_ref = multiclass.aplicar_fator_k(classes_ref, k_val)
-        flows_ref, _, stats_ref = multiclass.assign_multiclasse(
-            g_ref, arcs=arcs_ref, classes=classes_ref, method='aon'
-        )
-        ref_assign_layer = outputs.flows_to_layer(
-            arcs_ref, flows_ref, stats=stats_ref, crs=d.traffic_crs
-        )
-
-        # Pick ~10 distinct link midpoints with positive total volume
-        cand_points = []
-        seen_midpoints = set()
-        for feat in ref_assign_layer.getFeatures():
-            if (feat['volume'] or 0.0) <= 0.0:
-                continue
-            geom = feat.geometry()
-            mid = geom.interpolate(geom.length() * 0.5).asPoint()
-            key = (round(mid.x(), 1), round(mid.y(), 1))
-            if key in seen_midpoints:
-                continue
-            seen_midpoints.add(key)
-            cand_points.append((mid.x(), mid.y()))
-        step = max(1, len(cand_points) // 10)
-        chosen_pts = cand_points[::step][:10]
-        self.assertEqual(len(chosen_pts), 10)
-
-        probe_layer = self._create_posts_layer(
-            [(f'P{i+1}', pt, 1.0) for i, pt in enumerate(chosen_pts)],
-            crs_auth=d.traffic_crs.authid(),
-        )
-        ref_matched, _ = counts.casar_postos(
-            assign_layer=ref_assign_layer,
-            posts_layer=probe_layer,
-            count_field='contagem',
-            id_field='posto_id',
-            max_dist_m=200.0,
-            fator=1.0,
-            transform_context=project.transformContext(),
-        )
-        arc_idx_by_id = {str(arc.arc_id): idx for idx, arc in enumerate(arcs_ref)}
-        fluxos_ref_cls = stats_ref['fluxos_classe']
-
-        posts_rows = []
-        for i, r in enumerate(ref_matched):
-            if r['faixa'] == 'sem_link':
-                continue
-            indices = {
-                arc_idx_by_id[aid]
-                for aid in (r.get('arc_ids') or [])
-                if aid in arc_idx_by_id
-            }
-            if not indices:
-                continue
-            vals = {}
-            for count_field, row_classes in count_defs:
-                vol = sum(
-                    fluxos_ref_cls[cname][idx]
-                    for cname in row_classes
-                    for idx in indices
-                )
-                vals[count_field] = vol * count_scale
-            if any(v > 0.0 for v in vals.values()):
-                posts_rows.append((r['posto'], chosen_pts[i], vals))
-        self.assertGreaterEqual(len(posts_rows), 8)
-        if null_first_post_field is not None:
-            posts_rows[0][2][null_first_post_field] = None
-
-        count_fields = [cf for cf, _cls in count_defs]
-        posts_layer = self._create_multiclass_posts_layer(
-            posts_rows, count_fields, crs_auth=d.traffic_crs.authid()
-        )
-        project.addMapLayers([posts_layer])
-        self.addCleanup(lambda: project.removeMapLayers([posts_layer.id()]))
-
-        # Switch panel to seed matrix and configure counts-by-class table
-        d.taMatrixCombo.setLayer(seed_matrix)
-        d.taOriginField.setField('Origem')
-        d.taDestField.setField('Destino')
-        d.taCountsCombo.setLayer(posts_layer)
-        d.taPostIdField.setField('posto_id')
-        d.taOdmeCountTable.setRowCount(0)
-        for count_field, row_classes in count_defs:
-            d._add_odme_count_row(count_field, row_classes)
-        d.taOdmeOuterIter.setValue(5)
-        d.taOdmeInnerIter.setValue(10)
-        d._update_traffic_tab_state()
-
-        return {
-            'ref_linhas': ref_linhas,
-            'seed_linhas': seed_linhas,
-            'posts_rows': posts_rows,
-            'posts_layer': posts_layer,
-            'seed_matrix': seed_matrix,
-        }
 
     def test_odme_multiclass_total_row_covered_is_left_out_of_fit(self):
         """Linha total coberta por leves+pesados sai do ajuste mas segue no GEH e na mensagem (issue #19 b)."""
@@ -4501,31 +4848,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             msg_f1,
         )
 
-    # --- Scenarios (issue #2) ------------------------------------------
-
-    def _prepared_assignment(self):
-        """Rede e pares OD mínimos, no formato de retorno de _prepare_assignment."""
-        g, arcs, zone_node, _unc = self.dialog.build_traffic_network(
-            road_layer=ROADS, centroids=CENTROIDS, zone_keys=[1, 2],
-            max_dist_m=50.0)
-        od_pairs, unmatched = self.dialog.read_od_pairs(
-            [{'origem': 1, 'destino': 2, 'fluxo': 500}], zone_node,
-            origin_field='origem', dest_field='destino', value_field='fluxo')
-        return g, arcs, zone_node, od_pairs, unmatched
-
-    def _run_assignment_headless(self, scenario_name, tmpdir):
-        """Roda run_assignment sem iface, com _write_layer_to_gpkg dublado."""
-        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
-        self.dialog.taScenarioName.setText(scenario_name)
-        self.dialog.taMethod.setCurrentIndex(0)
-        self.dialog._write_layer_to_gpkg = MagicMock(return_value=None)
-        self.dialog._prepare_assignment = MagicMock(
-            return_value=self._prepared_assignment())
-        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
-                   return_value='uri') as mock_write:
-            self.dialog.run_assignment()
-        return mock_write
-
     def test_scenario_name_sets_table_name(self):
         """Com nome de cenário a tabela vira alocacao_<metodo>_<slug>; sem nome, alocacao_<metodo>."""
         tmpdir = tempfile.mkdtemp()
@@ -4551,27 +4873,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(args[2], 'alocacao_aon_base_resumo')
         self.assertIn('veh·h', self.dialog.last_message[1])
         self.assertIn('veh·km', self.dialog.last_message[1])
-
-    def _scenario_layers(self, drop_field=None):
-        """Duas camadas de alocação (base e proposto) no projeto."""
-        from qgis.core import QgsProject
-        from desire_lines.traffic import outputs
-        g, arcs, _zn, od_pairs, _u = self._prepared_assignment()
-        flows, _h, stats = assignment.assign(
-            g, arcs, od_pairs, method='aon', max_iter=1, gap_tol=0.01)
-        layers = []
-        for nome, fator in (('cen_base', 1.0), ('cen_prop', 1.5)):
-            layer = outputs.flows_to_layer(
-                arcs, [f * fator for f in flows], stats=stats,
-                crs='EPSG:31983', layer_name=nome)
-            if drop_field and nome == 'cen_prop':
-                idx = layer.fields().indexFromName(drop_field)
-                layer.dataProvider().deleteAttributes([idx])
-                layer.updateFields()
-            QgsProject.instance().addMapLayer(layer)
-            self.addCleanup(QgsProject.instance().removeMapLayer, layer.id())
-            layers.append(layer)
-        return layers
 
     def test_scenario_comparison_builds_five_page_layout(self):
         """Comparação headless com duas camadas cria o layout de 5 páginas."""
@@ -4617,103 +4918,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(self.dialog.last_message[0], 'critical')
         self.assertIn('cen_prop', self.dialog.last_message[1])
         self.assertIsNone(self.dialog.last_scenario_layout)
-
-    # --- Skim matrices (D3, D4) ----------------------------------------
-
-    def _run_assignment_for_skim(self, skim_checked=False, extra_zone=None,
-                                 scenario_name='', method_index=4):
-        """Roda run_assignment para testar gravação de <table>_skim (D3, D4).
-
-        ``extra_zone`` pode ser ``None`` (2 zonas conectadas), ``'connected'``
-        (3ª zona na mesma componente) ou ``'disconnected'`` (3ª zona ancorada
-        numa componente desconexa da rede).
-        """
-        from qgis.core import (
-            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
-        )
-
-        lines = [
-            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
-            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
-        ]
-        cent_specs = [
-            (1, (700000.0, 4830005.0)),
-            (2, (700100.0, 4830050.0)),
-        ]
-        if extra_zone == 'connected':
-            cent_specs.append((3, (700100.0, 4830095.0)))
-        elif extra_zone == 'disconnected':
-            lines.append([(701000.0, 4830000.0), (701100.0, 4830000.0)])
-            cent_specs.append((3, (701000.0, 4830005.0)))
-
-        road_layer = self._line_layer('EPSG:32614', lines)
-        cent_layer = QgsVectorLayer(
-            'Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
-        c_feats = []
-        for zid, (x, y) in cent_specs:
-            feat = QgsFeature(cent_layer.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
-            feat.setAttribute('zone_id', zid)
-            c_feats.append(feat)
-        cent_layer.dataProvider().addFeatures(c_feats)
-        cent_layer.updateExtents()
-
-        matrix_layer = QgsVectorLayer(
-            'None?field=origem:int&field=destino:int&field=fluxo:double',
-            'od', 'memory')
-        m_feat = QgsFeature(matrix_layer.fields())
-        m_feat.setAttribute('origem', 1)
-        m_feat.setAttribute('destino', 2)
-        m_feat.setAttribute('fluxo', 100.0)
-        matrix_layer.dataProvider().addFeatures([m_feat])
-
-        project = QgsProject.instance()
-        project.addMapLayers([road_layer, cent_layer, matrix_layer])
-        self.addCleanup(lambda: project.removeMapLayers(
-            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
-
-        tmpdir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmpdir, True)
-        self.dialog.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
-        self.dialog.taNetFromLayer.setChecked(True)
-        self.dialog.taNetworkCombo.setLayer(road_layer)
-        self.dialog.taCentroidsCombo.setLayer(cent_layer)
-        self.dialog.taZoneIdField.setField('zone_id')
-        self.dialog.taMatrixCombo.setLayer(matrix_layer)
-        self.dialog.taOriginField.setField('origem')
-        self.dialog.taDestField.setField('destino')
-        self.dialog.taValueField.setField('fluxo')
-        self.dialog.taMethod.setCurrentIndex(method_index)
-        self.dialog.taScenarioName.setText(scenario_name)
-        self.dialog.taSkimCheck.setChecked(skim_checked)
-
-        published = []
-
-        def _mock_write(layer, table):
-            project.addMapLayer(layer)
-            published.append((table, layer))
-            return layer
-
-        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
-        self.addCleanup(lambda: project.removeMapLayers(
-            [lyr.id() for _t, lyr in published]))
-
-        captured = {}
-        real_prepare = self.dialog._prepare_assignment
-
-        def _spy_prepare(*args, **kwargs):
-            res = real_prepare(*args, **kwargs)
-            if res is not None:
-                captured['zone_node'] = res[2]
-            return res
-
-        mock_iface = MagicMock()
-        with patch('desire_lines.traffic_panel.iface', mock_iface), \
-             patch('desire_lines.ui_common.iface', mock_iface), \
-             patch.object(self.dialog, '_prepare_assignment', side_effect=_spy_prepare):
-            self.dialog.run_assignment()
-
-        return published, captured.get('zone_node', {})
 
     def test_skim_check_off_publishes_no_skim_layer(self):
         """(a) taSkimCheck começa desligado e, desligado, não cria camada _skim (D3, D4)."""
@@ -4790,408 +4994,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             self.assertGreaterEqual(feat['tempo_h'], feat['tempo_livre_h'])
             self.assertGreater(feat['tempo_h'], 0.0)
 
-    # --- Contração de nós de grau 2 na alocação (D8, passo 12) -----------
-
-    def _run_assignment_contracao(self, contrair, method_index, multiclass=False,
-                                  exportar_gmns=False):
-        """Roda run_assignment numa rede em laço com cadeias de grau 2.
-
-        Duas rotas entre as zonas 1 e 2: A (4 trechos retos, 400 m) e B (por
-        cima, 4 trechos, 600 m); os nós intermediários das duas têm grau 2.
-        Devolve ``(published, resumo, mensagem)``, onde ``published`` é
-        ``{tabela: camada}``.
-        """
-        from qgis.core import (
-            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
-        )
-
-        y0, y1 = 4830000.0, 4830100.0
-        x0 = 700000.0
-        lines = [
-            [(x0 + 100.0 * i, y0), (x0 + 100.0 * (i + 1), y0)] for i in range(4)
-        ]
-        lines += [
-            [(x0, y0), (x0, y1)],
-            [(x0, y1), (x0 + 200.0, y1)],
-            [(x0 + 200.0, y1), (x0 + 400.0, y1)],
-            [(x0 + 400.0, y1), (x0 + 400.0, y0)],
-        ]
-        road_layer = self._line_layer('EPSG:32614', lines)
-        cent_layer = QgsVectorLayer(
-            'Point?crs=EPSG:32614&field=zone_id:int', 'centroids', 'memory')
-        c_feats = []
-        for zid, (x, y) in [(1, (x0, y0 - 5.0)), (2, (x0 + 400.0, y0 - 5.0))]:
-            feat = QgsFeature(cent_layer.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
-            feat.setAttribute('zone_id', zid)
-            c_feats.append(feat)
-        cent_layer.dataProvider().addFeatures(c_feats)
-        cent_layer.updateExtents()
-        matrix_layer = QgsVectorLayer(
-            'None?field=origem:int&field=destino:int&field=fluxo:double'
-            '&field=Matriz_L:double&field=Matriz_P_I:double&field=Matriz_P_II:double',
-            'od', 'memory')
-        m_feat = QgsFeature(matrix_layer.fields())
-        for nome, val in (('origem', 1), ('destino', 2), ('fluxo', 4000.0),
-                          ('Matriz_L', 3000.0), ('Matriz_P_I', 400.0),
-                          ('Matriz_P_II', 200.0)):
-            m_feat.setAttribute(nome, val)
-        matrix_layer.dataProvider().addFeatures([m_feat])
-
-        project = QgsProject.instance()
-        project.addMapLayers([road_layer, cent_layer, matrix_layer])
-        self.addCleanup(lambda: project.removeMapLayers(
-            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
-        tmpdir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmpdir, True)
-        d = self.dialog
-        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
-        d.taNetFromLayer.setChecked(True)
-        d.taNetworkCombo.setLayer(road_layer)
-        d.taCentroidsCombo.setLayer(cent_layer)
-        d.taZoneIdField.setField('zone_id')
-        d.taMatrixCombo.setLayer(matrix_layer)
-        d.taOriginField.setField('origem')
-        d.taDestField.setField('destino')
-        d.taValueField.setField('fluxo')
-        d.taMethod.setCurrentIndex(method_index)
-        d.taMaxIter.setValue(30)
-        d.taContractCheck.setChecked(contrair)
-        d.taExportGmnsCheck.setChecked(exportar_gmns)
-        self._ultimo_tmpdir = tmpdir
-        if multiclass:
-            d.taClassPnt.click()
-
-        published = {}
-        summaries = {}
-
-        def _mock_write(layer, table):
-            project.addMapLayer(layer)
-            published[table] = layer
-            return layer
-
-        def _mock_gpkg(layer, path, table, ctx):
-            summaries[table] = layer
-            return 'uri'
-
-        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
-        self.addCleanup(lambda: project.removeMapLayers(
-            [lyr.id() for lyr in published.values()]))
-        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
-                   side_effect=_mock_gpkg):
-            d.run_assignment()
-        # 'warning' = gap alvo não atingido (SUE com poucas iterações); não é erro.
-        self.assertIn(d.last_message[0], ('success', 'warning'), d.last_message)
-        resumo = [t for t in summaries if t.endswith('_resumo')]
-        self.assertEqual(len(resumo), 1)
-        rows = {f['chave']: f['valor'] for f in summaries[resumo[0]].getFeatures()}
-        layer = [lyr for t, lyr in published.items() if not t.endswith('_skim')][0]
-        return layer, rows, d.last_message[1]
-
-    @staticmethod
-    def _saida_por_arco(layer):
-        """Linhas numéricas da camada de saída, na ordem das feições."""
-        from qgis.core import NULL
-        out = []
-        for feat in layer.getFeatures():
-            row = [feat.geometry().asWkt(3)]
-            for fld in layer.fields():
-                val = feat[fld.name()]
-                if isinstance(val, float):
-                    row.append(val)
-                elif val == NULL:
-                    row.append(None)
-            out.append(row)
-        return out
-
-    def _assert_saidas_iguais(self, a, b):
-        self.assertEqual(len(a), len(b))
-        for ra, rb in zip(a, b):
-            self.assertEqual(ra[0], rb[0])
-            self.assertEqual(len(ra), len(rb))
-            for va, vb in zip(ra[1:], rb[1:]):
-                if va is None or vb is None:
-                    self.assertEqual(va, vb)
-                else:
-                    self.assertAlmostEqual(va, vb, delta=1e-6 * max(1.0, abs(va)))
-
-    def test_contracao_default_ligada_e_na_aba_alocacao(self):
-        self.assertTrue(self.dialog.taAssignGroup.isAncestorOf(self.dialog.taContractCheck))
-        self.assertTrue(self.dialog.taContractCheck.isChecked())
-        self.assertIn('SUE', self.dialog.taContractCheck.toolTip())
-
-    def test_contracao_saida_identica_aon_e_bfw_e_resumo_antes_depois(self):
-        for idx, metodo in ((0, 'aon'), (4, 'bfw')):
-            with self.subTest(metodo=metodo):
-                self.dialog.last_message = None
-                lay_off, res_off, msg_off = self._run_assignment_contracao(False, idx)
-                lay_on, res_on, msg_on = self._run_assignment_contracao(True, idx)
-                self._assert_saidas_iguais(
-                    self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
-                self.assertEqual(res_off['arcos_antes'], res_off['arcos_depois'])
-                self.assertEqual(res_on['arcos_antes'], res_off['arcos_antes'])
-                self.assertLess(res_on['arcos_depois'], res_on['arcos_antes'])
-                self.assertNotIn('contraction:', msg_off)
-                self.assertIn('contraction: {:d} → {:d} arcs'.format(
-                    int(res_on['arcos_antes']), int(res_on['arcos_depois'])), msg_on)
-
-    def test_contracao_multiclasse_saida_identica(self):
-        lay_off, res_off, _m = self._run_assignment_contracao(False, 4, multiclass=True)
-        lay_on, res_on, _m = self._run_assignment_contracao(True, 4, multiclass=True)
-        self._assert_saidas_iguais(
-            self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
-        self.assertLess(res_on['arcos_depois'], res_on['arcos_antes'])
-        self.assertEqual(res_off['arcos_antes'], res_off['arcos_depois'])
-
-    def test_contracao_sue_nao_contrai(self):
-        lay_off, _r, _m = self._run_assignment_contracao(False, 5)
-        lay_on, res_on, _m = self._run_assignment_contracao(True, 5)
-        self.assertEqual(res_on['arcos_antes'], res_on['arcos_depois'])
-        self._assert_saidas_iguais(
-            self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
-
-    # --- GMNS: importar e exportar pelo painel (D9, passo 15) --------------
-
-    GMNS_FIXTURE = os.path.join(
-        os.path.dirname(__file__), 'data', 'gmns_osm2gmns')
-
-    def _mock_write_publicando(self):
-        """Mocka ``_write_layer_to_gpkg``: registra a camada no projeto e a devolve."""
-        from qgis.core import QgsProject
-        project = QgsProject.instance()
-        published = {}
-
-        def _write(layer, table):
-            project.addMapLayer(layer)
-            published[table] = layer
-            return layer
-
-        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_write)
-        self.addCleanup(lambda: project.removeMapLayers(
-            [lyr.id() for lyr in published.values()]))
-        return published
-
-    @staticmethod
-    def _escreve_gmns_sintetico(pasta):
-        """T com 4 nós em graus; link 5 só para bicicleta; 3 regras de movimento."""
-        import csv as _csv
-        nos = [(1, -43.950, -19.920), (2, -43.940, -19.920),
-               (3, -43.940, -19.910), (4, -43.930, -19.920)]
-        with open(os.path.join(pasta, 'node.csv'), 'w', newline='') as fh:
-            w = _csv.writer(fh)
-            w.writerow(['node_id', 'x_coord', 'y_coord'])
-            w.writerows(nos)
-        links = [  # id, de, para, directed, free_speed, lanes, capacity, allowed_uses
-            (1, 1, 2, 1, 50, 2, 900, 'auto'), (2, 2, 3, 1, 40, 1, 800, 'auto'),
-            (3, 2, 4, 1, 60, 2, 900, 'auto'), (4, 2, 1, 1, 50, 2, 900, 'auto'),
-            (5, 3, 4, 1, 20, 1, 500, 'bike'),
-        ]
-        with open(os.path.join(pasta, 'link.csv'), 'w', newline='') as fh:
-            w = _csv.writer(fh)
-            w.writerow(['link_id', 'from_node_id', 'to_node_id', 'directed',
-                        'free_speed', 'lanes', 'capacity', 'allowed_uses'])
-            w.writerows(links)
-        with open(os.path.join(pasta, 'movement.csv'), 'w', newline='') as fh:
-            w = _csv.writer(fh)
-            w.writerow(['mvmt_id', 'node_id', 'ib_link_id', 'ob_link_id',
-                        'penalty', 'prohibited'])
-            w.writerow([1, 2, 1, 2, '', 1])       # proibição
-            w.writerow([2, 2, 1, 3, 15, 0])       # penalidade
-            w.writerow([3, 2, 1, 99, '', 1])      # link inexistente: descartada
-
-    def test_gmns_botoes_nos_grupos_certos(self):
-        d = self.dialog
-        self.assertTrue(d.taNetworkGroup.isAncestorOf(d.taImportGmns))
-        self.assertTrue(d.taAssignGroup.isAncestorOf(d.taExportGmnsCheck))
-        self.assertFalse(d.taExportGmnsCheck.isChecked())
-
-    def test_importar_gmns_fixture_osm2gmns_cria_e_seleciona_a_rede(self):
-        from desire_lines.traffic import gmns
-        d = self.dialog
-        published = self._mock_write_publicando()
-        d.taNetFromGisbr.setChecked(True)
-        d.import_gmns(self.GMNS_FIXTURE)
-        self.assertEqual(d.last_message[0], 'success', d.last_message)
-        self.assertEqual(list(published), ['malha_gmns_gmns_osm2gmns'])
-        layer = published['malha_gmns_gmns_osm2gmns']
-        _f, _r, rel = gmns.ler_gmns(self.GMNS_FIXTURE)
-        self.assertEqual(layer.featureCount(), rel['links_importados'])
-        self.assertGreater(layer.featureCount(), 100)
-        self.assertFalse(layer.crs().isGeographic())          # métrico (UTM 23S)
-        self.assertEqual(layer.crs().authid(), 'EPSG:32723')
-        self.assertEqual(layer.customProperty('desire_lines/origem'), 'gmns')
-        self.assertIs(d.taNetworkCombo.currentLayer(), layer)
-        self.assertTrue(d.taNetFromLayer.isChecked())
-        self.assertEqual(d.taIdField.currentField(), 'link_id')
-        self.assertIsNone(d.taTurnsCombo.currentLayer())      # sem movement.csv
-        ext = layer.extent()                                   # metros, não graus
-        self.assertGreater(ext.xMinimum(), 1000.0)
-        msg = d.last_message[1]
-        self.assertIn('{} node(s)'.format(rel['nos_lidos']), msg)
-        self.assertIn('{} link(s)'.format(rel['links_importados']), msg)
-        self.assertIn('0 by allowed_uses', msg)
-        self.assertIn('EPSG:4326 to EPSG:32723', msg)
-
-    def test_importar_gmns_grava_no_gpkg_de_verdade(self):
-        """Sem mock da escrita: a tabela vai ao GPKG de saída e é recarregada pelo iface."""
-        from qgis.core import QgsProject, QgsVectorLayer
-        d = self.dialog
-        tmpdir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmpdir, True)
-        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'saida.gpkg'))
-        carregadas = []
-
-        def _add(uri, nome, provedor):
-            lyr = QgsVectorLayer(uri, nome, provedor)
-            QgsProject.instance().addMapLayer(lyr)
-            carregadas.append(lyr)
-            return lyr
-
-        mock_iface = MagicMock()
-        mock_iface.addVectorLayer.side_effect = _add
-        self.addCleanup(lambda: QgsProject.instance().removeMapLayers(
-            [lyr.id() for lyr in carregadas]))
-        pasta = os.path.join(tmpdir, 'Rede T')
-        os.makedirs(pasta)
-        self._escreve_gmns_sintetico(pasta)
-        with patch('desire_lines.traffic_panel.iface', mock_iface), \
-             patch('desire_lines.ui_common.iface', mock_iface):
-            d.import_gmns(pasta)
-        self.assertIn(d.last_message[0], ('success', 'warning'), d.last_message)
-        self.assertTrue(os.path.isfile(os.path.join(tmpdir, 'saida.gpkg')))
-        self.assertEqual(sorted(lyr.name() for lyr in carregadas),
-                         ['malha_gmns_rede_t', 'regras_gmns_rede_t'])
-        self.assertEqual(d.taNetworkCombo.currentLayer().name(), 'malha_gmns_rede_t')
-        self.assertEqual(d.taTurnsCombo.currentLayer().name(), 'regras_gmns_rede_t')
-        self.assertEqual(d.taNetworkCombo.currentLayer().featureCount(), 4)
-
-    def test_importar_gmns_sintetico_cria_e_seleciona_a_camada_de_regras(self):
-        d = self.dialog
-        published = self._mock_write_publicando()
-        tmpdir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmpdir, True)
-        self._escreve_gmns_sintetico(tmpdir)
-        d.import_gmns(tmpdir)
-        self.assertEqual(d.last_message[0], 'warning', d.last_message)  # há descartes
-        nome_rede = [t for t in published if t.startswith('malha_gmns')][0]
-        nome_regras = [t for t in published if t.startswith('regras_gmns')][0]
-        rede, regras = published[nome_rede], published[nome_regras]
-        self.assertEqual(rede.featureCount(), 4)               # link 5 (bike) fora
-        self.assertIs(d.taNetworkCombo.currentLayer(), rede)
-        self.assertIs(d.taTurnsCombo.currentLayer(), regras)
-        self.assertFalse(regras.isSpatial())
-        self.assertEqual([f.name() for f in regras.fields()],
-                         ['de_link', 'para_link', 'proibido', 'penalidade_s'])
-        # o leitor do próprio painel aceita a tabela
-        lidas, avisos = d._read_turn_rules(regras)
-        self.assertEqual(avisos, [])
-        por_par = {(r['de_link'], r['para_link']): r for r in lidas}
-        self.assertEqual(set(por_par), {(1, 2), (1, 3)})
-        self.assertEqual(por_par[(1, 2)]['proibido'], 1)
-        self.assertNotIn('penalidade_s', por_par[(1, 2)])
-        self.assertEqual(por_par[(1, 3)]['proibido'], 0)
-        self.assertAlmostEqual(por_par[(1, 3)]['penalidade_s'], 15.0)
-        msg = d.last_message[1]
-        self.assertIn('1 by allowed_uses', msg)
-        self.assertIn('turn rules: 3 read, 1 discarded', msg)
-        self.assertIn(nome_regras, msg)
-
-    def test_importar_gmns_proveniencia_usuario_e_regras_valem_na_rede(self):
-        """A rede importada sai com proveniência `usuario` e as regras viram movimentos."""
-        from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform
-        from qgis.core import QgsPointXY, QgsProject
-        d = self.dialog
-        published = self._mock_write_publicando()
-        tmpdir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmpdir, True)
-        self._escreve_gmns_sintetico(tmpdir)
-        d.import_gmns(tmpdir)
-        rede = d.taNetworkCombo.currentLayer()
-        xf = QgsCoordinateTransform(
-            QgsCoordinateReferenceSystem('EPSG:4326'), rede.crs(), QgsProject.instance())
-        cents = [(p.x(), p.y()) for p in (
-            xf.transform(QgsPointXY(-43.949, -19.920)),
-            xf.transform(QgsPointXY(-43.931, -19.920)))]
-        g, arcs, zone_node, _unc = d.build_traffic_network(
-            road_layer=rede, centroids=cents, zone_keys=[1, 2],
-            id_field=d.taIdField.currentField(), max_dist_m=500.0,
-            centroids_crs=rede.crs())
-        self.assertIsNotNone(g)
-        reais = [a for a in arcs if a.scope not in network.VIRTUAL_SCOPES]
-        self.assertTrue(reais)
-        for a in reais:
-            self.assertEqual(a.sources['mao_unica'], 'usuario')
-            self.assertEqual(a.sources['vel_livre'], 'usuario')
-            self.assertEqual(a.sources['lanes'], 'usuario')
-            self.assertEqual(a.sources['capacidade'], 'usuario')
-        # a mesma camada fora do GMNS (sem a propriedade) não ganha `usuario` à força
-        rede.setCustomProperty('desire_lines/origem', None)
-        _g, arcs2, _z, _u = d.build_traffic_network(
-            road_layer=rede, centroids=cents, zone_keys=[1, 2],
-            id_field=d.taIdField.currentField(), max_dist_m=500.0,
-            centroids_crs=rede.crs())
-        self.assertTrue(any(
-            a.sources.get('vel_livre') == 'oficial'
-            for a in arcs2 if a.scope not in network.VIRTUAL_SCOPES))
-
-    def test_importar_gmns_erros_sao_criticos_e_nao_publicam(self):
-        d = self.dialog
-        published = self._mock_write_publicando()
-        vazio = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, vazio, True)
-        d.import_gmns(vazio)
-        self.assertEqual(d.last_message[0], 'critical')
-        # coordenadas já métricas: não são graus
-        metrico = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, metrico, True)
-        with open(os.path.join(metrico, 'node.csv'), 'w') as fh:
-            fh.write('node_id,x_coord,y_coord\n1,700000,4830000\n2,700100,4830000\n')
-        with open(os.path.join(metrico, 'link.csv'), 'w') as fh:
-            fh.write('link_id,from_node_id,to_node_id\n1,1,2\n')
-        d.import_gmns(metrico)
-        self.assertEqual(d.last_message[0], 'critical')
-        self.assertIn('WGS84', d.last_message[1])
-        self.assertEqual(published, {})
-
-    def test_exportar_gmns_depois_da_alocacao_confere_com_a_camada_de_saida(self):
-        import csv as _csv
-        for idx, metodo in ((0, 'aon'), (4, 'bfw')):
-            volumes = {}
-            for contrair in (False, True):
-                with self.subTest(metodo=metodo, contrair=contrair):
-                    layer, res, msg = self._run_assignment_contracao(
-                        contrair, idx, exportar_gmns=True)
-                    pasta = os.path.join(
-                        self._ultimo_tmpdir, 'out_gmns_alocacao_{}'.format(metodo))
-                    self.assertTrue(os.path.isfile(os.path.join(pasta, 'node.csv')))
-                    self.assertIn(pasta, msg)
-                    if contrair:
-                        self.assertLess(res['arcos_depois'], res['arcos_antes'])
-                    with open(os.path.join(pasta, 'link.csv'), newline='') as fh:
-                        linhas = list(_csv.DictReader(fh))
-                    feicoes = list(layer.getFeatures())
-                    self.assertEqual(len(linhas), len(feicoes))
-                    self.assertGreater(len(linhas), 0)
-                    for lin, feat in zip(linhas, feicoes):
-                        self.assertAlmostEqual(
-                            float(lin['volume']), feat['volume'], delta=1e-9)
-                        self.assertAlmostEqual(
-                            float(lin['vc']), feat['vc'], delta=1e-9)
-                        self.assertEqual(lin['escopo'], feat['escopo'])
-                    self.assertGreater(sum(float(lin['volume']) for lin in linhas), 0.0)
-                    # coordenadas de volta em graus
-                    primeiro = lin['geometry'].split('(')[1].split(',')[0].split()
-                    self.assertTrue(-180.0 <= float(primeiro[0]) <= 180.0)
-                    self.assertTrue(-90.0 <= float(primeiro[1]) <= 90.0)
-                    volumes[contrair] = [float(lin['volume']) for lin in linhas]
-            for a, b in zip(volumes[False], volumes[True]):
-                self.assertAlmostEqual(a, b, delta=1e-6 * max(1.0, abs(a)))
-
-    def test_exportar_gmns_desligado_nao_grava_pasta(self):
-        self._run_assignment_contracao(True, 0, exportar_gmns=False)
-        self.assertFalse(any(
-            n.startswith('out_gmns_') for n in os.listdir(self._ultimo_tmpdir)))
-
     def test_skim_layer_reread_by_read_od_pairs_preserves_values_and_counts_unreachable(self):
         """(c) Releitura da camada _skim por read_od_pairs devolve alcançáveis e conta inalcançáveis em unmatched (D4)."""
         from qgis.core import NULL
@@ -5238,19 +5040,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             self._run_assignment_for_skim(skim_checked=True)
         self.assertEqual(self.dialog.last_message[0], 'critical')
         self.assertIn('boom skim', self.dialog.last_message[1])
-
-    # --- Select link analysis (D4, D5) ---------------------------------
-
-    def _setup_select_link(self, scenario_name='Base', method_index=4):
-        """Prepara rede, centróides, matriz e camada de alocação para testes de select-link."""
-        published, zone_node = self._run_assignment_for_skim(
-            skim_checked=False, scenario_name=scenario_name,
-            method_index=method_index,
-        )
-        self.assertEqual(self.dialog.last_message[0], 'success', self.dialog.last_message)
-        assign_table, assign_layer = published[0]
-        self.assertEqual(self.dialog.taCalibAssignCombo.currentLayer(), assign_layer)
-        return assign_table, assign_layer, zone_node
 
     def test_select_link_button_placement_and_enablement(self):
         """taSelectLinkButton fica na aba Alocação e habilita com rede + matriz + camada de alocação (D4)."""
@@ -6028,100 +5817,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertIn('D', d.last_message[1])
         self.assertAlmostEqual(d.taCalibFactor.value(), 2.5, places=4)
 
-    # --- Gravity demand model (issue #8, D7) ------------------------------
-
-    GRAVITY_DEMAND = {
-        (1, 2): 300.0, (2, 1): 280.0, (2, 3): 600.0,
-        (3, 2): 580.0, (1, 3): 40.0, (3, 1): 50.0,
-    }
-
-    def _gravity_setup(self, demand=None, with_fields=False, prod_attr=None,
-                       road_lines=None, cent_pos=None):
-        """Rede, 3 centroides e matriz OD completa; mocka a gravação no GPKG.
-
-        Devolve a lista ``published`` de ``(tabela, camada)`` gravadas.
-        """
-        from qgis.core import (
-            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
-        )
-
-        road_layer = self._line_layer('EPSG:32614', road_lines or [
-            [(700000.0, 4830000.0), (700100.0, 4830000.0)],
-            [(700100.0, 4830000.0), (700100.0, 4830100.0)],
-        ])
-        extra = '&field=prod:double&field=attr:double' if with_fields else ''
-        cent_layer = QgsVectorLayer(
-            'Point?crs=EPSG:32614&field=zone_id:int' + extra, 'centroids', 'memory')
-        prod_attr = prod_attr or {}
-        c_feats = []
-        for zid, (x, y) in (cent_pos or [(1, (700000.0, 4830005.0)),
-                                         (2, (700100.0, 4830050.0)),
-                                         (3, (700100.0, 4830095.0))]):
-            feat = QgsFeature(cent_layer.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
-            feat.setAttribute('zone_id', zid)
-            if with_fields:
-                p, a = prod_attr.get(zid, (None, None))
-                feat.setAttribute('prod', p)
-                feat.setAttribute('attr', a)
-            c_feats.append(feat)
-        cent_layer.dataProvider().addFeatures(c_feats)
-        cent_layer.updateExtents()
-
-        matrix_layer = QgsVectorLayer(
-            'None?field=origem:int&field=destino:int&field=fluxo:double',
-            'od', 'memory')
-        m_feats = []
-        for (o, d), v in (demand or self.GRAVITY_DEMAND).items():
-            feat = QgsFeature(matrix_layer.fields())
-            feat.setAttribute('origem', o)
-            feat.setAttribute('destino', d)
-            feat.setAttribute('fluxo', v)
-            m_feats.append(feat)
-        matrix_layer.dataProvider().addFeatures(m_feats)
-
-        project = QgsProject.instance()
-        project.addMapLayers([road_layer, cent_layer, matrix_layer])
-        self.addCleanup(lambda: project.removeMapLayers(
-            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
-
-        d = self.dialog
-        tmpdir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmpdir, True)
-        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
-        d.taNetFromLayer.setChecked(True)
-        d.taNetworkCombo.setLayer(road_layer)
-        d.taCentroidsCombo.setLayer(cent_layer)
-        d.taZoneIdField.setField('zone_id')
-        d.taMatrixCombo.setLayer(matrix_layer)
-        d.taOriginField.setField('origem')
-        d.taDestField.setField('destino')
-        d.taValueField.setField('fluxo')
-        d.taMethod.setCurrentIndex(0)  # AoN: custos fixos, laço converge em 2
-
-        published = []
-
-        def _mock_write(layer, table):
-            project.addMapLayer(layer)
-            published.append((table, layer))
-            return layer
-
-        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
-        self.addCleanup(lambda: project.removeMapLayers(
-            [lyr.id() for _t, lyr in published]))
-        return published
-
-    def _run_gravity(self):
-        mock_iface = MagicMock()
-        with patch('desire_lines.traffic_panel.iface', mock_iface), \
-             patch('desire_lines.ui_common.iface', mock_iface):
-            self.dialog.run_gravity_model()
-
-    @staticmethod
-    def _layer_matrix(layer):
-        return {(f['origem'], f['destino']): f['demanda']
-                for f in layer.getFeatures()}
-
     def test_gravity_group_placement_and_button_state(self):
         """Grupo abaixo das classes; botão segue a aba; 'a' só em gama; laço só com realimentação."""
         d = self.dialog
@@ -6168,7 +5863,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         published = self._gravity_setup()
         self._run_gravity()
         self.assertEqual(d.last_message[0], 'success', d.last_message)
-        self.assertEqual([t for t, _l in published], ['matriz_od_gravidade'])
+        self.assertEqual([t for t, _l in published], [self.PREF + 'matriz_od_gravidade'])
         layer = published[0][1]
         self.assertFalse(layer.isSpatial())
         self.assertEqual([f.name() for f in layer.fields()],
@@ -6238,52 +5933,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(d.last_message[0], 'success', d.last_message)
         self.assertIn('feedback: converged in 2 iteration(s)', d.last_message[1])
         self.assertEqual(len(published), 1)
-
-    def _gravity_com_cadeias(self, contrair, feedback, method_index):
-        """Gravidade na rede em laço com cadeias de grau 2; devolve ``{(o, d): demanda}``."""
-        y0, y1, x0 = 4830000.0, 4830100.0, 700000.0
-        lines = [[(x0 + 100.0 * i, y0), (x0 + 100.0 * (i + 1), y0)] for i in range(4)]
-        lines += [
-            [(x0, y0), (x0, y1)], [(x0, y1), (x0 + 200.0, y1)],
-            [(x0 + 200.0, y1), (x0 + 400.0, y1)], [(x0 + 400.0, y1), (x0 + 400.0, y0)],
-        ]
-        published = self._gravity_setup(
-            road_lines=lines,
-            cent_pos=[(1, (x0, y0 - 5.0)), (2, (x0 + 400.0, y0 - 5.0)),
-                      (3, (x0 + 200.0, y1 + 5.0))])
-        d = self.dialog
-        d.taMethod.setCurrentIndex(method_index)
-        d.taContractCheck.setChecked(contrair)
-        d.taGravityFeedback.setChecked(feedback)
-        mapas = []
-        original = d._contrair_para_alocacao
-
-        def _espia(*args, **kwargs):
-            resultado = original(*args, **kwargs)
-            mapas.append(resultado[2])
-            return resultado
-
-        d._contrair_para_alocacao = _espia
-        self._run_gravity()
-        self.assertEqual(d.last_message[0], 'success', d.last_message)
-        self.assertEqual([t for t, _l in published], ['matriz_od_gravidade'])
-        # A contração de fato aconteceu (ou não) conforme a caixa.
-        self.assertEqual(len(mapas), 1)
-        self.assertEqual(mapas[0] is not None, contrair)
-        return self._layer_matrix(published[0][1])
-
-    def test_gravity_contracao_ligada_e_desligada_da_mesma_matriz(self):
-        """Passo 12: a contração não muda ``matriz_od_gravidade`` (com e sem realimentação, AoN e BFW)."""
-        for method_index in (0, 4):
-            for feedback in (False, True):
-                with self.subTest(metodo=method_index, feedback=feedback):
-                    off = self._gravity_com_cadeias(False, feedback, method_index)
-                    self.dialog.taContractCheck.setChecked(True)
-                    on = self._gravity_com_cadeias(True, feedback, method_index)
-                    self.assertEqual(set(on), set(off))
-                    self.assertEqual(len(on), 6)
-                    for par, valor in off.items():
-                        self.assertAlmostEqual(on[par], valor, delta=1e-6)
 
     def test_gravity_feedback_not_converged_is_warning(self):
         """Realimentação com 1 iteração máxima não converge: warning e matriz ainda gravada."""
@@ -6457,88 +6106,596 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         mock_sl.assert_not_called()
         mock_asg.assert_not_called()
 
-    # --- Controle de interseções e conversões (issue #9, passo 8) -----------
-
-    def _intersection_setup(self, demand=100.0):
-        """Rede em Y/losango com interseção C=(700100, 4830000) e duas rotas C -> D.
-
-        Links com ``link_id`` explícito:
-        - ``L_in``:   (700000, 4830000) -> C (100 m)
-        - ``L_fast``: C -> (700200, 4830000) (100 m, direto em frente)
-        - ``L_alt1``: C -> (700100, 4830150) (150 m, dobra à esquerda)
-        - ``L_alt2``: (700100, 4830150) -> (700200, 4830000) (~180 m)
-
-        Centróides: zona 1 em (700000, 4830000) e zona 2 em (700200, 4830000).
-        """
+    def test_intersection_control_reprojects_geographic_layer_to_metric_work_crs(self):
+        """Camada de controle em CRS geográfico é reprojetada ao CRS métrico de trabalho antes de expandir."""
         from qgis.core import (
-            QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
+            QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer,
         )
+        from desire_lines.traffic import network
 
         road = QgsVectorLayer(
-            'LineString?crs=EPSG:32614&field=link_id:string&field=vel_livre:double',
-            'malha_inter', 'memory')
-        segs = [
-            ('L_in', [(700000.0, 4830000.0), (700100.0, 4830000.0)], 60.0),
-            ('L_fast', [(700100.0, 4830000.0), (700200.0, 4830000.0)], 60.0),
-            ('L_alt1', [(700100.0, 4830000.0), (700100.0, 4830150.0)], 60.0),
-            ('L_alt2', [(700100.0, 4830150.0), (700200.0, 4830000.0)], 60.0),
-        ]
-        r_feats = []
-        for lid, pts, vel in segs:
-            feat = QgsFeature(road.fields())
-            feat.setGeometry(QgsGeometry.fromPolylineXY(
-                [QgsPointXY(x, y) for x, y in pts]))
-            feat.setAttribute('link_id', lid)
-            feat.setAttribute('vel_livre', vel)
-            r_feats.append(feat)
-        road.dataProvider().addFeatures(r_feats)
+            'LineString?crs=EPSG:4326&field=link_id:string', 'malha_geo', 'memory')
+        r1 = QgsFeature(road.fields())
+        r1.setGeometry(QgsGeometry.fromPolylineXY([
+            QgsPointXY(-46.650, -23.550), QgsPointXY(-46.640, -23.550),
+        ]))
+        r1.setAttribute('link_id', 'A')
+        r2 = QgsFeature(road.fields())
+        r2.setGeometry(QgsGeometry.fromPolylineXY([
+            QgsPointXY(-46.640, -23.550), QgsPointXY(-46.630, -23.550),
+        ]))
+        r2.setAttribute('link_id', 'B')
+        road.dataProvider().addFeatures([r1, r2])
         road.updateExtents()
 
-        cent = QgsVectorLayer(
-            'Point?crs=EPSG:32614&field=zone_id:int', 'cent_inter', 'memory')
-        c_feats = []
-        for zid, (x, y) in [(1, (700000.0, 4830000.0)), (2, (700200.0, 4830000.0))]:
-            feat = QgsFeature(cent.fields())
-            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
-            feat.setAttribute('zone_id', zid)
-            c_feats.append(feat)
-        cent.dataProvider().addFeatures(c_feats)
-        cent.updateExtents()
-
-        od = QgsVectorLayer(
-            'None?field=origem:int&field=destino:int&field=fluxo:double',
-            'od_inter', 'memory')
-        m_feat = QgsFeature(od.fields())
-        m_feat.setAttribute('origem', 1)
-        m_feat.setAttribute('destino', 2)
-        m_feat.setAttribute('fluxo', float(demand))
-        od.dataProvider().addFeatures([m_feat])
-
-        project = QgsProject.instance()
-        project.addMapLayers([road, cent, od])
-        self.addCleanup(project.removeAllMapLayers)
+        ctrl = QgsVectorLayer(
+            'Point?crs=EPSG:4326&field=controle:string', 'ctrl_geo', 'memory')
+        cf = QgsFeature(ctrl.fields())
+        cf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(-46.640, -23.550)))
+        cf.setAttribute('controle', 'pare')
+        ctrl.dataProvider().addFeatures([cf])
+        ctrl.updateExtents()
 
         d = self.dialog
-        d.taNetFromLayer.setChecked(True)
-        d.taNetworkCombo.setLayer(road)
-        d.taIdField.setField('link_id')
-        d.taCentroidsCombo.setLayer(cent)
-        d.taZoneIdField.setField('zone_id')
-        d.taMatrixCombo.setLayer(od)
-        d.taOriginField.setField('origem')
-        d.taDestField.setField('destino')
-        d.taValueField.setField('fluxo')
-        d.taMethod.setCurrentIndex(0)  # AoN
-        d.taScenarioName.setText('')
-        d.taIntersectionsCombo.setLayer(None)
-        d.taTurnsCombo.setLayer(None)
-        d.taOsmRestrictionsFile.setFilePath('')
-        d.taIntersectionFlowDelayCheck.setChecked(False)
+        g, arcs, zone_node, _unc = d.build_traffic_network(
+            road_layer=road,
+            centroids=[(-46.650, -23.550), (-46.630, -23.550)],
+            zone_keys=[1, 2],
+            id_field='link_id',
+            centroids_crs=road.crs(),
+            controles_layer=ctrl,
+        )
+        self.assertIsNotNone(g)
+        self.assertEqual(d.traffic_movimentos_avisos, [])
+        self.assertTrue(d._has_expanded_intersections)
+        movs = [a for a in arcs if a.scope == network.MOVIMENTO_SCOPE]
+        self.assertGreater(len(movs), 0)
+        self.assertEqual(len(zone_node), 2)
 
-        published = []
-        d._write_layer_to_gpkg = lambda layer, table: (
-            published.append((table, layer)) or layer)
-        return published, (700100.0, 4830000.0)
+
+class UrbanPanelTest(_PanelTestBase):
+    """Urban panel (UrbanPanel): the urban-only controls and their behaviour (#31)."""
+
+    PANEL_CLS = UrbanPanel
+    PREF = 'urb_'
+
+    def test_params_rows_cover_the_catalogue(self):
+        """Every D7 parameter gets a global editor, a fix checkbox and a field-override combo (D5)."""
+        widgets = self.dialog._traffic_param_widgets
+        self.assertEqual(set(widgets), set(traffic_params.PARAMS))
+        for key, triple in widgets.items():
+            self.assertEqual(len(triple), 3)
+
+    def test_params_split_between_capacity_and_assignment_tabs(self):
+        """Parameters split cleanly between taParamsGroup and taAssignParamsGroup with FFS mirrored (D1–D3)."""
+        assign_keys = set(self.dialog.ASSIGNMENT_PARAM_KEYS)
+        shared_keys = set(self.dialog.SHARED_PARAM_KEYS)
+        self.assertIn('vel_livre', shared_keys)
+        self.assertIn('mao_unica', assign_keys)
+
+        for key in traffic_params.PARAMS:
+            editor, _fix, _fld = self.dialog._traffic_param_widgets[key]
+            if key not in assign_keys or key in shared_keys:
+                self.assertTrue(self.dialog.taParamsGroup.isAncestorOf(editor), key)
+                self.assertFalse(self.dialog.taAssignParamsGroup.isAncestorOf(editor), key)
+            else:
+                self.assertTrue(self.dialog.taAssignParamsGroup.isAncestorOf(editor), key)
+                self.assertFalse(self.dialog.taParamsGroup.isAncestorOf(editor), key)
+
+        self.assertIn('vel_livre', self.dialog._traffic_param_mirrors)
+        mirror_ed, mirror_fix, mirror_fld = self.dialog._traffic_param_mirrors['vel_livre']
+        for widget in (mirror_ed, mirror_fix, mirror_fld):
+            self.assertTrue(self.dialog.taAssignParamsGroup.isAncestorOf(widget))
+            self.assertFalse(self.dialog.taParamsGroup.isAncestorOf(widget))
+
+        mao_ed, mao_fix, mao_fld = self.dialog._traffic_param_widgets['mao_unica']
+        cap_page = self.dialog.taTabs.widget(1)
+        for widget in (mao_ed, mao_fix, mao_fld):
+            self.assertFalse(cap_page.isAncestorOf(widget))
+
+        # Check row counts (1 header + parameter rows) in catalogue order
+        cap_keys = [
+            k for k in traffic_params.PARAMS
+            if k not in assign_keys or k in shared_keys
+        ]
+        assign_ordered = [k for k in traffic_params.PARAMS if k in assign_keys]
+        self.assertEqual(self.dialog.taParamsGrid.rowCount(), len(cap_keys) + 1)
+        self.assertEqual(self.dialog.taAssignParamsGrid.rowCount(), len(assign_ordered) + 1)
+
+        # Shared FFS tooltip present on both tabs
+        expected_tip = self.dialog.tr(
+            'Shared with the Capacity/Assignment tab: it feeds both the HCM '
+            'base capacity and the free-flow time.'
+        )
+        ffs_cap_row = cap_keys.index('vel_livre') + 1
+        ffs_asg_row = assign_ordered.index('vel_livre') + 1
+        self.assertEqual(
+            self.dialog.taParamsGrid.itemAtPosition(ffs_cap_row, 0).widget().toolTip(),
+            expected_tip,
+        )
+        self.assertEqual(
+            self.dialog.taAssignParamsGrid.itemAtPosition(ffs_asg_row, 0).widget().toolTip(),
+            expected_tip,
+        )
+
+    @patch('desire_lines.traffic_panel.gisbr_bridge.fontes_rodoviarias')
+    def test_osm_mode_disables_sources_and_gates_download_on_osm_disponivel(
+            self, mock_fontes):
+        """With 'osm', taSources is disabled and download requires gisbr_bridge.osm_disponivel()."""
+        from qgis.core import QgsProject
+        mock_fontes.return_value = [{'id': 'dnit_snv', 'nome': 'Malha DNIT'}]
+        with patch('desire_lines.traffic.gisbr_bridge.is_available',
+                   return_value=True), \
+             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel',
+                   return_value=False):
+            self.dialog.taNetFromGisbr.setChecked(True)
+            self.dialog.taUf.setText('MG')
+            # The urban panel is fixed on the OSM network (no 'oficial' switch):
+            # sources are off and the download depends on osm_disponivel() == False.
+            self.assertEqual(self.dialog._malha_tipo(), 'osm')
+            self.dialog._update_traffic_tab_state()
+            self.assertFalse(self.dialog.taSources.isEnabled())
+            self.assertFalse(self.dialog.taLabelSources.isEnabled())
+            self.assertFalse(self.dialog.taDownloadNetwork.isEnabled())
+            self.assertIn('OSM', self.dialog.taGisbrWarning.text())
+
+        # With osm_disponivel() == True, download works even with no checked sources
+        with patch('desire_lines.traffic.gisbr_bridge.is_available',
+                   return_value=True), \
+             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel',
+                   return_value=True):
+            self.dialog.taSources.clear()
+            self.dialog._update_traffic_tab_state()
+            self.assertFalse(self.dialog.taSources.isEnabled())
+            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
+
+            # Regional recorte without selection disables download
+            self.dialog.taRecorte.clear()
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('rm'))
+            self.dialog._update_traffic_tab_state()
+            self.assertFalse(self.dialog.taDownloadNetwork.isEnabled())
+            self.dialog.taRecorte.addItem('Grande BH', '04501')
+            self.dialog.taRecorte.setCurrentIndex(0)
+            self.dialog._update_traffic_tab_state()
+            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
+
+            # Centroid mode without UF: disabled until a centroids layer is chosen
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('centroides'))
+            self.dialog.taUf.setText('')
+            self.dialog.taCentroidsCombo.setLayer(None)
+            self.dialog._update_traffic_tab_state()
+            self.assertFalse(self.dialog.taDownloadNetwork.isEnabled())
+
+            cent = self._point_layer('EPSG:31983', [(1, 0.0, 0.0), (2, 100.0, 100.0)])
+            QgsProject.instance().addMapLayers([cent])
+            self.addCleanup(lambda: QgsProject.instance().removeMapLayers([cent.id()]))
+            self.dialog.taCentroidsCombo.setLayer(cent)
+            self.dialog._update_traffic_tab_state()
+            self.assertTrue(self.dialog.taDownloadNetwork.isEnabled())
+
+    @patch('desire_lines.traffic_panel.gisbr_bridge.limite_recorte')
+    @patch('desire_lines.traffic_panel.gisbr_bridge.limite_uf')
+    def test_run_download_osm_mode_table_names_for_uf_recorte_and_centroids(
+            self, mock_limite_uf, mock_limite_recorte):
+        """OSM run_download sets tipo_malha='osm' and table malha_osm_<uf ou recorte>."""
+        from qgis.core import QgsGeometry, QgsProject
+        pol_uf = QgsGeometry.fromWkt('POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))')
+        pol_rm = QgsGeometry.fromWkt('POLYGON((0 0, 0.5 0, 0.5 0.5, 0 0.5, 0 0))')
+        mock_limite_uf.return_value = pol_uf
+        mock_limite_recorte.return_value = pol_rm
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic.gisbr_bridge.is_available', return_value=True), \
+             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel', return_value=True), \
+             patch('desire_lines.traffic_panel.QgsApplication') as mock_app:
+            self.dialog.taNetFromGisbr.setChecked(True)
+            self.dialog.taMalhaTipo.setCurrentIndex(
+                self.dialog.taMalhaTipo.findData('osm'))
+            self.dialog.taUf.setText('MG')
+
+            # 1) Whole state (uf) -> malha_osm_mg
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('uf'))
+            self.dialog.run_download()
+            task_uf = mock_app.taskManager.return_value.addTask.call_args[0][0]
+            self.assertEqual(task_uf.tipo_malha, 'osm')
+            self.assertEqual(task_uf.tabela, 'urb_malha_osm_mg')
+            self.assertIs(task_uf.limite, pol_uf)
+            self.assertEqual(task_uf.ids_fontes, [])
+
+            # 2) Regional recorte (rm) -> malha_osm_rm_04501
+            self.dialog._download_task = None
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('rm'))
+            self.dialog.taRecorte.clear()
+            self.dialog.taRecorte.addItem('Grande BH', '04501')
+            self.dialog.taRecorte.setCurrentIndex(0)
+            self.dialog.run_download()
+            task_rm = mock_app.taskManager.return_value.addTask.call_args[0][0]
+            self.assertEqual(task_rm.tipo_malha, 'osm')
+            self.assertEqual(task_rm.tabela, 'urb_malha_osm_rm_04501')
+            self.assertIs(task_rm.limite, pol_rm)
+
+            # 3) Centroids without UF -> malha_osm_centroides
+            self.dialog._download_task = None
+            cent = self._point_layer('EPSG:31983', [(1, 0.0, 0.0), (2, 100.0, 100.0)])
+            QgsProject.instance().addMapLayers([cent])
+            self.addCleanup(lambda: QgsProject.instance().removeMapLayers([cent.id()]))
+            self.dialog.taCentroidsCombo.setLayer(cent)
+            self.dialog.taZoneIdField.setField('id')
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('centroides'))
+            self.dialog.taUf.setText('')
+            self.dialog.run_download()
+            task_cent = mock_app.taskManager.return_value.addTask.call_args[0][0]
+            self.assertEqual(task_cent.tipo_malha, 'osm')
+            self.assertEqual(task_cent.tabela, 'urb_malha_osm_centroides')
+            self.assertIsNone(task_cent.limite)
+            self.assertIsNotNone(task_cent.bbox)
+
+    @patch('desire_lines.traffic_panel.gisbr_bridge.limite_uf')
+    def test_run_download_osm_end_to_end_and_error(self, mock_limite_uf):
+        """OSM run_download -> task.run -> concluida loads malha_osm_mg and reports consolidation/attrs."""
+        import os
+        import tempfile
+        from qgis.core import QgsGeometry, QgsProject, QgsVectorLayer
+        from desire_lines.traffic import malha_osm
+        from desire_lines.traffic.outputs import _create_field
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out_path = os.path.join(tmp.name, 'out.gpkg')
+        self.dialog.taOutputFile.setFilePath(out_path)
+        mock_limite_uf.return_value = QgsGeometry.fromWkt(
+            'POLYGON((-44 -20, -43.9 -20, -43.9 -19.9, -44 -19.9, -44 -20))')
+
+        layer = self._line_layer('EPSG:31983', self.GEO_LINES)
+        _tipo_qgis = {'Integer': 'int', 'Integer64': 'int64', 'Real': 'double'}
+        layer.dataProvider().addAttributes([
+            _create_field(n, _tipo_qgis.get(t, 'string'))
+            for n, t in malha_osm.ESQUEMA_OSM.items()
+        ])
+        layer.updateFields()
+
+        loaded = []
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            QgsProject.instance().addMapLayers([lyr])
+            self.addCleanup(
+                lambda: QgsProject.instance().removeMapLayers([lyr.id()]))
+            loaded.append(lyr)
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic.gisbr_bridge.is_available', return_value=True), \
+             patch('desire_lines.traffic.gisbr_bridge.osm_disponivel', return_value=True), \
+             patch('desire_lines.traffic_panel.QgsApplication') as mock_app:
+            self.dialog.taNetFromGisbr.setChecked(True)
+            self.dialog.taMalhaTipo.setCurrentIndex(
+                self.dialog.taMalhaTipo.findData('osm'))
+            self.dialog.taUf.setText('MG')
+            self.dialog.taRecorteTipo.setCurrentIndex(
+                self.dialog.taRecorteTipo.findData('uf'))
+            self.dialog.run_download()
+            task = mock_app.taskManager.return_value.addTask.call_args[0][0]
+
+            with patch('desire_lines.traffic.malha_osm.baixar_malha_osm',
+                       return_value=(layer, dict(self.RELATORIO_OSM))) as mock_osm:
+                ok = task.run()
+                task.finished(ok)
+
+        self.assertTrue(ok)
+        mock_osm.assert_called_once()
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(task.uri, out_path + '|layername=urb_malha_osm_mg')
+        self.assertIs(self.dialog.taNetworkCombo.currentLayer(), loaded[0])
+        self.assertTrue(self.dialog.taNetFromLayer.isChecked())
+        self.assertIsNone(self.dialog._download_task)
+        level, msg = self.dialog.last_message
+        self.assertEqual(level, 'warning')
+        self.assertIn('urb_malha_osm_mg', msg)
+        self.assertIn('120 → 95', msg)
+        self.assertIn('180 → 160', msg)
+        self.assertIn('14 without lanes', msg)
+        self.assertIn('22 without maxspeed', msg)
+
+        # Failure in OSM task becomes a critical message with error text
+        self.dialog._download_task = object()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog._on_download_concluido(self._done_task(
+                erro='OSM/Overpass: 429',
+                tabela='urb_malha_osm_mg',
+                tipo_malha='osm',
+            ))
+        self.assertEqual(self.dialog.last_message[0], 'critical')
+        self.assertIn('OSM/Overpass: 429', self.dialog.last_message[1])
+
+    # --- D6 (decisão 6): connectors per zone and forbidden classes ----------
+
+    def test_d6_conector_widgets_in_assignment_tab_with_defaults(self):
+        """taConectoresPorZona (padrão 1) e taClassesProibidasConector (vazio) na aba Alocação."""
+        tabs = self.dialog.taTabs
+        assignment_page = tabs.widget(2)
+        for widget in (self.dialog.taConectoresPorZona,
+                       self.dialog.taClassesProibidasConector):
+            self.assertTrue(assignment_page.isAncestorOf(widget))
+            self.assertTrue(self.dialog.taAssignGroup.isAncestorOf(widget))
+            for idx in (0, 1, 3):
+                self.assertFalse(tabs.widget(idx).isAncestorOf(widget))
+        self.assertEqual(self.dialog.taConectoresPorZona.value(), 1)
+        self.assertEqual(self.dialog.taConectoresPorZona.minimum(), 1)
+        self.assertEqual(self.dialog.taClassesProibidasConector.text(), '')
+
+    def test_d6_classes_proibidas_parsing_do_campo(self):
+        """_conector_classes_proibidas separa por vírgula, ponto e vírgula ou espaço."""
+        d = self.dialog
+        self.assertEqual(d._conector_classes_proibidas(), ())
+        d.taClassesProibidasConector.setText('motorway, motorway_link')
+        self.assertEqual(
+            d._conector_classes_proibidas(), ('motorway', 'motorway_link'))
+        d.taClassesProibidasConector.setText(' motorway;trunk\tprimary ')
+        self.assertEqual(
+            d._conector_classes_proibidas(), ('motorway', 'trunk', 'primary'))
+
+    def test_d6_run_odme_bloqueada_com_k_maior_que_um(self):
+        """run_odme com Conectores por zona > 1 só avisa e não prepara a rede."""
+        d = self.dialog
+        d.taConectoresPorZona.setValue(2)
+        d._prepare_assignment = MagicMock()
+        d.run_odme()
+        d._prepare_assignment.assert_not_called()
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('multiple connectors per zone', d.last_message[1])
+
+    def test_contracao_default_ligada_e_na_aba_alocacao(self):
+        self.assertTrue(self.dialog.taAssignGroup.isAncestorOf(self.dialog.taContractCheck))
+        self.assertTrue(self.dialog.taContractCheck.isChecked())
+        self.assertIn('SUE', self.dialog.taContractCheck.toolTip())
+
+    def test_contracao_saida_identica_aon_e_bfw_e_resumo_antes_depois(self):
+        for idx, metodo in ((0, 'aon'), (4, 'bfw')):
+            with self.subTest(metodo=metodo):
+                self.dialog.last_message = None
+                lay_off, res_off, msg_off = self._run_assignment_contracao(False, idx)
+                lay_on, res_on, msg_on = self._run_assignment_contracao(True, idx)
+                self._assert_saidas_iguais(
+                    self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
+                self.assertEqual(res_off['arcos_antes'], res_off['arcos_depois'])
+                self.assertEqual(res_on['arcos_antes'], res_off['arcos_antes'])
+                self.assertLess(res_on['arcos_depois'], res_on['arcos_antes'])
+                self.assertNotIn('contraction:', msg_off)
+                self.assertIn('contraction: {:d} → {:d} arcs'.format(
+                    int(res_on['arcos_antes']), int(res_on['arcos_depois'])), msg_on)
+
+    def test_contracao_multiclasse_saida_identica(self):
+        lay_off, res_off, _m = self._run_assignment_contracao(False, 4, multiclass=True)
+        lay_on, res_on, _m = self._run_assignment_contracao(True, 4, multiclass=True)
+        self._assert_saidas_iguais(
+            self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
+        self.assertLess(res_on['arcos_depois'], res_on['arcos_antes'])
+        self.assertEqual(res_off['arcos_antes'], res_off['arcos_depois'])
+
+    def test_contracao_sue_nao_contrai(self):
+        lay_off, _r, _m = self._run_assignment_contracao(False, 5)
+        lay_on, res_on, _m = self._run_assignment_contracao(True, 5)
+        self.assertEqual(res_on['arcos_antes'], res_on['arcos_depois'])
+        self._assert_saidas_iguais(
+            self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
+
+    def test_gmns_botoes_nos_grupos_certos(self):
+        d = self.dialog
+        self.assertTrue(d.taNetworkGroup.isAncestorOf(d.taImportGmns))
+        self.assertTrue(d.taAssignGroup.isAncestorOf(d.taExportGmnsCheck))
+        self.assertFalse(d.taExportGmnsCheck.isChecked())
+
+    def test_importar_gmns_fixture_osm2gmns_cria_e_seleciona_a_rede(self):
+        from desire_lines.traffic import gmns
+        d = self.dialog
+        published = self._mock_write_publicando()
+        d.taNetFromGisbr.setChecked(True)
+        d.import_gmns(self.GMNS_FIXTURE)
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual(list(published), ['urb_malha_gmns_gmns_osm2gmns'])
+        layer = published['urb_malha_gmns_gmns_osm2gmns']
+        _f, _r, rel = gmns.ler_gmns(self.GMNS_FIXTURE)
+        self.assertEqual(layer.featureCount(), rel['links_importados'])
+        self.assertGreater(layer.featureCount(), 100)
+        self.assertFalse(layer.crs().isGeographic())          # métrico (UTM 23S)
+        self.assertEqual(layer.crs().authid(), 'EPSG:32723')
+        self.assertEqual(layer.customProperty('desire_lines/origem'), 'gmns')
+        self.assertIs(d.taNetworkCombo.currentLayer(), layer)
+        self.assertTrue(d.taNetFromLayer.isChecked())
+        self.assertEqual(d.taIdField.currentField(), 'link_id')
+        self.assertIsNone(d.taTurnsCombo.currentLayer())      # sem movement.csv
+        ext = layer.extent()                                   # metros, não graus
+        self.assertGreater(ext.xMinimum(), 1000.0)
+        msg = d.last_message[1]
+        self.assertIn('{} node(s)'.format(rel['nos_lidos']), msg)
+        self.assertIn('{} link(s)'.format(rel['links_importados']), msg)
+        self.assertIn('0 by allowed_uses', msg)
+        self.assertIn('EPSG:4326 to EPSG:32723', msg)
+
+    def test_importar_gmns_grava_no_gpkg_de_verdade(self):
+        """Sem mock da escrita: a tabela vai ao GPKG de saída e é recarregada pelo iface."""
+        from qgis.core import QgsProject, QgsVectorLayer
+        d = self.dialog
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'saida.gpkg'))
+        carregadas = []
+
+        def _add(uri, nome, provedor):
+            lyr = QgsVectorLayer(uri, nome, provedor)
+            QgsProject.instance().addMapLayer(lyr)
+            carregadas.append(lyr)
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add
+        self.addCleanup(lambda: QgsProject.instance().removeMapLayers(
+            [lyr.id() for lyr in carregadas]))
+        pasta = os.path.join(tmpdir, 'Rede T')
+        os.makedirs(pasta)
+        self._escreve_gmns_sintetico(pasta)
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.import_gmns(pasta)
+        self.assertIn(d.last_message[0], ('success', 'warning'), d.last_message)
+        self.assertTrue(os.path.isfile(os.path.join(tmpdir, 'saida.gpkg')))
+        self.assertEqual(sorted(lyr.name() for lyr in carregadas),
+                         ['urb_malha_gmns_rede_t', 'urb_regras_gmns_rede_t'])
+        self.assertEqual(d.taNetworkCombo.currentLayer().name(), 'urb_malha_gmns_rede_t')
+        self.assertEqual(d.taTurnsCombo.currentLayer().name(), 'urb_regras_gmns_rede_t')
+        self.assertEqual(d.taNetworkCombo.currentLayer().featureCount(), 4)
+
+    def test_importar_gmns_sintetico_cria_e_seleciona_a_camada_de_regras(self):
+        d = self.dialog
+        published = self._mock_write_publicando()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        self._escreve_gmns_sintetico(tmpdir)
+        d.import_gmns(tmpdir)
+        self.assertEqual(d.last_message[0], 'warning', d.last_message)  # há descartes
+        nome_rede = [t for t in published if t.startswith('urb_malha_gmns')][0]
+        nome_regras = [t for t in published if t.startswith('urb_regras_gmns')][0]
+        rede, regras = published[nome_rede], published[nome_regras]
+        self.assertEqual(rede.featureCount(), 4)               # link 5 (bike) fora
+        self.assertIs(d.taNetworkCombo.currentLayer(), rede)
+        self.assertIs(d.taTurnsCombo.currentLayer(), regras)
+        self.assertFalse(regras.isSpatial())
+        self.assertEqual([f.name() for f in regras.fields()],
+                         ['de_link', 'para_link', 'proibido', 'penalidade_s'])
+        # o leitor do próprio painel aceita a tabela
+        lidas, avisos = d._read_turn_rules(regras)
+        self.assertEqual(avisos, [])
+        por_par = {(r['de_link'], r['para_link']): r for r in lidas}
+        self.assertEqual(set(por_par), {(1, 2), (1, 3)})
+        self.assertEqual(por_par[(1, 2)]['proibido'], 1)
+        self.assertNotIn('penalidade_s', por_par[(1, 2)])
+        self.assertEqual(por_par[(1, 3)]['proibido'], 0)
+        self.assertAlmostEqual(por_par[(1, 3)]['penalidade_s'], 15.0)
+        msg = d.last_message[1]
+        self.assertIn('1 by allowed_uses', msg)
+        self.assertIn('turn rules: 3 read, 1 discarded', msg)
+        self.assertIn(nome_regras, msg)
+
+    def test_importar_gmns_proveniencia_usuario_e_regras_valem_na_rede(self):
+        """A rede importada sai com proveniência `usuario` e as regras viram movimentos."""
+        from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform
+        from qgis.core import QgsPointXY, QgsProject
+        d = self.dialog
+        published = self._mock_write_publicando()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        self._escreve_gmns_sintetico(tmpdir)
+        d.import_gmns(tmpdir)
+        rede = d.taNetworkCombo.currentLayer()
+        xf = QgsCoordinateTransform(
+            QgsCoordinateReferenceSystem('EPSG:4326'), rede.crs(), QgsProject.instance())
+        cents = [(p.x(), p.y()) for p in (
+            xf.transform(QgsPointXY(-43.949, -19.920)),
+            xf.transform(QgsPointXY(-43.931, -19.920)))]
+        g, arcs, zone_node, _unc = d.build_traffic_network(
+            road_layer=rede, centroids=cents, zone_keys=[1, 2],
+            id_field=d.taIdField.currentField(), max_dist_m=500.0,
+            centroids_crs=rede.crs())
+        self.assertIsNotNone(g)
+        reais = [a for a in arcs if a.scope not in network.VIRTUAL_SCOPES]
+        self.assertTrue(reais)
+        for a in reais:
+            self.assertEqual(a.sources['mao_unica'], 'usuario')
+            self.assertEqual(a.sources['vel_livre'], 'usuario')
+            self.assertEqual(a.sources['lanes'], 'usuario')
+            self.assertEqual(a.sources['capacidade'], 'usuario')
+        # a mesma camada fora do GMNS (sem a propriedade) não ganha `usuario` à força
+        rede.setCustomProperty('desire_lines/origem', None)
+        _g, arcs2, _z, _u = d.build_traffic_network(
+            road_layer=rede, centroids=cents, zone_keys=[1, 2],
+            id_field=d.taIdField.currentField(), max_dist_m=500.0,
+            centroids_crs=rede.crs())
+        self.assertTrue(any(
+            a.sources.get('vel_livre') == 'oficial'
+            for a in arcs2 if a.scope not in network.VIRTUAL_SCOPES))
+
+    def test_importar_gmns_erros_sao_criticos_e_nao_publicam(self):
+        d = self.dialog
+        published = self._mock_write_publicando()
+        vazio = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, vazio, True)
+        d.import_gmns(vazio)
+        self.assertEqual(d.last_message[0], 'critical')
+        # coordenadas já métricas: não são graus
+        metrico = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, metrico, True)
+        with open(os.path.join(metrico, 'node.csv'), 'w') as fh:
+            fh.write('node_id,x_coord,y_coord\n1,700000,4830000\n2,700100,4830000\n')
+        with open(os.path.join(metrico, 'link.csv'), 'w') as fh:
+            fh.write('link_id,from_node_id,to_node_id\n1,1,2\n')
+        d.import_gmns(metrico)
+        self.assertEqual(d.last_message[0], 'critical')
+        self.assertIn('WGS84', d.last_message[1])
+        self.assertEqual(published, {})
+
+    def test_exportar_gmns_depois_da_alocacao_confere_com_a_camada_de_saida(self):
+        import csv as _csv
+        for idx, metodo in ((0, 'aon'), (4, 'bfw')):
+            volumes = {}
+            for contrair in (False, True):
+                with self.subTest(metodo=metodo, contrair=contrair):
+                    layer, res, msg = self._run_assignment_contracao(
+                        contrair, idx, exportar_gmns=True)
+                    pasta = os.path.join(
+                        self._ultimo_tmpdir, 'out_gmns_urb_alocacao_{}'.format(metodo))
+                    self.assertTrue(os.path.isfile(os.path.join(pasta, 'node.csv')))
+                    self.assertIn(pasta, msg)
+                    if contrair:
+                        self.assertLess(res['arcos_depois'], res['arcos_antes'])
+                    with open(os.path.join(pasta, 'link.csv'), newline='') as fh:
+                        linhas = list(_csv.DictReader(fh))
+                    feicoes = list(layer.getFeatures())
+                    self.assertEqual(len(linhas), len(feicoes))
+                    self.assertGreater(len(linhas), 0)
+                    for lin, feat in zip(linhas, feicoes):
+                        self.assertAlmostEqual(
+                            float(lin['volume']), feat['volume'], delta=1e-9)
+                        self.assertAlmostEqual(
+                            float(lin['vc']), feat['vc'], delta=1e-9)
+                        self.assertEqual(lin['escopo'], feat['escopo'])
+                    self.assertGreater(sum(float(lin['volume']) for lin in linhas), 0.0)
+                    # coordenadas de volta em graus
+                    primeiro = lin['geometry'].split('(')[1].split(',')[0].split()
+                    self.assertTrue(-180.0 <= float(primeiro[0]) <= 180.0)
+                    self.assertTrue(-90.0 <= float(primeiro[1]) <= 90.0)
+                    volumes[contrair] = [float(lin['volume']) for lin in linhas]
+            for a, b in zip(volumes[False], volumes[True]):
+                self.assertAlmostEqual(a, b, delta=1e-6 * max(1.0, abs(a)))
+
+    def test_exportar_gmns_desligado_nao_grava_pasta(self):
+        self._run_assignment_contracao(True, 0, exportar_gmns=False)
+        self.assertFalse(any(
+            n.startswith('out_gmns_') for n in os.listdir(self._ultimo_tmpdir)))
+
+    def test_gravity_contracao_ligada_e_desligada_da_mesma_matriz(self):
+        """Passo 12: a contração não muda ``matriz_od_gravidade`` (com e sem realimentação, AoN e BFW)."""
+        for method_index in (0, 4):
+            for feedback in (False, True):
+                with self.subTest(metodo=method_index, feedback=feedback):
+                    off = self._gravity_com_cadeias(False, feedback, method_index)
+                    self.dialog.taContractCheck.setChecked(True)
+                    on = self._gravity_com_cadeias(True, feedback, method_index)
+                    self.assertEqual(set(on), set(off))
+                    self.assertEqual(len(on), 6)
+                    for par, valor in off.items():
+                        self.assertAlmostEqual(on[par], valor, delta=1e-6)
 
     def test_intersections_and_turns_combos_setup_and_grid_layout(self):
         """Combos opcionais de interseções, conversões, OSM e atraso por fluxo na aba Alocação, sem colisão no grid."""
@@ -6650,7 +6807,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         mock_exp.assert_not_called()
         mock_osm.assert_not_called()
         self.assertEqual(d.last_message[0], 'success', d.last_message)
-        self.assertEqual([t for t, _l in published], ['alocacao_aon'])
+        self.assertEqual([t for t, _l in published], ['urb_alocacao_aon'])
         self.assertNotIn('_movimentos', d.last_message[1])
         meta = outputs.ler_resumo(mock_write.call_args[0][0])
         self.assertNotIn('atraso_intersecoes_veic_h', meta)
@@ -6687,7 +6844,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(d.traffic_movimentos_avisos, [])
         self.assertEqual(
             [t for t, _l in published],
-            ['alocacao_aon_semaforo', 'alocacao_aon_semaforo_movimentos'],
+            ['urb_alocacao_aon_semaforo', 'urb_alocacao_aon_semaforo_movimentos'],
         )
         links_layer = published[0][1]
         mov_layer = published[1][1]
@@ -6697,7 +6854,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         for f in links_layer.getFeatures():
             self.assertNotEqual(f['escopo'], network.MOVIMENTO_SCOPE)
         self.assertIn('over 8 arcs', d.last_message[1])
-        self.assertIn('alocacao_aon_semaforo_movimentos', d.last_message[1])
+        self.assertIn('urb_alocacao_aon_semaforo_movimentos', d.last_message[1])
 
         # Movimento L_in -> L_fast recebeu os 120 veíc com penalidade padrão de semáforo frente (20 s, tabela A3)
         movs = list(mov_layer.getFeatures())
@@ -6749,7 +6906,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(d.last_message[0], 'success', d.last_message)
         self.assertEqual(
             [t for t, _l in published],
-            ['alocacao_aon', 'alocacao_aon_movimentos'],
+            ['urb_alocacao_aon', 'urb_alocacao_aon_movimentos'],
         )
         vol_by_link = {}
         for f in published[0][1].getFeatures():
@@ -6785,7 +6942,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
 
         self.assertEqual(
             [t for t, _l in published],
-            ['alocacao_aon', 'alocacao_aon_movimentos'],
+            ['urb_alocacao_aon', 'urb_alocacao_aon_movimentos'],
         )
         frente = [
             f for f in published[1][1].getFeatures()
@@ -6839,7 +6996,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             d.run_assignment()
 
         self.assertEqual(d.last_message[0], 'success', d.last_message)
-        self.assertEqual([t for t, _l in published], ['alocacao_aon'])
+        self.assertEqual([t for t, _l in published], ['urb_alocacao_aon'])
         self.assertEqual(len(d.traffic_movimentos_avisos), 2)
         logged_warnings = [
             call.args[0]
@@ -6856,52 +7013,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         )
         meta = outputs.ler_resumo(mock_write.call_args[0][0])
         self.assertNotIn('atraso_intersecoes_veic_h', meta)
-
-    def test_intersection_control_reprojects_geographic_layer_to_metric_work_crs(self):
-        """Camada de controle em CRS geográfico é reprojetada ao CRS métrico de trabalho antes de expandir."""
-        from qgis.core import (
-            QgsFeature, QgsGeometry, QgsPointXY, QgsVectorLayer,
-        )
-        from desire_lines.traffic import network
-
-        road = QgsVectorLayer(
-            'LineString?crs=EPSG:4326&field=link_id:string', 'malha_geo', 'memory')
-        r1 = QgsFeature(road.fields())
-        r1.setGeometry(QgsGeometry.fromPolylineXY([
-            QgsPointXY(-46.650, -23.550), QgsPointXY(-46.640, -23.550),
-        ]))
-        r1.setAttribute('link_id', 'A')
-        r2 = QgsFeature(road.fields())
-        r2.setGeometry(QgsGeometry.fromPolylineXY([
-            QgsPointXY(-46.640, -23.550), QgsPointXY(-46.630, -23.550),
-        ]))
-        r2.setAttribute('link_id', 'B')
-        road.dataProvider().addFeatures([r1, r2])
-        road.updateExtents()
-
-        ctrl = QgsVectorLayer(
-            'Point?crs=EPSG:4326&field=controle:string', 'ctrl_geo', 'memory')
-        cf = QgsFeature(ctrl.fields())
-        cf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(-46.640, -23.550)))
-        cf.setAttribute('controle', 'pare')
-        ctrl.dataProvider().addFeatures([cf])
-        ctrl.updateExtents()
-
-        d = self.dialog
-        g, arcs, zone_node, _unc = d.build_traffic_network(
-            road_layer=road,
-            centroids=[(-46.650, -23.550), (-46.630, -23.550)],
-            zone_keys=[1, 2],
-            id_field='link_id',
-            centroids_crs=road.crs(),
-            controles_layer=ctrl,
-        )
-        self.assertIsNotNone(g)
-        self.assertEqual(d.traffic_movimentos_avisos, [])
-        self.assertTrue(d._has_expanded_intersections)
-        movs = [a for a in arcs if a.scope == network.MOVIMENTO_SCOPE]
-        self.assertGreater(len(movs), 0)
-        self.assertEqual(len(zone_node), 2)
 
     def test_assignment_with_osm_no_left_turn_omits_prohibited_movement_and_respects_user_override(self):
         """Arquivo OSM com no_left_turn gera <tabela>_movimentos sem o movimento proibido; regra do usuário prevalece."""
@@ -6962,7 +7073,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(d.traffic_movimentos_avisos, [])
         self.assertEqual(
             [t for t, _l in published],
-            ['alocacao_aon', 'alocacao_aon_movimentos'],
+            ['urb_alocacao_aon', 'urb_alocacao_aon_movimentos'],
         )
         mov_pares = {
             (f['de_link_id'], f['para_link_id']): f
@@ -7062,7 +7173,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(d.traffic_movimentos_avisos, [])
         self.assertEqual(
             [t for t, _l in published],
-            ['alocacao_aon', 'alocacao_aon_movimentos'],
+            ['urb_alocacao_aon', 'urb_alocacao_aon_movimentos'],
         )
         frente = [
             f for f in published[1][1].getFeatures()
@@ -7163,7 +7274,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             d.run_assignment()
 
         self.assertEqual(d.last_message[0], 'success', d.last_message)
-        self.assertEqual([t for t, _l in published], ['alocacao_aon'])
+        self.assertEqual([t for t, _l in published], ['urb_alocacao_aon'])
         self.assertEqual(len(d.traffic_movimentos_avisos), 1)
         logged_warnings = [
             call.args[0]
@@ -7221,88 +7332,6 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             ).format('/tmp/classes.csv', 'Linha 2: erro'),
             "Não foi possível ler a tabela de classes '/tmp/classes.csv': Linha 2: erro",
         )
-
-    def _class_table_urban_setup(self):
-        """Prepara rede urbana (1 link secondary de 1000 m), centróides, matriz OD e posto."""
-        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
-
-        d = self.dialog
-        project = QgsProject.instance()
-
-        road = QgsVectorLayer(
-            'LineString?crs=EPSG:31983&field=link_id:string&field=classe_funcional:string',
-            'malha_urb_cls', 'memory',
-        )
-        rf = QgsFeature(road.fields())
-        rf.setGeometry(QgsGeometry.fromPolylineXY([
-            QgsPointXY(300000.0, 7400000.0),
-            QgsPointXY(301000.0, 7400000.0),
-        ]))
-        rf.setAttributes(['L1', 'secondary'])
-        road.dataProvider().addFeatures([rf])
-        road.updateExtents()
-
-        cents = QgsVectorLayer(
-            'Point?crs=EPSG:31983&field=zone_id:int', 'cents_cls', 'memory',
-        )
-        c_feats = []
-        for zid, x in ((1, 300000.0), (2, 301000.0)):
-            cf = QgsFeature(cents.fields())
-            cf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, 7400000.0)))
-            cf.setAttributes([zid])
-            c_feats.append(cf)
-        cents.dataProvider().addFeatures(c_feats)
-        cents.updateExtents()
-
-        matrix = QgsVectorLayer(
-            'None?field=origem:int&field=destino:int&field=fluxo:double',
-            'od_cls', 'memory',
-        )
-        mf = QgsFeature(matrix.fields())
-        mf.setAttributes([1, 2, 500.0])
-        matrix.dataProvider().addFeatures([mf])
-
-        posts = QgsVectorLayer(
-            'Point?crs=EPSG:31983&field=posto:string&field=vmd:double',
-            'postos_cls', 'memory',
-        )
-        pf = QgsFeature(posts.fields())
-        pf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(300500.0, 7400000.0)))
-        pf.setAttributes(['P1', 500.0])
-        posts.dataProvider().addFeatures([pf])
-        posts.updateExtents()
-
-        layers = [road, cents, matrix, posts]
-        project.addMapLayers(layers)
-        self.addCleanup(lambda: project.removeMapLayers([l.id() for l in layers]))
-
-        d.taNetFromLayer.setChecked(True)
-        d.taNetworkCombo.setLayer(road)
-        d.taIdField.setField('link_id')
-        d.taCentroidsCombo.setLayer(cents)
-        d.taZoneIdField.setField('zone_id')
-        d.taMatrixCombo.setLayer(matrix)
-        d.taOriginField.setField('origem')
-        d.taDestField.setField('destino')
-        d.taValueField.setField('fluxo')
-        d.taCountsCombo.setLayer(posts)
-        d.taCountField.setField('vmd')
-        d.taPostIdField.setField('posto')
-        d.taMethod.setCurrentIndex(4)  # BFW
-        d.taMaxIter.setValue(20)
-        d.taOdmeOuterIter.setValue(2)
-        d.taOdmeInnerIter.setValue(5)
-
-        published = []
-
-        def _fake_write(mem, tbl):
-            project.addMapLayer(mem)
-            self.addCleanup(lambda lid=mem.id(): project.removeMapLayers([lid]))
-            published.append((tbl, mem))
-            return mem
-
-        d._write_layer_to_gpkg = _fake_write
-        return published
 
     def test_class_table_csv_passed_to_capacity_assignment_skims_odme_and_select_link(self):
         """Tabela de classes CSV é lida e repassada a build_network em capacidade, alocação+skims, ODME e select-link."""

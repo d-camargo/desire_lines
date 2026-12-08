@@ -421,7 +421,7 @@ Por seguir o formato longo, a tabela pode ser selecionada diretamente nos combos
 
 ## 12. Malha urbana OSM e malha GMNS (Aba 4)
 
-Camadas e arquivos do escopo urbano: a malha baixada do OSM (`malha_osm_*`), a malha e as regras importadas de uma pasta GMNS (`malha_gmns_*`, `regras_gmns_*`), as linhas novas do resumo da alocação e a pasta de exportação GMNS. Passo a passo no [guia](../guias/alocacao-rodovias.md#malha-urbana-osm-via-gisbr).
+Camadas e arquivos do escopo urbano: a malha baixada do OSM (`malha_osm_*`), a malha e as regras importadas de uma pasta GMNS (`malha_gmns_*`, `regras_gmns_*`), as linhas novas do resumo da alocação e a pasta de exportação GMNS. No painel *Macrossimulação (Urbano)* todas levam o prefixo `urb_` (por exemplo, `urb_malha_osm_*`; ver [Tabelas de saída](../guias/alocacao-urbana.md#tabelas-de-saida-prefixo-urb_)). Passo a passo no [guia](../guias/alocacao-urbana.md#malha-urbana-osm-via-gisbr).
 
 ### Camada `malha_osm_<recorte>`
 

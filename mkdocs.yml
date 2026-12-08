@@ -30,6 +30,7 @@ plugins:
             Linhas de desejo: Desire lines
             AoN Delaunay: AoN (Delaunay)
             Macrossimulação (Rodoviário): Macro-simulation (Highway)
+            Macrossimulação (Urbano): Macro-simulation (Urban)
             Exemplos: Examples
             Referência: Reference
             Formatos de entrada: Input formats
@@ -61,6 +62,7 @@ nav:
       - Linhas de desejo: guias/linhas-de-desejo.md
       - AoN Delaunay: guias/aon-delaunay.md
       - Macrossimulação (Rodoviário): guias/alocacao-rodovias.md
+      - Macrossimulação (Urbano): guias/alocacao-urbana.md
       - Exemplos: guias/exemplos.md
   - Referência:
       - Formatos de entrada: referencia/formatos-de-entrada.md

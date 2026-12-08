@@ -29,7 +29,7 @@ from qgis.core import QgsMapLayerProxyModel, QgsFieldProxyModel, QgsSettings
 
 # Import the code for the dialog
 from .desirelines_dialog import DesireLinesDialog
-from .traffic_panel import TrafficAssignmentPanel
+from .traffic_panel import HighwayPanel, UrbanPanel
 from .traffic import gisbr_bridge
 
 
@@ -51,6 +51,7 @@ class DesireLines:
         # on first run() anyway.
         self.dlg = None
         self.traffic_panel = None
+        self.urban_panel = None
         self._gisbr_box = None
         self._gisbr_btn_manage = None
         self._gisbr_cb = None
@@ -76,6 +77,7 @@ class DesireLines:
         self.toolbar_menu = None
         self.main_action = None
         self.traffic_action = None
+        self.urban_action = None
 
         # Check if plugin was started the first time in current QGIS session
         # Must be set in initGui() to survive plugin reloads
@@ -195,9 +197,18 @@ class DesireLines:
             checkable=True,
             add_to_toolbar=False)
 
+        self.urban_action = self.add_action(
+            icon_path,
+            text=self.tr(u'Macro-simulation (Urban)'),
+            callback=self.show_urban_panel,
+            parent=self.iface.mainWindow(),
+            checkable=True,
+            add_to_toolbar=False)
+
         self.toolbar_menu = QMenu(self.iface.mainWindow())
         self.toolbar_menu.addAction(self.main_action)
         self.toolbar_menu.addAction(self.traffic_action)
+        self.toolbar_menu.addAction(self.urban_action)
 
         self.toolbar_button = QToolButton(self.iface.mainWindow())
         self.toolbar_button.setMenu(self.toolbar_menu)
@@ -269,17 +280,26 @@ class DesireLines:
         self._gisbr_btn_manage = None
         self._gisbr_cb = None
 
-    def show_traffic_panel(self):
-        """Show or toggle the Traffic Assignment dock widget."""
-        if self.traffic_panel is None:
-            self.traffic_panel = TrafficAssignmentPanel(self.iface.mainWindow())
-            self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.traffic_panel)
-            self.traffic_panel.show()
+    def _toggle_panel(self, attr, cls):
+        """Create the dock ``cls`` on first use (stored in ``self.<attr>``) or toggle it."""
+        panel = getattr(self, attr)
+        if panel is None:
+            panel = cls(self.iface.mainWindow())
+            setattr(self, attr, panel)
+            self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, panel)
+            panel.show()
+        elif panel.isVisible():
+            panel.hide()
         else:
-            if self.traffic_panel.isVisible():
-                self.traffic_panel.hide()
-            else:
-                self.traffic_panel.show()
+            panel.show()
+
+    def show_traffic_panel(self):
+        """Show or toggle the Macro-simulation (Highway) dock widget."""
+        self._toggle_panel('traffic_panel', HighwayPanel)
+
+    def show_urban_panel(self):
+        """Show or toggle the Macro-simulation (Urban) dock widget."""
+        self._toggle_panel('urban_panel', UrbanPanel)
 
     def unload(self):
         """Removes the plugin menu item and icon from QGIS GUI."""
@@ -288,10 +308,12 @@ class DesireLines:
             self._gisbr_box = None
             self._gisbr_btn_manage = None
             self._gisbr_cb = None
-        if self.traffic_panel is not None:
-            self.iface.removeDockWidget(self.traffic_panel)
-            self.traffic_panel.deleteLater()
-            self.traffic_panel = None
+        for attr in ('traffic_panel', 'urban_panel'):
+            panel = getattr(self, attr)
+            if panel is not None:
+                self.iface.removeDockWidget(panel)
+                panel.deleteLater()
+                setattr(self, attr, None)
         for action in self.actions:
             self.iface.removePluginVectorMenu(
                 self.tr(u'&Desire Lines'),

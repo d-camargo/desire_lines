@@ -8,6 +8,7 @@ from qgis.PyQt import sip
 from qgis.core import QgsSettings
 from desire_lines.desirelines import DesireLines
 from desire_lines.traffic import gisbr_bridge
+from desire_lines.traffic_panel import HighwayPanel, UrbanPanel
 
 from .utilities import get_qgis_app
 
@@ -32,16 +33,17 @@ class TestPluginActions(unittest.TestCase):
         Qt6 shutdown.
         """
         QgsSettings().remove('desire_lines/skip_gisbr_check')
-        panel = getattr(self.plugin, 'traffic_panel', None)
-        if panel is not None:
-            sip.delete(panel)
-            self.plugin.traffic_panel = None
+        for attr in ('traffic_panel', 'urban_panel'):
+            panel = getattr(self.plugin, attr, None)
+            if panel is not None:
+                sip.delete(panel)
+                setattr(self.plugin, attr, None)
 
-    def test_init_gui_registers_two_actions(self):
-        """initGui() registers two actions, menu entries and a cascade toolbar button."""
+    def test_init_gui_registers_three_actions(self):
+        """initGui() registers three actions (Desire Lines, Highway, Urban), menu entries and a cascade toolbar button (#31)."""
         self.plugin.initGui()
-        self.assertEqual(len(self.plugin.actions), 2)
-        self.assertEqual(self.iface.addPluginToVectorMenu.call_count, 2)
+        self.assertEqual(len(self.plugin.actions), 3)
+        self.assertEqual(self.iface.addPluginToVectorMenu.call_count, 3)
         self.assertEqual(self.iface.addToolBarIcon.call_count, 0)
         self.assertEqual(self.iface.addToolBarWidget.call_count, 1)
 
@@ -49,9 +51,12 @@ class TestPluginActions(unittest.TestCase):
         self.assertIsInstance(button, QToolButton)
         self.assertEqual(button.popupMode(), QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.assertIsNotNone(button.menu())
-        self.assertEqual(button.menu().actions(), [self.plugin.main_action, self.plugin.traffic_action])
+        self.assertEqual(
+            button.menu().actions(),
+            [self.plugin.main_action, self.plugin.traffic_action, self.plugin.urban_action])
         self.assertEqual(button.defaultAction(), self.plugin.main_action)
         self.assertTrue(self.plugin.actions[1].isCheckable())
+        self.assertTrue(self.plugin.actions[2].isCheckable())
 
     def test_show_traffic_panel_calls_add_dock_widget_once(self):
         """show_traffic_panel() calls addDockWidget only once on consecutive calls."""
@@ -78,6 +83,55 @@ class TestPluginActions(unittest.TestCase):
         self.assertIsNone(self.plugin.traffic_panel)
         self.assertEqual(self.iface.removeToolBarIcon.call_count, 1)
         sip.delete(panel)  # deferred delete never runs without an event loop
+
+    def test_macro_simulation_actions_have_highway_and_urban_titles(self):
+        """The two macro-simulation actions are titled Highway and Urban (#31)."""
+        self.plugin.initGui()
+        self.assertEqual(self.plugin.traffic_action.text(), 'Macro-simulation (Highway)')
+        self.assertEqual(self.plugin.urban_action.text(), 'Macro-simulation (Urban)')
+
+    def test_show_urban_panel_creates_urban_dock_independent_of_highway(self):
+        """show_urban_panel() creates an UrbanPanel dock once, toggles it and leaves the highway dock alone."""
+        self.plugin.initGui()
+        self.plugin.show_urban_panel()
+        urban = self.plugin.urban_panel
+        self.assertIsInstance(urban, UrbanPanel)
+        self.assertIsNone(self.plugin.traffic_panel)
+        self.assertEqual(urban.windowTitle(), 'Desire Lines — Macro-simulation (Urban)')
+        self.iface.addDockWidget.assert_called_once_with(
+            Qt.DockWidgetArea.RightDockWidgetArea, urban)
+
+        self.plugin.show_traffic_panel()
+        highway = self.plugin.traffic_panel
+        self.assertIsInstance(highway, HighwayPanel)
+        self.assertIsNot(highway, urban)
+        self.assertEqual(highway.windowTitle(), 'Desire Lines — Macro-simulation (Highway)')
+        self.assertEqual(self.iface.addDockWidget.call_count, 2)
+
+        # Toggling one panel does not touch the other nor add a dock again
+        estado_rodoviario = highway.isVisible()
+        estado_urbano = urban.isVisible()
+        self.plugin.show_urban_panel()
+        self.assertNotEqual(urban.isVisible(), estado_urbano)
+        self.assertEqual(self.iface.addDockWidget.call_count, 2)
+        self.assertEqual(highway.isVisible(), estado_rodoviario)
+        self.assertIs(self.plugin.urban_panel, urban)
+
+    def test_unload_removes_both_docks(self):
+        """unload() removes and clears the highway and the urban docks (#31)."""
+        self.plugin.initGui()
+        self.plugin.show_traffic_panel()
+        self.plugin.show_urban_panel()
+        highway, urban = self.plugin.traffic_panel, self.plugin.urban_panel
+
+        self.plugin.unload()
+        self.assertEqual(self.iface.removeDockWidget.call_count, 2)
+        self.iface.removeDockWidget.assert_any_call(highway)
+        self.iface.removeDockWidget.assert_any_call(urban)
+        self.assertIsNone(self.plugin.traffic_panel)
+        self.assertIsNone(self.plugin.urban_panel)
+        sip.delete(highway)
+        sip.delete(urban)
 
     def test_unload_calls_remove_toolbar_icon_once(self):
         """unload() calls removeToolBarIcon exactly once."""

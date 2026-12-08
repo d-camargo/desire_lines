@@ -12,6 +12,7 @@ from .utilities import get_qgis_app
 import unittest
 import os
 
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QCoreApplication, QTranslator
 
 QGIS_APP = get_qgis_app()
@@ -315,6 +316,40 @@ class PtBrTranslationsTest(unittest.TestCase):
             "Não foi possível ler o arquivo de restrições de conversão OSM "
             "'/tmp/rede.osm': arquivo não encontrado",
         )
+
+
+    def test_pt_macro_panels_translated(self):
+        """UrbanPanel e HighwayPanel saem em português com o .qm carregado (#31)."""
+        from desire_lines.traffic_panel import HighwayPanel, UrbanPanel
+        file_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm')
+        translator = QTranslator()
+        self.assertTrue(translator.load(file_path))
+        QCoreApplication.installTranslator(translator)
+        self.addCleanup(QCoreApplication.removeTranslator, translator)
+
+        urbano = UrbanPanel(None)
+        rodoviario = HighwayPanel(None)
+        self.addCleanup(sip.delete, urbano)
+        self.addCleanup(sip.delete, rodoviario)
+        self.assertEqual(
+            urbano.windowTitle(), 'Desire Lines — Macrossimulação (Urbano)')
+        self.assertEqual(
+            rodoviario.windowTitle(), 'Desire Lines — Macrossimulação (Rodoviário)')
+        # rótulo exclusivo do urbano (vem do .ui, contexto DesireLinesTrafficPanel)
+        self.assertEqual(
+            QCoreApplication.translate(
+                'DesireLinesTrafficPanel',
+                'Intersection control (points, field controle)'),
+            'Controle de interseção (pontos, campo controle)')
+        # string do código, via self.tr() das subclasses (contexto da base)
+        self.assertEqual(
+            urbano.tr('Intersection control feature #{} has empty geometry; ignored.'),
+            'A feição #{} do controle de interseção tem geometria vazia; ignorada.')
+        self.assertEqual(
+            rodoviario.tr('Intersection control feature #{} has empty geometry; ignored.'),
+            'A feição #{} do controle de interseção tem geometria vazia; ignorada.')
 
 
 if __name__ == "__main__":

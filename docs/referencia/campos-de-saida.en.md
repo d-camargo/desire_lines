@@ -421,7 +421,7 @@ Being in long format, the table can be selected directly in the *OD matrix* comb
 
 ## 12. Urban OSM network and GMNS network (Tab 4)
 
-Layers and files of the urban scope: the network downloaded from OSM (`malha_osm_*`), the network and rules imported from a GMNS folder (`malha_gmns_*`, `regras_gmns_*`), the new assignment summary rows and the GMNS export folder. Step by step in the [guide](../guias/alocacao-rodovias.md#urban-osm-network-via-gisbr).
+Layers and files of the urban scope: the network downloaded from OSM (`malha_osm_*`), the network and rules imported from a GMNS folder (`malha_gmns_*`, `regras_gmns_*`), the new assignment summary rows and the GMNS export folder. In the *Macro-simulation (Urban)* panel they all carry the `urb_` prefix (for example `urb_malha_osm_*`; see [Output tables](../guias/alocacao-urbana.en.md#output-tables-urb_-prefix)). Step by step in the [guide](../guias/alocacao-urbana.en.md#urban-osm-network-via-gisbr).
 
 ### Layer `malha_osm_<area>`
 

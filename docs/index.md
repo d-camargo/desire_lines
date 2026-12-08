@@ -3,11 +3,11 @@
 **Desire Lines** é um plugin do QGIS para **análise de demanda de transporte a partir
 de uma matriz Origem/Destino (OD)**. A partir da matriz e de uma camada de zonas de
 tráfego, ele gera os centroides, as linhas de desejo e a demanda alocada — sobre uma
-rede sintética de vizinhança ou sobre a malha rodoviária real, com capacidade calculada
-pelo procedimento do HCM 6ª edição.
+rede sintética de vizinhança, sobre a malha rodoviária real (capacidade pelo HCM 6ª
+edição) ou sobre a malha urbana do OpenStreetMap.
 
 É feito para quem planeja transporte, não para quem programa: tudo acontece dentro do
-QGIS, em um diálogo de três abas e um painel acoplável, e cada etapa grava uma
+QGIS, em um diálogo de três abas e dois painéis acopláveis, e cada etapa grava uma
 tabela no mesmo GeoPackage de saída.
 
 ## As ferramentas
@@ -21,6 +21,11 @@ tabela no mesmo GeoPackage de saída.
 - **Macrossimulação (Rodoviário)** (painel acoplável) — calcula a capacidade pelo HCM 6ª
   edição e aloca a demanda sobre a malha rodoviária real (SNV), por AoN, por
   equilíbrio MSA/BPR ou por equilíbrio Frank-Wolfe (padrão).
+- **Macrossimulação (Urbano)** (painel acoplável) — aloca a demanda sobre a malha urbana
+  do OpenStreetMap, com controle de interseção, conversões proibidas ou penalizadas,
+  restrições OSM, atraso de Akçelik, tabela de classes funcionais, vários conectores por
+  zona e importação/exportação GMNS. Grava as tabelas com o prefixo `urb_`. Ver o
+  [guia](guias/alocacao-urbana.md).
 
 !!! warning "Escopo da Macrossimulação (Rodoviário)"
     Esta ferramenta foi desenvolvida para **rodovias rurais e interurbanas**:
@@ -29,6 +34,8 @@ tabela no mesmo GeoPackage de saída.
     **opcional**: ele só é necessário para baixar a malha oficial (SNV/INDE). Sem
     ele, o painel continua funcionando com uma camada de malha já carregada no
     projeto; só o download fica desativado.
+
+Para vias urbanas, use o painel **Macrossimulação (Urbano)**.
 
 ## Por onde começar
 

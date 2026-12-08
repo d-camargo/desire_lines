@@ -44,9 +44,9 @@ desire_lines/
 
 ### Detalhamento dos Componentes
 
-- **`desirelines.py`**: Gerencia o ciclo de vida do plugin na barra de ferramentas e menus do QGIS. Instancia o diálogo `DesireLinesDialog` e controla a exibição do painel acoplável `TrafficAssignmentPanel`.
+- **`desirelines.py`**: Gerencia o ciclo de vida do plugin na barra de ferramentas e menus do QGIS. Instancia o diálogo `DesireLinesDialog` e controla a exibição dos dois painéis acopláveis de macrossimulação (`HighwayPanel` e `UrbanPanel`, ver [Os dois painéis de macrossimulação](#os-dois-paineis-de-macrossimulacao)).
 - **`desirelines_dialog.py`**: Orquestra a interface gráfica do diálogo principal (abas Matriz OD, Desire Lines e AoN Delaunay).
-- **`traffic_panel.py`**: Orquestra a interface do painel acoplável *Macrossimulação (Rodoviário)* (`TrafficAssignmentPanel`), conectando os controles do painel aos motores de cálculo em `traffic/`.
+- **`traffic_panel.py`**: Orquestra a interface do painéis acopláveis *Macrossimulação (Rodoviário)* e *Macrossimulação (Urbano)* (base comum `TrafficAssignmentPanel` e as subclasses `HighwayPanel` e `UrbanPanel`), conectando os controles do painel aos motores de cálculo em `traffic/`.
 - **`traffic_panel_base.ui`**: Layout Qt Designer do painel acoplável (dock widget) com as duas abas internas: *Alocação* e *Parâmetros HCM*.
 - **`ui_common.py`**: Provê a classe mixin `PluginUiMixin` com métodos auxiliares de interface compartilhados (mensagens, barra de progresso e gravação em GeoPackage).
 - **`aon.py`**: Módulo independente de GUI para a Aba 3 (AoN Delaunay).
@@ -59,6 +59,22 @@ desire_lines/
 - **`traffic/malha_gisbr.py`**: Orquestra o download via GISBR, reprojeção para CRS métrico, recorte territorial, subtração geométrica de sobreposição (`subtrai_sobreposicao`) e gravação da malha unificada.
 
 ---
+
+### Os dois painéis de macrossimulação
+
+A macrossimulação tem dois painéis acopláveis, **sem duplicar código** (#31):
+
+- **Base comum `TrafficAssignmentPanel`** (`traffic_panel.py`): carrega a mesma `traffic_panel_base.ui` e concentra todo o código de interface. O plugin não a instancia. O atributo de classe `ESCOPO` (`'rodoviario'` ou `'urbano'`) decide o que existe, o que é lido e como as tabelas são nomeadas.
+- **`HighwayPanel`** (`ESCOPO = 'rodoviario'`, *Macrossimulação (Rodoviário)*) e **`UrbanPanel`** (`ESCOPO = 'urbano'`, *Macrossimulação (Urbano)*): só definem o escopo e o título da janela.
+- **Contexto de tradução**: `tr()` da base usa sempre o contexto `'TrafficAssignmentPanel'`, o mesmo nome da classe onde o `pylupdate` extrai as chamadas `self.tr(...)`; sem isso, as subclasses procurariam os contextos `'HighwayPanel'`/`'UrbanPanel'`, que o `.ts` não tem.
+- **Controles exclusivos do urbano** (`URBAN_ONLY_WIDGETS`): tipo de malha, tabela de classes, conectores por zona, classes proibidas para conector, controle de interseção, conversões, restrições OSM, atraso Akçelik de aproximação, contração, importação e exportação GMNS. No rodoviário ficam ocultos (`_apply_escopo`); no urbano, o tipo de malha também fica oculto e fixo em `osm`, e as fontes oficiais SNV/DER (`HIGHWAY_ONLY_WIDGETS`) não aparecem.
+- **Parâmetros exclusivos do urbano** (`URBAN_PARAM_KEYS`: `classe_funcional`, `funcao_atraso`, `conica_alpha`, `akcelik_j`, `akcelik_t`): no rodoviário essas linhas não são criadas, então não entram em sobrescritas, padrões nem no mapa de campos.
+- **Gate de leitura por escopo, não por visibilidade**: o auxiliar `_urbano()` condiciona cada leitura exclusiva do urbano, que devolve um valor neutro no rodoviário (tipo de malha `oficial`, 1 conector por zona, nenhuma classe proibida, nenhuma interseção, conversão, restrição OSM ou atraso Akçelik, sem contração e sem exportação GMNS). Um valor deixado num widget oculto nunca chega à rede.
+- **Prefixo `urb_`**: `_nome_tabela(base)` devolve `base` no rodoviário e `urb_` + `base` no urbano, e é idempotente (nomes derivados, como `_resumo`, `_movimentos`, `_skim` e `_sl`, herdam o prefixo da tabela base).
+- **Motor inalterado**: `traffic/` não mudou. Um teste (`test/test_urban_panel.py`) exige que o `UrbanPanel` reproduza, com tolerância de 1e-6, os fluxos por arco de `test/data/referencia_painel_urbano.json`, gerados por `scripts/gera_referencia_painel_urbano.py` com o painel anterior à separação.
+- **Plugin** (`desirelines.py`): duas ações (menu e botão da barra), `traffic_panel` e `urban_panel`, o mesmo `_toggle_panel(attr, cls)` para os dois, e `unload` remove os dois painéis.
+
+Guias de uso: [Rodoviário](guias/alocacao-rodovias.md) e [Urbano](guias/alocacao-urbana.md).
 
 ## 2. Fronteira entre Lógica Pura e PyQGIS
 

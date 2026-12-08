@@ -23,6 +23,7 @@ repository=https://github.com/d-camargo/desire_lines
 hasProcessingProvider=no
 changelog=
     unreleased
+    - [minor] The urban macro-simulation now has its own panel, "Macro-simulation (Urban)" (OSM network, intersections and turns, class table, Akçelik and conical delay, connectors per zone, contraction, GMNS), while "Macro-simulation (Highway)" goes back to having only what belongs to highways; the tables written by the urban panel carry the urb_ prefix (e.g. urb_alocacao_bfw) and the calculation engine is unchanged.
     - [minor] Assignment tab: urban OSM street network download via GisBR (network type "osm"), with complex-intersection consolidation (junction nodes within 20 m merged) and a report of nodes/arcs before and after and of ways without lanes/maxspeed.
     - [minor] Per-functional-class default table for urban streets with free-flow speeds from the Brazilian Traffic Code (CTB art. 61), overridable by a user CSV (classe,lanes,vel_livre,cap_faixa); each value records its origin (padrao, oficial, usuario).
     - [minor] Assignment tab: multiple connectors per zone (demand split evenly among them) and forbidden connector classes (e.g. motorway, trunk and their links).

@@ -3,7 +3,7 @@ import math
 import os
 import re
 from qgis.PyQt import uic, QtWidgets
-from qgis.PyQt.QtCore import Qt, QLocale
+from qgis.PyQt.QtCore import Qt, QLocale, QCoreApplication
 from qgis.PyQt.QtGui import QDoubleValidator
 from qgis.PyQt.QtWidgets import QApplication, QFileDialog
 from qgis.core import (
@@ -85,6 +85,87 @@ FORM_CLASS, _ = uic.loadUiType(os.path.join(
     os.path.dirname(__file__), 'traffic_panel_base.ui'))
 
 class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS):
+    """Common base of the macro-simulation docks (#31); never instantiated by the plugin.
+
+    ``HighwayPanel`` and ``UrbanPanel`` share this code and the same .ui. The
+    class attribute ``ESCOPO`` ('rodoviario' | 'urbano') decides which controls
+    exist, which inputs are read and how output tables are named: urban-only
+    controls are hidden in the highway panel and ignored by the readers, so a
+    value left in a hidden widget never reaches the network (see ``_urbano``).
+    """
+
+    ESCOPO = 'rodoviario'
+
+    # Prefix of the GeoPackage tables written by the urban panel.
+    PREFIXO_TABELA_URBANO = 'urb_'
+
+    # objectNames of the controls that only exist in the urban panel (hidden
+    # in the highway one; each label goes together with its field).
+    URBAN_ONLY_WIDGETS = (
+        'taMalhaTipo', 'taLabelMalhaTipo',
+        'taClassTableFile', 'taLabelClassTable',
+        'taConectoresPorZona', 'taLabelConectoresPorZona',
+        'taClassesProibidasConector', 'taLabelClassesProibidasConector',
+        'taIntersectionsCombo', 'taLabelIntersections',
+        'taTurnsCombo', 'taLabelTurns',
+        'taOsmRestrictionsFile', 'taLabelOsmRestrictions',
+        'taIntersectionFlowDelayCheck',
+        'taContractCheck',
+        'taImportGmns',
+        'taExportGmnsCheck',
+    )
+    # Catalogue parameters that only exist in the urban panel (no row is built
+    # in the highway one, so they never enter overrides/defaults/field_map).
+    URBAN_PARAM_KEYS = (
+        'classe_funcional', 'funcao_atraso', 'conica_alpha', 'akcelik_j',
+        'akcelik_t',
+    )
+    # Widgets of the official SNV/DER sources; the urban panel uses OSM only.
+    HIGHWAY_ONLY_WIDGETS = ('taSources', 'taLabelSources')
+
+    def tr(self, text, disambiguation=None, n=-1):
+        """Translate in the context named after this base class.
+
+        ``QObject.tr`` uses the runtime class name as context, so in
+        ``HighwayPanel``/``UrbanPanel`` it would look up 'HighwayPanel'/
+        'UrbanPanel', which the .ts does not have. pylupdate, in turn, extracts
+        every ``self.tr(...)`` written in this class body under the class name
+        where the call is written, i.e. 'TrafficAssignmentPanel'. Pinning the
+        context to that name keeps extraction and lookup in agreement (and the
+        historical translations working) for every subclass.
+        """
+        return QCoreApplication.translate(
+            'TrafficAssignmentPanel', text, disambiguation, n)
+
+    def _urbano(self):
+        """True in the urban panel; gates every urban-only read (not widget visibility)."""
+        return self.ESCOPO == 'urbano'
+
+    def _nome_tabela(self, base):
+        """GeoPackage table name: ``base`` (highway) or ``urb_<base>`` (urban).
+
+        Idempotent, so names derived from an already-prefixed table (skim,
+        movimentos, select link…) never get the prefix twice.
+        """
+        if not self._urbano() or base.startswith(self.PREFIXO_TABELA_URBANO):
+            return base
+        return self.PREFIXO_TABELA_URBANO + base
+
+    def _apply_escopo(self):
+        """Hide what does not belong to the panel scope and fix the network type."""
+        ocultos = (
+            self.HIGHWAY_ONLY_WIDGETS if self._urbano() else self.URBAN_ONLY_WIDGETS)
+        if self._urbano():
+            # The urban network is always the OSM one: the type combo stays
+            # fixed (and hidden) and the official sources are not offered.
+            ocultos = ocultos + ('taMalhaTipo', 'taLabelMalhaTipo')
+            self.taMalhaTipo.setCurrentIndex(
+                self.taMalhaTipo.findData('osm'))
+        for nome in ocultos:
+            widget = getattr(self, nome, None)
+            if widget is not None:
+                widget.setVisible(False)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setupUi(self)
@@ -242,6 +323,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         )
         self.taClassTableFile.setFilter('CSV (*.csv);;All files (*)')
 
+        self._apply_escopo()
         self._traffic_network_changed()
         self._traffic_matrix_changed()
         self._traffic_centroids_changed()
@@ -409,6 +491,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         cap_row = 1
         assign_row = 1
         for key, spec in params.PARAMS.items():
+            if not self._urbano() and key in self.URBAN_PARAM_KEYS:
+                continue
             in_assign = key in self.ASSIGNMENT_PARAM_KEYS
             in_shared = key in self.SHARED_PARAM_KEYS
             in_cap = (not in_assign) or in_shared
@@ -495,7 +579,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def _class_table_path(self):
         """Return the user-chosen class-table CSV path, or None when empty."""
-        if not hasattr(self, 'taClassTableFile'):
+        if not self._urbano() or not hasattr(self, 'taClassTableFile'):
             return None
         path = (self.taClassTableFile.filePath() or '').strip()
         return path or None
@@ -986,9 +1070,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 self._push_message(self.tr('The matrices have no OD pair with demand.'),
                                    level='critical')
                 return
-            mem = self._build_class_matrix_layer(linhas, classes)
+            tabela_cls = self._nome_tabela('matriz_od_classes')
+            mem = self._build_class_matrix_layer(
+                linhas, classes, layer_name=tabela_cls)
             try:
-                out_layer = self._write_layer_to_gpkg(mem, 'matriz_od_classes')
+                out_layer = self._write_layer_to_gpkg(mem, tabela_cls)
             except RuntimeError as err:
                 self._push_message(
                     self.tr('Could not write the table: {}').format(err), level='critical')
@@ -1523,11 +1609,18 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taSources.blockSignals(False)
 
     def _malha_tipo(self):
-        """Return the selected download network type ('oficial' or 'osm')."""
-        return self.taMalhaTipo.currentData() or 'oficial'
+        """Return the download network type: fixed per scope ('oficial' highway, 'osm' urban)."""
+        if not self._urbano():
+            return 'oficial'
+        return 'osm'
 
     def _download_table_name(self, tipo_malha, uf, tipo_recorte):
         """Return the GPKG table name (`malha_gisbr_<uf>` or `malha_osm_<uf ou recorte>`)."""
+        return self._nome_tabela(
+            self._download_table_base(tipo_malha, uf, tipo_recorte))
+
+    def _download_table_base(self, tipo_malha, uf, tipo_recorte):
+        """Unprefixed download table name (see ``_download_table_name``)."""
         if tipo_malha != 'osm':
             return 'malha_gisbr_{}'.format(uf.lower())
         if tipo_recorte in gisbr_bridge.TIPOS_RECORTE:
@@ -1878,7 +1971,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def _osm_restrictions_path(self):
         """Return the user-chosen OSM/Overpass file path, or None when empty."""
-        if not hasattr(self, 'taOsmRestrictionsFile'):
+        if not self._urbano() or not hasattr(self, 'taOsmRestrictionsFile'):
             return None
         path = (self.taOsmRestrictionsFile.filePath() or '').strip()
         return path or None
@@ -2416,7 +2509,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             the map for ``contracao.expandir_fluxos``; ``mapa`` is None (and
             graph/arcs are None too) when nothing is contracted.
         """
-        if not self.taContractCheck.isChecked():
+        if not self._contracao_ligada():
             return None, None, None
         if method == 'sue':
             self._push_message(self.tr(
@@ -2569,6 +2662,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         target = layer_name if layer_name is not None else table
         mem = outputs.flows_to_layer(
             arcs, flows, stats=stats, crs=crs, layer_name=target)
+        if target is None:
+            # Default name chosen by outputs: prefix it in the urban panel
+            # (explicit names arrive already prefixed from the callers).
+            mem.setName(self._nome_tabela(mem.name()))
         self._last_assignment_mem = mem
         out_layer = self._write_layer_to_gpkg(mem, target or mem.name())
         if out_layer:
@@ -2711,7 +2808,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             int_ids = all(isinstance(i, int) and not isinstance(i, bool) for i in ids)
             tipo_id = 'long' if int_ids else 'string'
             sufixo = scenarios.slug(os.path.basename(os.path.normpath(pasta)))
-            tabela = 'malha_gmns_' + sufixo if sufixo else 'malha_gmns'
+            tabela = self._nome_tabela(
+                'malha_gmns_' + sufixo if sufixo else 'malha_gmns')
             mem = QgsVectorLayer(
                 'LineString?crs={}&field=link_id:{}&field=name:string'
                 '&field=classe_funcional:string&field=lanes:integer'
@@ -2747,7 +2845,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
             tabela_regras = None
             if regras:
-                tabela_regras = 'regras_gmns_' + sufixo if sufixo else 'regras_gmns'
+                tabela_regras = self._nome_tabela(
+                    'regras_gmns_' + sufixo if sufixo else 'regras_gmns')
                 reg_mem = QgsVectorLayer(
                     'None?field=de_link:{0}&field=para_link:{0}'
                     '&field=proibido:integer&field=penalidade_s:double'
@@ -3118,7 +3217,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 return
             self._publish_traffic_layer(
                 arcs, [0.0] * len(arcs), {'metodo': 'capacidade'},
-                self.traffic_crs, 'capacidade_hcm')
+                self.traffic_crs, self._nome_tabela('capacidade_hcm'))
         finally:
             QApplication.restoreOverrideCursor()
             if iface is not None and iface.messageBar() is not None:
@@ -3129,12 +3228,38 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 len(arcs), self._provenance_note(arcs)),
             level='success')
 
+    def _n_conectores(self):
+        """Connectors per zone: the widget value in the urban panel, always 1 otherwise."""
+        return self.taConectoresPorZona.value() if self._urbano() else 1
+
+    def _controles_layer(self):
+        """Intersection-control layer (urban only; None in the highway panel)."""
+        return self.taIntersectionsCombo.currentLayer() if self._urbano() else None
+
+    def _regras_layer(self):
+        """Turn-rules table (urban only; None in the highway panel)."""
+        return self.taTurnsCombo.currentLayer() if self._urbano() else None
+
+    def _atraso_fluxo(self):
+        """Approach-flow (Akçelik) intersection delay switch (urban only)."""
+        return self._urbano() and self.taIntersectionFlowDelayCheck.isChecked()
+
+    def _contracao_ligada(self):
+        """Degree-2 contraction switch (urban only; never contracts in the highway panel)."""
+        return self._urbano() and self.taContractCheck.isChecked()
+
+    def _exportar_gmns(self):
+        """GMNS export switch (urban only)."""
+        return self._urbano() and self.taExportGmnsCheck.isChecked()
+
     def _conector_classes_proibidas(self):
         """Read 'Classes forbidden for connector' into a tuple of class names.
 
         Comma, semicolon or whitespace separated (decision 6); empty field
         keeps every link eligible.
         """
+        if not self._urbano():
+            return ()
         texto = (self.taClassesProibidasConector.text() or '').strip()
         if not texto:
             return ()
@@ -3233,13 +3358,13 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             compl_max_dist_m=self.taComplMaxDist.value(),
             connector_ffs_kmh=self.taConnSpeed.value(),
             connector_capacity_vph=self.taConnCapacity.value(),
-            n_conectores=self.taConectoresPorZona.value(),
+            n_conectores=self._n_conectores(),
             classes_proibidas=self._conector_classes_proibidas(),
             capacidade_em_ucp=bool(class_specs),
-            controles_layer=self.taIntersectionsCombo.currentLayer(),
-            regras_layer=self.taTurnsCombo.currentLayer(),
+            controles_layer=self._controles_layer(),
+            regras_layer=self._regras_layer(),
             osm_path=self._osm_restrictions_path(),
-            atraso_fluxo=self.taIntersectionFlowDelayCheck.isChecked(),
+            atraso_fluxo=self._atraso_fluxo(),
             tabela_classes=tabela_classes,
         )
         if g is None or not zone_node:
@@ -3388,7 +3513,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             stats['arcos_depois'] = (
                 len(arcs) if mapa is None else mapa['n_contraidos'])
             suffix = scenarios.slug(scenario_name)
-            table = (f"alocacao_{stats.get('metodo', method)}_{suffix}"
+            table = (self._nome_tabela(
+                f"alocacao_{stats.get('metodo', method)}_{suffix}")
                      if suffix else None)
             assigned_layer = self._publish_traffic_layer(
                 arcs, flows, stats, self.traffic_crs, table)
@@ -3426,7 +3552,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     layer_name=mov_table)
                 self._write_layer_to_gpkg(mov_mem, mov_table)
             # GMNS export: network + result (volume, vc) of the published layer.
-            if self.taExportGmnsCheck.isChecked():
+            if self._exportar_gmns():
                 gmns_pasta, gmns_cont = self._export_gmns(arcs, base_table)
             # Skim matrix (<table>_skim): zone × zone times and distances
             # computed on the final equilibrium (or AoN free-flow) costs (D4).
@@ -3759,10 +3885,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 f"alocacao_{stats.get('metodo', method)}_{suffix}"
                 if suffix else f"alocacao_{stats.get('metodo', method)}"
             )
-            base = (
+            base = self._nome_tabela((
                 scenarios.slug(assign_layer.name(), max_len=50)
                 if assign_layer is not None else ''
-            ) or default_base
+            ) or default_base)
             sl_arcs_table = f'{base}_sl'
             sl_matrix_table = f'{base}_sl_matriz'
             sl_desire_table = f'{base}_sl_desejo'
@@ -3881,7 +4007,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         gap_tol = self.taGapTol.value()
         max_iter = self.taMaxIter.value()
         theta = self.taTheta.value() if method == 'sue' else None
-        table = 'matriz_od_gravidade'
+        table = self._nome_tabela('matriz_od_gravidade')
 
         progress = (
             self._push_progress(self.tr('Running gravity model…'))
@@ -4119,7 +4245,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             name_prop = self.taScenPropName.text().strip() or prop_layer.name()
             slug_base = scenarios.slug(name_base) or 'base'
             slug_prop = scenarios.slug(name_prop) or 'proposto'
-            table = f'comparacao_{slug_base}_x_{slug_prop}'[:60]
+            table = self._nome_tabela(f'comparacao_{slug_base}_x_{slug_prop}')[:60]
             pair = f'{name_base} × {name_prop}'
             delta_name = self.tr('Δ volume — {}').format(pair)
             los_name = self.tr('LOS change — {}').format(pair)
@@ -4233,8 +4359,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
                 crs = assign_layer.crs() if assign_layer is not None else None
                 mem_layer = outputs.calibration_to_layer(
-                    resultados, crs=crs, layer_name='calibracao_geh')
-                out_layer = self._write_layer_to_gpkg(mem_layer, 'calibracao_geh')
+                    resultados, crs=crs,
+                    layer_name=self._nome_tabela('calibracao_geh'))
+                out_layer = self._write_layer_to_gpkg(
+                    mem_layer, self._nome_tabela('calibracao_geh'))
                 if out_layer is not None:
                     outputs.apply_geh_style(out_layer)
             except Exception as err:
@@ -4636,7 +4764,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 flows_ucp_after,
                 stats_final,
                 self.traffic_crs,
-                layer_name='alocacao_odme',
+                layer_name=self._nome_tabela('alocacao_odme'),
             )
             if assigned_layer is not None:
                 self.taCalibAssignCombo.setLayer(assigned_layer)
@@ -4658,9 +4786,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     por_par[chave][nome] = por_par[chave].get(nome, 0.0) + val
             linhas = [(o_id, d_id, vals) for (o_id, d_id), vals in por_par.items()]
             od_mem_layer = self._build_class_matrix_layer(
-                linhas, class_names, layer_name='matriz_od_odme_classes'
+                linhas, class_names,
+                layer_name=self._nome_tabela('matriz_od_odme_classes')
             )
-            self._write_layer_to_gpkg(od_mem_layer, 'matriz_od_odme_classes')
+            self._write_layer_to_gpkg(
+                od_mem_layer, self._nome_tabela('matriz_od_odme_classes'))
 
             # 8. Publish one post-ODME GEH layer per count row (D6)
             vols_before = odme.volumes_observacoes(
@@ -4717,7 +4847,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                             'geometry': r_init.get('geometry'),
                         })
                 slug_base = scenarios.slug(row['field']) or 'contagem'
-                base_table = f'calibracao_geh_odme_{slug_base}'
+                base_table = self._nome_tabela(f'calibracao_geh_odme_{slug_base}')
                 table_name = base_table
                 suffix_n = 2
                 while table_name in used_geh_tables:
@@ -4857,7 +4987,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 level='warning',
             )
             return
-        if self.taConectoresPorZona.value() > 1:
+        if self._n_conectores() > 1:
             self._push_message(
                 self.tr(
                     'ODME does not support multiple connectors per zone: set '
@@ -4994,7 +5124,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 flows_after,
                 stats_final,
                 self.traffic_crs,
-                layer_name='alocacao_odme',
+                layer_name=self._nome_tabela('alocacao_odme'),
             )
             if assigned_layer is not None:
                 self.taCalibAssignCombo.setLayer(assigned_layer)
@@ -5013,9 +5143,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 value_field,
                 od_ids,
                 od_demands,
-                layer_name='matriz_od_odme',
+                layer_name=self._nome_tabela('matriz_od_odme'),
             )
-            self._write_layer_to_gpkg(od_mem_layer, 'matriz_od_odme')
+            self._write_layer_to_gpkg(
+                od_mem_layer, self._nome_tabela('matriz_od_odme'))
         except Exception as err:
             self._push_message(
                 self.tr('ODME failed: {}').format(err), level='critical'
@@ -5107,3 +5238,25 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 'Desire Lines',
                 Qgis.MessageLevel.Warning,
             )
+
+
+class HighwayPanel(TrafficAssignmentPanel):
+    """Macro-simulation (Highway): official SNV/DER network, no urban-only inputs."""
+
+    ESCOPO = 'rodoviario'
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(QCoreApplication.translate(
+            'DesireLinesTrafficPanel', 'Desire Lines — Macro-simulation (Highway)'))
+
+
+class UrbanPanel(TrafficAssignmentPanel):
+    """Macro-simulation (Urban): OSM network, intersections, turns, class table, GMNS."""
+
+    ESCOPO = 'urbano'
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(QCoreApplication.translate(
+            'TrafficAssignmentPanel', 'Desire Lines — Macro-simulation (Urban)'))
