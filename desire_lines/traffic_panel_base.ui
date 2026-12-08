@@ -111,50 +111,64 @@
              </widget>
             </item>
             <item row="4" column="0">
+             <widget class="QLabel" name="taLabelMalhaTipo">
+              <property name="text">
+               <string>Network type</string>
+              </property>
+             </widget>
+            </item>
+            <item row="4" column="1">
+             <widget class="QComboBox" name="taMalhaTipo">
+              <property name="toolTip">
+               <string>Choose between the official SNV/DER highway network or the urban OpenStreetMap (Overpass) street network.</string>
+              </property>
+             </widget>
+            </item>
+            <item row="5" column="0">
              <widget class="QLabel" name="taLabelUf">
               <property name="text">
                <string>State (UF)</string>
               </property>
              </widget>
             </item>
-            <item row="4" column="1">
+            <item row="5" column="1">
              <widget class="QLineEdit" name="taUf">
               <property name="maxLength">
                <number>2</number>
               </property>
              </widget>
             </item>
-            <item row="5" column="0">
+            <item row="6" column="0">
              <widget class="QLabel" name="taLabelRecorteTipo">
               <property name="text">
                <string>Download area</string>
               </property>
              </widget>
             </item>
-            <item row="5" column="1">
+            <item row="6" column="1">
              <widget class="QComboBox" name="taRecorteTipo"/>
             </item>
-            <item row="6" column="0">
+            <item row="7" column="0">
              <widget class="QLabel" name="taLabelRecorte">
               <property name="text">
                <string>Region</string>
               </property>
              </widget>
             </item>
-            <item row="6" column="1">
+            <item row="7" column="1">
              <widget class="QComboBox" name="taRecorte"/>
             </item>
-            <item row="7" column="0">
+            <item row="8" column="0">
              <widget class="QLabel" name="taLabelSources">
               <property name="text">
                <string>Sources</string>
               </property>
              </widget>
             </item>
-            <item row="7" column="1">
+            <item row="8" column="1">
              <widget class="QListWidget" name="taSources"/>
             </item>
-            <item row="8" column="0" colspan="2">
+            <item row="9" column="0" colspan="2">
              <widget class="QPushButton" name="taDownloadNetwork">
               <property name="text">
                <string>Download network</string>
@@ -194,7 +208,29 @@
            <property name="title">
             <string>HCM parameters (default, or override globally / by field)</string>
            </property>
-           <layout class="QGridLayout" name="taParamsGrid"/>
+           <layout class="QVBoxLayout" name="taParamsGroupLayout">
+            <item>
+             <layout class="QGridLayout" name="taParamsGrid"/>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="taClassTableLayout">
+              <item>
+               <widget class="QLabel" name="taLabelClassTable">
+                <property name="text">
+                 <string>Class table (CSV)</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QgsFileWidget" name="taClassTableFile">
+                <property name="toolTip">
+                 <string>Optional CSV file with columns classe,lanes,vel_livre,cap_faixa (comma or semicolon separated) to override default lanes, free-flow speed and capacity per lane by urban functional class.</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+           </layout>
           </widget>
          </item>
          <item>
@@ -439,15 +475,55 @@
                </property>
               </widget>
             </item>
-            <item row="6" column="0">
-             <widget class="QLabel" name="taLabelMethod">
-              <property name="text">
-               <string>Method</string>
-              </property>
-             </widget>
-            </item>
-            <item row="6" column="1" colspan="3">
-             <widget class="QComboBox" name="taMethod">
+             <item row="6" column="0">
+              <widget class="QLabel" name="taLabelConectoresPorZona">
+               <property name="text">
+                <string>Connectors per zone</string>
+               </property>
+              </widget>
+             </item>
+             <item row="6" column="1">
+              <widget class="QSpinBox" name="taConectoresPorZona">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>10</number>
+               </property>
+               <property name="value">
+                <number>1</number>
+               </property>
+               <property name="toolTip">
+                <string>Connectors between each centroid and the network (decision 6). With more than one, the zone anchors at up to that many distinct points and its demand splits evenly across the sub-zones (CONNECTOR_LINK_ID, z, i); ODME is not supported with more than one.</string>
+               </property>
+              </widget>
+             </item>
+             <item row="6" column="2">
+              <widget class="QLabel" name="taLabelClassesProibidasConector">
+               <property name="text">
+                <string>Classes forbidden for connector</string>
+               </property>
+              </widget>
+             </item>
+             <item row="6" column="3">
+              <widget class="QLineEdit" name="taClassesProibidasConector">
+               <property name="placeholderText">
+                <string>e.g. motorway, motorway_link</string>
+               </property>
+               <property name="toolTip">
+                <string>Functional classes (comma, semicolon or space separated) that cannot receive a centroid connector, e.g. motorway, motorway_link. Empty: every link is eligible.</string>
+               </property>
+              </widget>
+             </item>
+             <item row="7" column="0">
+              <widget class="QLabel" name="taLabelMethod">
+               <property name="text">
+                <string>Method</string>
+               </property>
+              </widget>
+             </item>
+             <item row="7" column="1" colspan="3">
+              <widget class="QComboBox" name="taMethod">
               <property name="currentIndex">
                <number>4</number>
               </property>
@@ -483,35 +559,35 @@
               </item>
              </widget>
             </item>
-            <item row="7" column="0">
-             <widget class="QLabel" name="taLabelMaxIter">
-              <property name="text">
-               <string>Iterations</string>
-              </property>
-             </widget>
-            </item>
-            <item row="7" column="1">
-             <widget class="QSpinBox" name="taMaxIter">
-              <property name="minimum">
-               <number>1</number>
-              </property>
-              <property name="maximum">
-               <number>5000</number>
-              </property>
-              <property name="value">
-               <number>500</number>
-              </property>
-             </widget>
-            </item>
-            <item row="7" column="2">
-             <widget class="QLabel" name="taLabelGapTol">
-              <property name="text">
-               <string>Gap tolerance</string>
-              </property>
-             </widget>
-            </item>
-            <item row="7" column="3">
-             <widget class="QDoubleSpinBox" name="taGapTol">
+             <item row="8" column="0">
+              <widget class="QLabel" name="taLabelMaxIter">
+               <property name="text">
+                <string>Iterations</string>
+               </property>
+              </widget>
+             </item>
+             <item row="8" column="1">
+              <widget class="QSpinBox" name="taMaxIter">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>5000</number>
+               </property>
+               <property name="value">
+                <number>500</number>
+               </property>
+              </widget>
+             </item>
+             <item row="8" column="2">
+              <widget class="QLabel" name="taLabelGapTol">
+               <property name="text">
+                <string>Gap tolerance</string>
+               </property>
+              </widget>
+             </item>
+             <item row="8" column="3">
+              <widget class="QDoubleSpinBox" name="taGapTol">
               <property name="decimals">
                <number>6</number>
               </property>
@@ -529,15 +605,15 @@
               </property>
              </widget>
             </item>
-            <item row="8" column="0">
-             <widget class="QLabel" name="taLabelTheta">
-              <property name="text">
-               <string>θ (1/min)</string>
-              </property>
-             </widget>
-            </item>
-            <item row="8" column="1">
-             <widget class="QDoubleSpinBox" name="taTheta">
+             <item row="9" column="0">
+              <widget class="QLabel" name="taLabelTheta">
+               <property name="text">
+                <string>θ (1/min)</string>
+               </property>
+              </widget>
+             </item>
+             <item row="9" column="1">
+              <widget class="QDoubleSpinBox" name="taTheta">
               <property name="decimals">
                <number>4</number>
               </property>
@@ -558,15 +634,15 @@
               </property>
              </widget>
             </item>
-            <item row="9" column="0">
-             <widget class="QLabel" name="taLabelScenarioName">
-              <property name="text">
-               <string>Scenario name (optional)</string>
-              </property>
-             </widget>
-            </item>
-            <item row="9" column="1" colspan="3">
-             <widget class="QLineEdit" name="taScenarioName">
+             <item row="10" column="0">
+              <widget class="QLabel" name="taLabelScenarioName">
+               <property name="text">
+                <string>Scenario name (optional)</string>
+               </property>
+              </widget>
+             </item>
+             <item row="10" column="1" colspan="3">
+              <widget class="QLineEdit" name="taScenarioName">
               <property name="placeholderText">
                <string>e.g. base, proposed</string>
               </property>
@@ -575,50 +651,50 @@
               </property>
              </widget>
             </item>
-            <item row="10" column="0">
-             <widget class="QLabel" name="taLabelIntersections">
-              <property name="text">
-               <string>Intersection control (points, field controle)</string>
-              </property>
-             </widget>
-            </item>
-            <item row="10" column="1" colspan="3">
-             <widget class="QgsMapLayerComboBox" name="taIntersectionsCombo">
+             <item row="11" column="0">
+              <widget class="QLabel" name="taLabelIntersections">
+               <property name="text">
+                <string>Intersection control (points, field controle)</string>
+               </property>
+              </widget>
+             </item>
+             <item row="11" column="1" colspan="3">
+              <widget class="QgsMapLayerComboBox" name="taIntersectionsCombo">
               <property name="toolTip">
                <string>Optional point layer with a 'controle' field (sem_controle, pare, rotatoria, semaforo, preferencial). Only intersections with a control or turn rule are expanded; leave empty for no expansion.</string>
               </property>
              </widget>
             </item>
-            <item row="11" column="0">
-             <widget class="QLabel" name="taLabelTurns">
-              <property name="text">
-               <string>Prohibited/penalized turns (de_link, para_link, penalidade_s)</string>
-              </property>
-             </widget>
-            </item>
-            <item row="11" column="1" colspan="3">
-             <widget class="QgsMapLayerComboBox" name="taTurnsCombo">
+             <item row="12" column="0">
+              <widget class="QLabel" name="taLabelTurns">
+               <property name="text">
+                <string>Prohibited/penalized turns (de_link, para_link, penalidade_s)</string>
+               </property>
+              </widget>
+             </item>
+             <item row="12" column="1" colspan="3">
+              <widget class="QgsMapLayerComboBox" name="taTurnsCombo">
               <property name="toolTip">
                <string>Optional table or layer of turn rules with 'de_link' and 'para_link', plus 'penalidade_s' (seconds; empty or absent prohibits the turn) or 'proibido' (boolean). Leave empty for no turn rules.</string>
               </property>
              </widget>
             </item>
-            <item row="12" column="0">
-             <widget class="QLabel" name="taLabelOsmRestrictions">
-              <property name="text">
-               <string>OSM turn restrictions (.osm / Overpass .json)</string>
-              </property>
-             </widget>
-            </item>
-            <item row="12" column="1" colspan="3">
-             <widget class="QgsFileWidget" name="taOsmRestrictionsFile">
+             <item row="13" column="0">
+              <widget class="QLabel" name="taLabelOsmRestrictions">
+               <property name="text">
+                <string>OSM turn restrictions (.osm / Overpass .json)</string>
+               </property>
+              </widget>
+             </item>
+             <item row="13" column="1" colspan="3">
+              <widget class="QgsFileWidget" name="taOsmRestrictionsFile">
               <property name="toolTip">
                <string>Optional OSM XML (.osm/.xml) or Overpass JSON (.json) file. Only type=restriction relations with a 'via' node are read (multi-arc 'via' ways are ignored with a warning). User turn rules take precedence over OSM restrictions.</string>
               </property>
              </widget>
             </item>
-            <item row="13" column="0" colspan="4">
-             <widget class="QCheckBox" name="taIntersectionFlowDelayCheck">
+             <item row="14" column="0" colspan="4">
+              <widget class="QCheckBox" name="taIntersectionFlowDelayCheck">
               <property name="text">
                <string>Flow-dependent intersection delay (Akçelik approach)</string>
               </property>

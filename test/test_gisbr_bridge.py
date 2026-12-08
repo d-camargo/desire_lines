@@ -637,6 +637,57 @@ class TestGisbrBridge(unittest.TestCase):
             self.assertIn("rm", msg)
             self.assertIn("04501", msg)
 
+    def test_osm_disponivel_quando_modulos_presentes(self):
+        """osm_disponivel retorna True quando connectors.osm e osm_topologia importam."""
+        modules = {
+            "gisbr": types.ModuleType("gisbr"),
+            "gisbr.core": types.ModuleType("gisbr.core"),
+            "gisbr.core.connectors": types.ModuleType("gisbr.core.connectors"),
+            "gisbr.core.connectors.osm": types.ModuleType("gisbr.core.connectors.osm"),
+            "gisbr.core.osm_topologia": types.ModuleType("gisbr.core.osm_topologia"),
+        }
+        with patch.dict("sys.modules", modules):
+            self.assertTrue(gisbr_bridge.osm_disponivel())
+
+    def test_osm_disponivel_quando_gisbr_ou_modulos_osm_ausentes(self):
+        """osm_disponivel retorna False sem GisBR ou quando falta algum módulo OSM."""
+        with patch.dict(
+            "sys.modules",
+            {
+                "gisbr": None,
+                "gisbr.core": None,
+                "gisbr.core.connectors": None,
+                "gisbr.core.connectors.osm": None,
+                "gisbr.core.osm_topologia": None,
+            },
+        ):
+            self.assertFalse(gisbr_bridge.osm_disponivel())
+
+        # GisBR rodoviário disponível, mas sem osm_topologia (versão antiga)
+        p_rod, _ = _mock_gisbr_connectors()
+        with p_rod, patch.dict(
+            "sys.modules",
+            {
+                "gisbr.core.connectors.osm": types.ModuleType("gisbr.core.connectors.osm"),
+                "gisbr.core.osm_topologia": None,
+            },
+        ):
+            self.assertTrue(gisbr_bridge.is_available())
+            self.assertFalse(gisbr_bridge.osm_disponivel())
+
+        # Falta connectors.osm
+        with patch.dict(
+            "sys.modules",
+            {
+                "gisbr": types.ModuleType("gisbr"),
+                "gisbr.core": types.ModuleType("gisbr.core"),
+                "gisbr.core.connectors": types.ModuleType("gisbr.core.connectors"),
+                "gisbr.core.connectors.osm": None,
+                "gisbr.core.osm_topologia": types.ModuleType("gisbr.core.osm_topologia"),
+            },
+        ):
+            self.assertFalse(gisbr_bridge.osm_disponivel())
+
 
 if __name__ == "__main__":
     unittest.main()

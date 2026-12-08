@@ -2,9 +2,11 @@
 """Testes unitários para o módulo de rede (network.py)."""
 
 import math
+import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
-from desire_lines.traffic import assignment, graph, network
+from desire_lines.traffic import assignment, graph, network, params
 from desire_lines.traffic.network import (
     Arc,
     node_key,
@@ -737,17 +739,17 @@ class TestClasseFuncionalUrbanaNetwork(unittest.TestCase):
     def test_classes_e_links_tabela_a4(self):
         """Todas as classes da tabela A4 e variantes *_link usam cap/faixa × faixas e scope='urbano'."""
         casos = [
-            ('motorway', 2, 90.0, 4000.0),
-            ('motorway_link', 2, 90.0, 4000.0),
+            ('motorway', 2, 80.0, 4000.0),
+            ('motorway_link', 2, 80.0, 4000.0),
             ('trunk', 2, 80.0, 3600.0),
             ('primary_link', 2, 60.0, 1800.0),
-            ('secondary', 1, 50.0, 800.0),
-            ('secondary_link', 1, 50.0, 800.0),
+            ('secondary', 1, 60.0, 800.0),
+            ('secondary_link', 1, 60.0, 800.0),
             ('tertiary', 1, 40.0, 700.0),
             ('unclassified', 1, 40.0, 600.0),
             ('residential', 1, 30.0, 500.0),
-            ('living_street', 1, 20.0, 300.0),
-            ('service', 1, 20.0, 400.0),
+            ('living_street', 1, 30.0, 300.0),
+            ('service', 1, 30.0, 400.0),
         ]
         for hw, lanes_esp, ffs_esp, cap_esp in casos:
             fw, _ = build_directed_arcs(1, self.PTS, feature={'highway': hw})
@@ -826,6 +828,582 @@ class TestClasseFuncionalUrbanaNetwork(unittest.TestCase):
         self.assertEqual(fw_desc.scope, fw_vazio.scope)
         self.assertEqual(fw_desc.params['lanes'], fw_vazio.params['lanes'])
         self.assertEqual(fw_desc.params['vel_livre'], fw_vazio.params['vel_livre'])
+
+
+class TestTabelaClassesAceite(unittest.TestCase):
+    """Teste de aceite da #14 / decisão 5: tabela por classe CSV e precedência."""
+
+    PTS = [(0.0, 0.0), (1000.0, 0.0)]
+
+    def _escrever_csv(self, conteudo):
+        fd, caminho = tempfile.mkstemp(suffix='.csv')
+        os.close(fd)
+        self.addCleanup(lambda: os.path.exists(caminho) and os.remove(caminho))
+        with open(caminho, 'w', encoding='utf-8', newline='') as fh:
+            fh.write(conteudo)
+        return caminho
+
+    def test_aceite_issue_14_padrao_oficial_usuario_csv_override_e_hcm(self):
+        """Aceite #14: sem atributo -> padrao; feição -> oficial; CSV/override -> usuario; sem classe -> HCM."""
+        from desire_lines.traffic.hcm import segment_capacity
+
+        caminho = self._escrever_csv(
+            "classe,lanes,vel_livre,cap_faixa\n"
+            "primary,3,70,1100\n"
+            "secondary,,50,\n"
+        )
+        tabela = params.ler_tabela_classes(caminho)
+
+        features = [
+            # 1) Sem atributo e classe fora da tabela CSV -> 'padrao' (CTB art. 61 §1º I)
+            {'id': 'urb_padrao', 'geometry': self.PTS, 'attributes': {'highway': 'tertiary'}},
+            # 2) Com lanes/vel_livre na feição -> 'oficial' (vence tabela CSV; cap_faixa vem do CSV -> 'usuario')
+            {
+                'id': 'urb_oficial',
+                'geometry': self.PTS,
+                'attributes': {'highway': 'primary', 'lanes': 4, 'vel_livre': 55.0},
+            },
+            # 3) Sem atributo e classe na tabela CSV -> 'usuario' (lanes, vel_livre e capacidade)
+            {'id': 'urb_csv', 'geometry': self.PTS, 'attributes': {'highway': 'primary_link'}},
+            # 4) Entrada parcial no CSV (só vel_livre) -> vel_livre 'usuario', lanes/capacidade 'padrao'
+            {'id': 'urb_parcial', 'geometry': self.PTS, 'attributes': {'highway': 'secondary'}},
+            # 5) Arco sem classe urbana (rodovia pista dupla) -> continua no HCM mesmo com tabela_classes
+            {'id': 'rod_hcm', 'geometry': self.PTS, 'attributes': {'TipoPista': 'DUP'}},
+            # 6) Arco com highway desconhecido ('track') -> continua no HCM
+            {'id': 'track_hcm', 'geometry': self.PTS, 'attributes': {'highway': 'track'}},
+        ]
+
+        arcs = build_network(features, tabela_classes=tabela)
+        por_link = {a.link_id: a for a in arcs if a.forward}
+
+        # 1) Sem atributo -> 'padrao'
+        a_padrao = por_link['urb_padrao']
+        self.assertEqual(a_padrao.scope, 'urbano')
+        self.assertEqual((a_padrao.params['lanes'], a_padrao.sources['lanes']), (1, 'padrao'))
+        self.assertEqual((a_padrao.params['vel_livre'], a_padrao.sources['vel_livre']), (40.0, 'padrao'))
+        self.assertAlmostEqual(a_padrao.capacity, 700.0)
+        self.assertEqual(a_padrao.sources['capacidade'], 'padrao')
+
+        # 2) Feição com lanes/vel_livre -> 'oficial' (vence CSV); cap_faixa do CSV -> 'usuario'
+        a_ofic = por_link['urb_oficial']
+        self.assertEqual(a_ofic.scope, 'urbano')
+        self.assertEqual((a_ofic.params['lanes'], a_ofic.sources['lanes']), (4, 'oficial'))
+        self.assertEqual((a_ofic.params['vel_livre'], a_ofic.sources['vel_livre']), (55.0, 'oficial'))
+        self.assertAlmostEqual(a_ofic.t0, calculate_free_flow_time(1000.0, 55.0))
+        self.assertAlmostEqual(a_ofic.capacity, 4400.0)  # 4 faixas oficiais × 1100 cap_faixa CSV
+        self.assertEqual(a_ofic.sources['capacidade'], 'usuario')
+
+        # 3) Tabela CSV (incluindo *_link) -> 'usuario'
+        a_csv = por_link['urb_csv']
+        self.assertEqual(a_csv.scope, 'urbano')
+        self.assertEqual((a_csv.params['lanes'], a_csv.sources['lanes']), (3, 'usuario'))
+        self.assertEqual((a_csv.params['vel_livre'], a_csv.sources['vel_livre']), (70.0, 'usuario'))
+        self.assertAlmostEqual(a_csv.t0, calculate_free_flow_time(1000.0, 70.0))
+        self.assertAlmostEqual(a_csv.capacity, 3300.0)  # 3 × 1100
+        self.assertEqual(a_csv.sources['capacidade'], 'usuario')
+
+        # 4) Entrada parcial no CSV -> só vel_livre é 'usuario'
+        a_parc = por_link['urb_parcial']
+        self.assertEqual(a_parc.scope, 'urbano')
+        self.assertEqual((a_parc.params['lanes'], a_parc.sources['lanes']), (1, 'padrao'))
+        self.assertEqual((a_parc.params['vel_livre'], a_parc.sources['vel_livre']), (50.0, 'usuario'))
+        self.assertAlmostEqual(a_parc.capacity, 800.0)
+        self.assertEqual(a_parc.sources['capacidade'], 'padrao')
+
+        # 5) Arco sem classe urbana continua no HCM
+        a_hcm = por_link['rod_hcm']
+        cap_hcm, scope_hcm = segment_capacity(a_hcm.params)
+        self.assertEqual(a_hcm.scope, 'rodoviario')
+        self.assertEqual(a_hcm.scope, scope_hcm)
+        self.assertAlmostEqual(a_hcm.capacity, cap_hcm)
+        self.assertEqual(a_hcm.sources['lanes'], 'padrao')
+        self.assertEqual(a_hcm.sources['vel_livre'], 'padrao')
+        self.assertEqual(a_hcm.sources['capacidade'], 'padrao')
+
+        # 6) Highway desconhecido continua no HCM
+        a_track = por_link['track_hcm']
+        cap_track, scope_track = segment_capacity(a_track.params)
+        self.assertEqual(a_track.scope, 'rodoviario')
+        self.assertEqual(a_track.scope, scope_track)
+        self.assertAlmostEqual(a_track.capacity, cap_track)
+
+        # Override vence feição e tabela CSV com origem 'usuario'
+        fw_ovr, _ = build_directed_arcs(
+            'urb_ovr',
+            self.PTS,
+            feature={'highway': 'primary', 'lanes': 4, 'vel_livre': 55.0},
+            overrides={'lanes': 5, 'vel_livre': 80.0, 'capacidade': 5000.0},
+            tabela_classes=tabela,
+        )
+        self.assertEqual(fw_ovr.scope, 'urbano')
+        self.assertEqual((fw_ovr.params['lanes'], fw_ovr.sources['lanes']), (5, 'usuario'))
+        self.assertEqual((fw_ovr.params['vel_livre'], fw_ovr.sources['vel_livre']), (80.0, 'usuario'))
+        self.assertAlmostEqual(fw_ovr.capacity, 5000.0)
+        self.assertEqual(fw_ovr.sources['capacidade'], 'usuario')
+
+        # Capacidade oficial na feição vence cap_faixa da tabela CSV com origem 'oficial'
+        fw_cap_ofic, _ = build_directed_arcs(
+            'urb_cap_ofic',
+            self.PTS,
+            feature={'highway': 'primary', 'capacidade': 2100.0},
+            tabela_classes=tabela,
+        )
+        self.assertEqual(fw_cap_ofic.scope, 'urbano')
+        self.assertAlmostEqual(fw_cap_ofic.capacity, 2100.0)
+        self.assertEqual(fw_cap_ofic.sources['capacidade'], 'oficial')
+
+
+class TestAnchorCentroidsClassesProibidas(unittest.TestCase):
+    """Ancoragem de centróides respeitando classes_proibidas."""
+
+    def _malha_motorway_e_local(self):
+        mw_fw, mw_bw = build_directed_arcs(
+            link_id='mw',
+            points=[(0.0, 0.0), (1000.0, 0.0)],
+            feature={'highway': 'motorway'},
+        )
+        loc_fw, loc_bw = build_directed_arcs(
+            link_id='local',
+            points=[(0.0, 100.0), (1000.0, 100.0)],
+            feature={'highway': 'residential'},
+        )
+        return [mw_fw, mw_bw, loc_fw, loc_bw]
+
+    def _assinatura_arcos(self, arcs):
+        return [
+            (a.arc_id, a.link_id, a.from_node, a.to_node, round(a.length, 6),
+             round(a.t0, 6), a.geometry, a.forward)
+            for a in arcs
+        ]
+
+    def test_sem_classes_proibidas_resultado_identico_ao_atual(self):
+        """Sem classes_proibidas (ou vazio), net_arcs, conectores e zone_node são idênticos."""
+        arcs = self._malha_motorway_e_local()
+        centroids = [(500.0, 10.0), (200.0, 95.0)]
+
+        net_padrao, conn_padrao, zn_padrao, rep_padrao = anchor_centroids(
+            arcs, centroids, max_dist_m=500.0,
+        )
+        # Sem proibição, zona 0 ancora na motorway (mais próxima, 10 m) e zona 1 na via local
+        self.assertEqual(rep_padrao['anchors'], {0: (500.0, 0.0), 1: (200.0, 100.0)})
+
+        for vazio in ((), [], set(), None):
+            net_v, conn_v, zn_v, rep_v = anchor_centroids(
+                arcs, centroids, max_dist_m=500.0, classes_proibidas=vazio,
+            )
+            self.assertEqual(self._assinatura_arcos(net_v), self._assinatura_arcos(net_padrao))
+            self.assertEqual(self._assinatura_arcos(conn_v), self._assinatura_arcos(conn_padrao))
+            self.assertEqual(zn_v, zn_padrao)
+            self.assertEqual(rep_v, rep_padrao)
+
+    def test_zona_ao_lado_de_motorway_conecta_na_via_local(self):
+        """Zona ao lado de motorway com classes_proibidas={'motorway','motorway_link'} conecta na via local."""
+        arcs = self._malha_motorway_e_local()
+        mw_fw, mw_bw = arcs[0], arcs[1]
+
+        net_arcs, connector_arcs, zone_node, report = anchor_centroids(
+            arcs,
+            [(500.0, 10.0)],
+            max_dist_m=500.0,
+            classes_proibidas={'motorway', 'motorway_link'},
+        )
+
+        self.assertEqual(zone_node, {0: (network.CONNECTOR_LINK_ID, 0)})
+        self.assertEqual(report['unconnected'], [])
+        self.assertEqual(report['anchors'], {0: (500.0, 100.0)})
+
+        conn_fw = next(a for a in connector_arcs if a.forward)
+        self.assertEqual(conn_fw.to_node, (500.0, 100.0))
+        self.assertAlmostEqual(conn_fw.length, 90.0)
+
+        # motorway permanece intacta (mesmos objetos) e via local é dividida
+        self.assertIs(net_arcs[0], mw_fw)
+        self.assertIs(net_arcs[1], mw_bw)
+        self.assertEqual(
+            [a.arc_id for a in net_arcs],
+            [
+                ('mw', 'fw'), ('mw', 'bw'),
+                ('local', 'fw', 0), ('local', 'bw', 0),
+                ('local', 'fw', 1), ('local', 'bw', 1),
+            ],
+        )
+
+    def test_link_proibido_por_classe_base_e_por_nome_exato(self):
+        """*_link é proibido pela classe base e pelo nome exato; proibir só *_link não proíbe a classe base."""
+        ramp_fw, ramp_bw = build_directed_arcs(
+            link_id='ramp',
+            points=[(0.0, 0.0), (1000.0, 0.0)],
+            feature={'highway': 'MOTORWAY_LINK'},
+        )
+        mw_fw, mw_bw = build_directed_arcs(
+            link_id='mw',
+            points=[(0.0, 50.0), (1000.0, 50.0)],
+            feature={'highway': 'motorway'},
+        )
+        loc_fw, loc_bw = build_directed_arcs(
+            link_id='local',
+            points=[(0.0, 120.0), (1000.0, 120.0)],
+            feature={'highway': 'residential'},
+        )
+        arcs = [ramp_fw, ramp_bw, mw_fw, mw_bw, loc_fw, loc_bw]
+
+        # Classe base 'motorway' (com caixa/espaços) proíbe tanto motorway quanto motorway_link -> cai na local
+        _net, _conn, _zn, rep_base = anchor_centroids(
+            arcs, [(500.0, 5.0)], max_dist_m=500.0, classes_proibidas={' Motorway '},
+        )
+        self.assertEqual(rep_base['anchors'], {0: (500.0, 120.0)})
+
+        # Apenas 'motorway_link' proíbe a rampa, mas permite ancorar na motorway
+        _net, _conn, _zn, rep_exato = anchor_centroids(
+            arcs, [(500.0, 5.0)], max_dist_m=500.0, classes_proibidas={'motorway_link'},
+        )
+        self.assertEqual(rep_exato['anchors'], {0: (500.0, 50.0)})
+
+    def test_zona_sem_link_elegivel_vai_para_unconnected(self):
+        """Sem link elegível (todos proibidos ou elegíveis fora de max_dist_m), zona vai para unconnected."""
+        mw_fw, mw_bw = build_directed_arcs(
+            link_id='mw',
+            points=[(0.0, 0.0), (1000.0, 0.0)],
+            feature={'highway': 'motorway'},
+        )
+        ramp_fw, ramp_bw = build_directed_arcs(
+            link_id='ramp',
+            points=[(0.0, 20.0), (1000.0, 20.0)],
+            feature={'highway': 'motorway_link'},
+        )
+
+        # Todos os links proibidos -> unconnected com distância None e arcos intactos
+        net_arcs, connector_arcs, zone_node, report = anchor_centroids(
+            [mw_fw, mw_bw, ramp_fw, ramp_bw],
+            [(500.0, 5.0)],
+            max_dist_m=500.0,
+            classes_proibidas={'motorway', 'motorway_link'},
+        )
+        self.assertEqual(connector_arcs, [])
+        self.assertEqual(zone_node, {})
+        self.assertEqual(report['unconnected'], [(0, None)])
+        self.assertEqual(report['anchors'], {})
+        self.assertEqual(net_arcs, [mw_fw, mw_bw, ramp_fw, ramp_bw])
+
+        # Link elegível existe mas além de max_dist_m, enquanto proibido está perto -> unconnected com distância do elegível
+        loc_fw, loc_bw = build_directed_arcs(
+            link_id='local',
+            points=[(0.0, 300.0), (1000.0, 300.0)],
+            feature={'highway': 'residential'},
+        )
+        _net2, conn2, zn2, rep2 = anchor_centroids(
+            [mw_fw, mw_bw, loc_fw, loc_bw],
+            [(500.0, 10.0)],
+            max_dist_m=100.0,
+            classes_proibidas={'motorway'},
+        )
+        self.assertEqual(conn2, [])
+        self.assertEqual(zn2, {})
+        self.assertEqual(len(rep2['unconnected']), 1)
+        self.assertEqual(rep2['unconnected'][0][0], 0)
+        self.assertAlmostEqual(rep2['unconnected'][0][1], 290.0)
+
+    def test_fallback_ambiguo_ignora_nos_exclusivos_de_link_proibido(self):
+        """Fallback por ambiguidade escolhe nó de link elegível, nunca nó exclusivo de link proibido."""
+        mw_fw, mw_bw = build_directed_arcs(
+            link_id='mw',
+            points=[(600.0, 55.0), (1000.0, 55.0)],
+            feature={'highway': 'motorway'},
+        )
+        loc1_fw, loc1_bw = build_directed_arcs(
+            link_id='loc1',
+            points=[(0.0, 0.0), (1000.0, 0.0)],
+            feature={'highway': 'residential'},
+        )
+        loc2_fw, loc2_bw = build_directed_arcs(
+            link_id='loc2',
+            points=[(500.0, 100.0), (1000.0, 100.0)],
+            feature={'highway': 'residential'},
+        )
+
+        _net, _conn, _zn, report = anchor_centroids(
+            [mw_fw, mw_bw, loc1_fw, loc1_bw, loc2_fw, loc2_bw],
+            [(600.0, 50.0)],
+            max_dist_m=500.0,
+            classes_proibidas={'motorway'},
+        )
+        self.assertEqual(report['fallback'], [0])
+        self.assertEqual(report['anchors'], {0: (500.0, 100.0)})
+
+
+class TestConectoresPorZona(unittest.TestCase):
+    """Vários conectores por zona com divisão de demanda (decisão 6)."""
+
+    @staticmethod
+    def _malha_em_L():
+        """Malha em L (mão dupla, 100 km/h): zona 0 perto do cotovelo projeta
+        nos DOIS links; zona 1, a ~10 m da ponta de fora, só no link 1 (a
+        ponta distante do link 2 fica a ~100 m, fora do max_dist_m=50)."""
+        r1 = build_directed_arcs(
+            link_id=1, points=[(0.0, 0.0), (100.0, 0.0)],
+            feature={'vel_livre': 100.0})
+        r2 = build_directed_arcs(
+            link_id=2, points=[(100.0, 0.0), (100.0, 100.0)],
+            feature={'vel_livre': 100.0})
+        return list(r1) + list(r2), [(95.0, 5.0), (0.0, -10.0)]
+
+    MAX_DIST = 50.0
+
+    def test_k1_explicito_e_identico_ao_atual(self):
+        """n_conectores=1 explícito devolve exatamente o contrato atual."""
+        arcs, centroids = self._malha_em_L()
+        for kwargs in ({}, {'n_conectores': 1}):
+            with self.subTest(kwargs=kwargs):
+                net_padrao, conn_padrao, zn_padrao, rep_padrao = (
+                    anchor_centroids(
+                        arcs, centroids, max_dist_m=self.MAX_DIST, **kwargs))
+                # nó virtual e arc_id seguem o formato de sempre (2-tupla)
+                self.assertEqual(
+                    zn_padrao,
+                    {0: (network.CONNECTOR_LINK_ID, 0),
+                     1: (network.CONNECTOR_LINK_ID, 1)})
+                self.assertEqual(
+                    [a.arc_id for a in conn_padrao],
+                    [(f'{network.CONNECTOR_LINK_ID}-0', 'fw'),
+                     (f'{network.CONNECTOR_LINK_ID}-0', 'bw'),
+                     (f'{network.CONNECTOR_LINK_ID}-1', 'fw'),
+                     (f'{network.CONNECTOR_LINK_ID}-1', 'bw')])
+                # mapa identidade: uma sub-zona por zona ancorada
+                self.assertEqual(
+                    rep_padrao['conectores_por_zona'],
+                    {0: [(network.CONNECTOR_LINK_ID, 0)],
+                     1: [(network.CONNECTOR_LINK_ID, 1)]})
+
+    def test_n_conectores_invalido_levanta_value_error(self):
+        """n_conectores < 1 ou não inteiro levanta ValueError."""
+        arcs, centroids = self._malha_em_L()
+        for ruim in (0, -1, -3, 'dois', None, 1.5, '2'):
+            with self.assertRaises(ValueError):
+                anchor_centroids(
+                    arcs, centroids, max_dist_m=self.MAX_DIST,
+                    n_conectores=ruim)
+
+    def test_k2_subzonas_e_conectores_por_zona(self):
+        """k=2: sub-zonas (CONNECTOR_LINK_ID, z, i), zone_node na primeira e mapa no relatório."""
+        arcs, centroids = self._malha_em_L()
+        net_arcs, connector_arcs, zone_node, report = anchor_centroids(
+            arcs, centroids, max_dist_m=self.MAX_DIST, n_conectores=2)
+
+        # zona 0 (cotovelo) tem 2 âncoras; zona 1 só uma candidata
+        self.assertEqual(
+            zone_node,
+            {0: (network.CONNECTOR_LINK_ID, 0, 0),
+             1: (network.CONNECTOR_LINK_ID, 1, 0)})
+        self.assertEqual(
+            report['conectores_por_zona'],
+            {0: [(network.CONNECTOR_LINK_ID, 0, 0),
+                 (network.CONNECTOR_LINK_ID, 0, 1)],
+             1: [(network.CONNECTOR_LINK_ID, 1, 0)]})
+        self.assertEqual(
+            [a.arc_id for a in connector_arcs],
+            [(f'{network.CONNECTOR_LINK_ID}-0-0', 'fw'),
+             (f'{network.CONNECTOR_LINK_ID}-0-0', 'bw'),
+             (f'{network.CONNECTOR_LINK_ID}-0-1', 'fw'),
+             (f'{network.CONNECTOR_LINK_ID}-0-1', 'bw'),
+             (f'{network.CONNECTOR_LINK_ID}-1-0', 'fw'),
+             (f'{network.CONNECTOR_LINK_ID}-1-0', 'bw')])
+        # primeira âncora da zona em report['anchors']
+        self.assertEqual(report['anchors'][0], (95.0, 0.0))
+
+        g = graph.build_graph(net_arcs + connector_arcs)
+        for subs in report['conectores_por_zona'].values():
+            for sub in subs:
+                self.assertTrue(g.has_node(sub), sub)
+
+    def test_k2_demanda_divide_meio_a_meio_e_total_conserva(self):
+        """k=2: a demanda da zona se divide meio a meio entre os conectores e o
+        total alocado se conserva (mesma demanda sai da zona 0 e entra na 1)."""
+        arcs, centroids = self._malha_em_L()
+
+        od = [(0, 1, 100.0)]
+        fluxos_k1, _h1, stats_k1 = self._alocar(arcs, centroids, od, n=1)
+        fluxos_k2, _h2, stats_k2 = self._alocar(arcs, centroids, od, n=2)
+
+        # cada conector de saída da zona 0 carrega metade da demanda
+        # (k=1: projeções equidistantes e distantes = ambíguo -> fallback no nó)
+        self.assertAlmostEqual(fluxos_k1[('conector-0', 'fw')], 100.0)
+        self.assertAlmostEqual(fluxos_k1[('conector-1', 'bw')], 100.0)
+        self.assertAlmostEqual(fluxos_k1[(1, 'bw')], 100.0)
+        self.assertAlmostEqual(fluxos_k2[('conector-0-0', 'fw')], 50.0)
+        self.assertAlmostEqual(fluxos_k2[('conector-0-1', 'fw')], 50.0)
+        self.assertAlmostEqual(fluxos_k2[('conector-1-0', 'bw')], 100.0)
+        # o total alocado se conserva: toda a demanda sai da zona 0 e entra na 1
+        self.assertAlmostEqual(fluxos_k1[('conector-0', 'fw')], 100.0)
+        self.assertAlmostEqual(
+            fluxos_k2[('conector-0-0', 'fw')]
+            + fluxos_k2[('conector-0-1', 'fw')], 100.0)
+        # a malha comum carrega a soma: o trecho (0,0)-(95,0) leva tudo
+        self.assertAlmostEqual(fluxos_k2[(1, 'bw', 0)], 100.0)
+        # as vias exclusivas de cada conector levam metade cada
+        self.assertAlmostEqual(fluxos_k2[(1, 'bw', 1)], 50.0)
+        self.assertAlmostEqual(fluxos_k2[(2, 'bw', 0)], 50.0)
+        # 2 sub-pares alocados (a demanda virou 2 pares de 50)
+        self.assertEqual(stats_k1['allocated'], 1)
+        self.assertEqual(stats_k2['allocated'], 2)
+        self.assertEqual(stats_k2['unreachable'], 0)
+
+    def _alocar(self, arcs, centroids, od, n):
+        """Ancora com n conectores, expande a demanda (pares por zona) e roda AoN por sub-zona."""
+        net_arcs, connector_arcs, zone_node, report = anchor_centroids(
+            arcs, centroids, max_dist_m=self.MAX_DIST, n_conectores=n)
+        od_exp = network.expandir_od_conectores(
+            od, report['conectores_por_zona'])
+        all_arcs = net_arcs + connector_arcs
+        g = graph.build_graph(all_arcs)
+        flows, _history, stats = assignment.assign(
+            g, all_arcs, od_exp, method='aon')
+        por_arc_id = {arc.arc_id: flows[g.index_of(arc.arc_id)]
+                      for arc in all_arcs}
+        return por_arc_id, all_arcs, stats
+
+    def test_k2_projetoes_coincidentes_fundem_num_conector(self):
+        """k=2 com as duas melhores projeções a < ANCHOR_END_TOL_M uma da
+        outra: um único conector (não duplica âncora no mesmo ponto)."""
+        a_fw, a_bw = build_directed_arcs(
+            link_id=1, points=[(0.0, 0.0), (100.0, 0.0)])
+        b_fw, b_bw = build_directed_arcs(
+            link_id=2, points=[(100.0, 0.0), (100.0, 100.0)])
+        # centróide cujas projeções nos dois links ficam a ~0.28 m entre si
+        _net, connector_arcs, zone_node, report = anchor_centroids(
+            [a_fw, a_bw, b_fw, b_bw], [(99.8, 0.2)], max_dist_m=5000.0,
+            n_conectores=2)
+        self.assertEqual(
+            report['conectores_por_zona'],
+            {0: [(network.CONNECTOR_LINK_ID, 0, 0)]})
+        self.assertEqual(len(connector_arcs), 2)
+
+    def test_k2_zona_sem_candidatos_continua_unconnected(self):
+        """k=2 não cria conector para zona fora da rede; segue unconnected."""
+        fw, bw = build_directed_arcs(
+            link_id=1, points=[(0.0, 0.0), (100.0, 0.0)])
+        _net, connector_arcs, zone_node, report = anchor_centroids(
+            [fw, bw], [(500.0, 500.0)], max_dist_m=50.0, n_conectores=2)
+        self.assertEqual(connector_arcs, [])
+        self.assertEqual(zone_node, {})
+        self.assertEqual(report['conectores_por_zona'], {})
+        self.assertEqual(len(report['unconnected']), 1)
+
+
+class TestExpandirOdConectores(unittest.TestCase):
+    """Helper puro expandir_od_conectores (decisão 6)."""
+
+    SUBS = {'A': ['a0', 'a1'], 'B': ['b0']}
+
+    def test_mapa_unitario_e_pares_fora_do_mapa_passam_inalterados(self):
+        """Mapa com uma sub-zona por chave (k=1) é identidade; fora do mapa passa."""
+        mapa = {'A': ['a0'], 'B': ['b0']}
+        self.assertEqual(
+            network.expandir_od_conectores([('A', 'B', 100.0)], mapa),
+            [('a0', 'b0', 100.0)])
+        self.assertEqual(
+            network.expandir_od_conectores([(999, 888, 5.0)], mapa),
+            [(999, 888, 5.0)])
+        self.assertEqual(
+            network.expandir_od_conectores([('A', 'B', 100.0)], {}),
+            [('A', 'B', 100.0)])
+        self.assertEqual(network.expandir_od_conectores([], mapa), [])
+        self.assertEqual(network.expandir_od_conectores(None, mapa), [])
+
+    def test_divide_a_demanda_igualmente_entre_os_conectores(self):
+        """2 conectores na origem e 1 no destino: 2 pares de metade; 2x2: 4 de um quarto."""
+        self.assertEqual(
+            network.expandir_od_conectores([('A', 'B', 100.0)], self.SUBS),
+            [('a0', 'b0', 50.0), ('a1', 'b0', 50.0)])
+        quatro = network.expandir_od_conectores(
+            [('A', 'A2', 80.0)], {'A': ['a0', 'a1'], 'A2': ['x0', 'x1']})
+        self.assertEqual(
+            quatro,
+            [('a0', 'x0', 20.0), ('a0', 'x1', 20.0),
+             ('a1', 'x0', 20.0), ('a1', 'x1', 20.0)])
+
+    def test_diagonal_da_zona_cai_fora(self):
+        """Par cuja origem e destino são a mesma zona (no mapa) é descartado."""
+        self.assertEqual(
+            network.expandir_od_conectores([('A', 'A', 100.0)], self.SUBS),
+            [])
+        # diagonal fora do mapa passa (o aon_load a ignora depois)
+        self.assertEqual(
+            network.expandir_od_conectores([('C', 'C', 7.0)], self.SUBS),
+            [('C', 'C', 7.0)])
+
+    def test_aceita_dict_e_pares_aninhados(self):
+        """Mesmos formatos de od_pairs do assignment: dict {(o, d): v} e ((o, d), v)."""
+        self.assertEqual(
+            network.expandir_od_conectores({('A', 'B'): 60.0}, self.SUBS),
+            [('a0', 'b0', 30.0), ('a1', 'b0', 30.0)])
+        self.assertEqual(
+            network.expandir_od_conectores([(('A', 'B'), 60.0)], self.SUBS),
+            [('a0', 'b0', 30.0), ('a1', 'b0', 30.0)])
+
+
+class TestAgregarPorZona(unittest.TestCase):
+    """Helper puro agregar_por_zona (decisão 6): soma (select-link) e média ponderada (skims)."""
+
+    CONECTORES = {0: ['s00', 's01'], 1: ['s10']}
+
+    def test_soma_agrega_a_submatriz_por_zona(self):
+        """Modo soma: os valores das sub-zonas somam por par de zonas."""
+        linhas = [
+            ('s00', 's10', 30.0),
+            ('s01', 's10', 70.0),
+            ('s10', 's00', 12.5),
+        ]
+        self.assertEqual(
+            network.agregar_por_zona(linhas, self.CONECTORES),
+            [(0, 1, 100.0), (1, 0, 12.5)])
+
+    def test_soma_valores_none_sao_ignorados(self):
+        """Modo soma ignora valores None (inalcançável) em vez de somar lixo."""
+        self.assertEqual(
+            network.agregar_por_zona(
+                [('s00', 's10', 30.0), ('s01', 's10', None)],
+                self.CONECTORES),
+            [(0, 1, 30.0)])
+
+    def test_media_ponderada_igualitaria_e_com_pesos(self):
+        """Modo média: pesos iguais fazem a média aritmética; pesos mudam o peso."""
+        linhas = [
+            ('s00', 's10', 10.0, 5.0),
+            ('s01', 's10', 30.0, 15.0),
+        ]
+        self.assertEqual(
+            network.agregar_por_zona(linhas, self.CONECTORES, media=True),
+            [(0, 1, 20.0, 10.0)])
+        pesos = {('s00', 's10'): 3.0, ('s01', 's10'): 1.0}
+        self.assertEqual(
+            network.agregar_por_zona(
+                linhas, self.CONECTORES, media=True, pesos=pesos),
+            [(0, 1, 15.0, 7.5)])
+
+    def test_media_descarta_diagonal_por_zona_e_linhas_invalidas(self):
+        """Modo média: sub-pares da mesma zona caem fora; colunas sem valor válido dão None."""
+        linhas = [
+            ('s00', 's01', 10.0),     # mesma zona 0: diagonal por zona
+            ('s00', 's10', 10.0, 4.0),
+            ('s01', 's10', None, None),
+        ]
+        self.assertEqual(
+            network.agregar_por_zona(linhas, self.CONECTORES, media=True),
+            [(0, 1, 10.0, 4.0)])
+        self.assertEqual(
+            network.agregar_por_zona(
+                [('s00', 's10', None, None), ('s01', 's10', None, None)],
+                self.CONECTORES, media=True),
+            [(0, 1, None, None)])
+
+    def test_rotulos_fora_do_mapa_passam_como_zona(self):
+        """Linhas cuja origem/destino não é sub-zona mantêm o próprio rótulo."""
+        self.assertEqual(
+            network.agregar_por_zona(
+                [('s00', 'nó_livre', 7.0)], self.CONECTORES),
+            [(0, 'nó_livre', 7.0)])
+        self.assertEqual(
+            network.agregar_por_zona(None, self.CONECTORES), [])
 
 
 if __name__ == '__main__':

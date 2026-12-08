@@ -9,7 +9,7 @@ centróide).
 Módulo em Python puro, sem dependências de bibliotecas de SIG.
 """
 
-from . import odme, vdf
+from . import network, odme, vdf
 
 
 def _ordenar_ids(ids):
@@ -57,7 +57,8 @@ def custos_equilibrio(arcs, flows, method, alpha=0.15, beta=4.0):
     )
 
 
-def calcular_skims(graph, custos, zone_node, zonas=None):
+def calcular_skims(graph, custos, zone_node, zonas=None,
+                   conectores_por_zona=None, pesos=None):
     """Calcula a matriz longa de skims zona × zona nos custos dados (D1).
 
     Roda um único Dijkstra por zona de origem (``graph.shortest_paths``) e
@@ -66,6 +67,11 @@ def calcular_skims(graph, custos, zone_node, zonas=None):
     (``tempo_livre_h``) e a distância (``dist_km``). A diagonal (``o == d``)
     fica fora da tabela; pares inalcançáveis (ou com zona sem nó / nó fora do
     grafo) recebem ``None`` nas três métricas e ``alcancavel = 0``.
+
+    Com ``conectores_por_zona`` (decisão 6), cada zona é expandida nas suas
+    sub-zonas de conector: o Dijkstra roda por sub-zona e as linhas voltam
+    reagregadas por zona com média ponderada (``pesos`` por sub-par; pesos
+    iguais quando ausentes) — sem o mapa, o comportamento é o de sempre.
 
     Aviso:
         Esta função **muta** ``graph`` in-place ao atualizar seus custos com
@@ -81,6 +87,13 @@ def calcular_skims(graph, custos, zone_node, zonas=None):
         zonas (iterable | None): Lista de zonas a incluir. Se ``None``, usa as
             chaves de ``zone_node``. As zonas são ordenadas com inteiros antes
             de strings.
+        conectores_por_zona (dict | None): ``{zona: [sub-zonas]}`` — o mapa
+            ``report['conectores_por_zona']`` de
+            ``network.anchor_centroids`` (decisão 6). As chaves precisam bater
+            com as de ``zone_node``; zonas ausentes do mapa ficam com o nó de
+            ``zone_node``.
+        pesos (dict | None): ``{(origem, destino): peso}`` por sub-par para a
+            média ponderada da reagregação; ausente/``None`` usa pesos iguais.
 
     Returns:
         tuple[list[tuple], dict]: ``(linhas, resumo)``, onde:
@@ -98,13 +111,25 @@ def calcular_skims(graph, custos, zone_node, zonas=None):
     raw_zonas = zone_map.keys() if zonas is None else zonas
     zonas_ord = _ordenar_ids(raw_zonas)
 
+    # Alvos (rótulo, nó): sem conectores, a própria zona (rótulo = zona,
+    # comportamento de sempre); com conectores, cada sub-zona roda o seu
+    # Dijkstra (rótulo = sub-zona, reagregado no final).
+    alvos = []
+    for zona in zonas_ord:
+        if conectores_por_zona:
+            subs = conectores_por_zona.get(zona)
+            if subs:
+                alvos.extend((sub, sub) for sub in subs)
+                continue
+        alvos.append((zona, zone_map.get(zona)))
+    rotulos = [rotulo for rotulo, _no in alvos]
+
     linhas = []
     inalcancaveis = 0
 
-    for o in zonas_ord:
-        u = zone_map.get(o)
+    for o, u in alvos:
         if u is None or not graph.has_node(u):
-            for d in zonas_ord:
+            for d in rotulos:
                 if d == o:
                     continue
                 linhas.append((o, d, None, None, None, 0))
@@ -112,10 +137,9 @@ def calcular_skims(graph, custos, zone_node, zonas=None):
             continue
 
         targets = set()
-        for d in zonas_ord:
+        for d, v in alvos:
             if d == o:
                 continue
-            v = zone_map.get(d)
             if v is not None and graph.has_node(v) and v != u:
                 targets.add(v)
 
@@ -124,10 +148,9 @@ def calcular_skims(graph, custos, zone_node, zonas=None):
         else:
             dist, pred = {u: 0.0}, {}
 
-        for d in zonas_ord:
+        for d, v in alvos:
             if d == o:
                 continue
-            v = zone_map.get(d)
             if v is None or not graph.has_node(v):
                 linhas.append((o, d, None, None, None, 0))
                 inalcancaveis += 1
@@ -143,6 +166,11 @@ def calcular_skims(graph, custos, zone_node, zonas=None):
             tempo_livre_h = sum(float(arc.t0) for arc in path) / 60.0
             dist_km = sum(float(arc.length) for arc in path) / 1000.0
             linhas.append((o, d, tempo_h, tempo_livre_h, dist_km, 1))
+
+    if conectores_por_zona:
+        linhas = network.agregar_por_zona(
+            linhas, conectores_por_zona, media=True, pesos=pesos)
+        inalcancaveis = sum(1 for linha in linhas if not linha[5])
 
     resumo = {
         'pares': len(linhas),

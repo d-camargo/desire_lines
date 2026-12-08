@@ -1,6 +1,8 @@
 # coding=utf-8
 """Testes unitários para o módulo de parâmetros (params.py)."""
 
+import os
+import tempfile
 import unittest
 from desire_lines.traffic.params import (
     CAPACIDADE_POR_FAIXA_CLASSE,
@@ -9,6 +11,7 @@ from desire_lines.traffic.params import (
     _classe,
     _coerce_value,
     _get_attribute_from_feature,
+    ler_tabela_classes,
     resolve,
 )
 
@@ -336,15 +339,15 @@ class TestClasseFuncionalUrbana(unittest.TestCase):
     """Classe funcional urbana na primeira passada e tabela da A4."""
 
     TABELA_A4 = {
-        'motorway': (2, 90.0, 2000.0),
+        'motorway': (2, 80.0, 2000.0),
         'trunk': (2, 80.0, 1800.0),
         'primary': (2, 60.0, 900.0),
-        'secondary': (1, 50.0, 800.0),
+        'secondary': (1, 60.0, 800.0),
         'tertiary': (1, 40.0, 700.0),
         'unclassified': (1, 40.0, 600.0),
         'residential': (1, 30.0, 500.0),
-        'living_street': (1, 20.0, 300.0),
-        'service': (1, 20.0, 400.0),
+        'living_street': (1, 30.0, 300.0),
+        'service': (1, 30.0, 400.0),
     }
 
     def test_param_e_candidatos(self):
@@ -422,6 +425,152 @@ class TestClasseFuncionalUrbana(unittest.TestCase):
         self.assertEqual((val['classe_funcional'], orig['classe_funcional']), ('residential', 'usuario'))
         self.assertEqual((val['lanes'], orig['lanes']), (1, 'padrao'))
         self.assertEqual((val['vel_livre'], orig['vel_livre']), (30.0, 'padrao'))
+
+
+class TestTabelaClasses(unittest.TestCase):
+    """Leitura de CSV de tabela por classe e resolução com origem 'usuario' (decisão 5)."""
+
+    def _escrever_csv(self, conteudo):
+        fd, caminho = tempfile.mkstemp(suffix='.csv')
+        os.close(fd)
+        self.addCleanup(lambda: os.path.exists(caminho) and os.remove(caminho))
+        with open(caminho, 'w', encoding='utf-8', newline='') as fh:
+            fh.write(conteudo)
+        return caminho
+
+    def test_ler_tabela_classes_valida(self):
+        """Lê CSV válido (incluindo espaços, caixa mista, linha em branco e colunas parciais)."""
+        caminho = self._escrever_csv(
+            "\ufeffClasse, Lanes, Vel_Livre, Cap_Faixa\n"
+            "primary, 3, 70, 1100\n"
+            "\n"
+            "SECONDARY, 2, 55.5, 850\n"
+            "residential, , 25, \n"
+        )
+        tabela = ler_tabela_classes(caminho)
+        self.assertEqual(
+            tabela,
+            {
+                'primary': {'lanes': 3, 'vel_livre': 70.0, 'cap_faixa': 1100.0},
+                'secondary': {'lanes': 2, 'vel_livre': 55.5, 'cap_faixa': 850.0},
+                'residential': {'vel_livre': 25.0},
+            },
+        )
+
+    def test_ler_tabela_classes_separador_ponto_virgula(self):
+        """Aceita CSV com separador ';' e vírgula decimal."""
+        caminho = self._escrever_csv(
+            "classe;lanes;vel_livre;cap_faixa\n"
+            "tertiary;2;45,5;750,5\n"
+        )
+        tabela = ler_tabela_classes(caminho)
+        self.assertEqual(
+            tabela,
+            {'tertiary': {'lanes': 2, 'vel_livre': 45.5, 'cap_faixa': 750.5}},
+        )
+
+    def test_ler_tabela_classes_classe_desconhecida_levanta_com_linha(self):
+        """Classe desconhecida levanta ValueError citando o número da linha."""
+        caminho = self._escrever_csv(
+            "classe,lanes,vel_livre,cap_faixa\n"
+            "primary,2,60,900\n"
+            "avenida_especial,2,50,800\n"
+        )
+        with self.assertRaises(ValueError) as ctx:
+            ler_tabela_classes(caminho)
+        msg = str(ctx.exception)
+        self.assertIn('3', msg)
+        self.assertIn('avenida_especial', msg)
+
+    def test_ler_tabela_classes_valores_invalidos_levantam_com_linha(self):
+        """Valores inválidos em lanes/vel_livre/cap_faixa levantam ValueError com a linha."""
+        casos = [
+            "primary,0,60,900\n",
+            "primary,-1,60,900\n",
+            "primary,1.5,60,900\n",
+            "primary,duas,60,900\n",
+            "primary,2,0,900\n",
+            "primary,2,-40,900\n",
+            "primary,2,rapido,900\n",
+            "primary,2,nan,900\n",
+            "primary,2,inf,900\n",
+            "primary,2,60,0\n",
+            "primary,2,60,-100\n",
+            "primary,2,60,alta\n",
+            "primary,,,\n",
+            "primary,2,60\n",
+        ]
+        for linha_ruim in casos:
+            caminho = self._escrever_csv(
+                "classe,lanes,vel_livre,cap_faixa\n"
+                "secondary,1,60,800\n"
+                + linha_ruim
+            )
+            with self.assertRaises(ValueError, msg=linha_ruim) as ctx:
+                ler_tabela_classes(caminho)
+            self.assertIn('3', str(ctx.exception), linha_ruim)
+
+    def test_ler_tabela_classes_cabecalho_invalido_ou_vazio(self):
+        """Arquivo vazio ou sem colunas obrigatórias levanta ValueError com a linha."""
+        vazio = self._escrever_csv("   \n\n")
+        with self.assertRaises(ValueError) as ctx:
+            ler_tabela_classes(vazio)
+        self.assertIn('1', str(ctx.exception))
+
+        sem_cap = self._escrever_csv("classe,lanes,vel_livre\nprimary,2,60\n")
+        with self.assertRaises(ValueError) as ctx:
+            ler_tabela_classes(sem_cap)
+        self.assertIn('1', str(ctx.exception))
+        self.assertIn('cap_faixa', str(ctx.exception))
+
+    def test_resolve_com_tabela_classes_origem_e_precedencia(self):
+        """tabela_classes dá origem 'usuario'; feição ('oficial') e override vencem; ausentes ficam 'padrao'."""
+        tabela = {
+            'primary': {'lanes': 3, 'vel_livre': 70.0, 'cap_faixa': 1100.0},
+            'secondary': {'vel_livre': 50.0},
+        }
+
+        # Sem atributos na feição: tabela do usuário vence PADRAO_POR_CLASSE com origem 'usuario'
+        val, orig = resolve(feature={'highway': 'primary'}, tabela_classes=tabela)
+        self.assertEqual((val['lanes'], orig['lanes']), (3, 'usuario'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (70.0, 'usuario'))
+
+        # Variante *_link cai na classe base e também usa a tabela do usuário
+        val, orig = resolve(feature={'highway': 'primary_link'}, tabela_classes=tabela)
+        self.assertEqual((val['lanes'], orig['lanes']), (3, 'usuario'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (70.0, 'usuario'))
+
+        # Entrada parcial: apenas vel_livre vem da tabela ('usuario'), lanes fica 'padrao'
+        val, orig = resolve(feature={'highway': 'secondary'}, tabela_classes=tabela)
+        self.assertEqual((val['lanes'], orig['lanes']), (1, 'padrao'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (50.0, 'usuario'))
+
+        # Classe fora da tabela mantém PADRAO_POR_CLASSE ('padrao')
+        val, orig = resolve(feature={'highway': 'residential'}, tabela_classes=tabela)
+        self.assertEqual((val['lanes'], orig['lanes']), (1, 'padrao'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (30.0, 'padrao'))
+
+        # Atributos na feição vencem tabela_classes com origem 'oficial'
+        val, orig = resolve(
+            feature={'highway': 'primary', 'lanes': 4, 'vel_livre': 55.0},
+            tabela_classes=tabela,
+        )
+        self.assertEqual((val['lanes'], orig['lanes']), (4, 'oficial'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (55.0, 'oficial'))
+
+        # Override vence feição e tabela_classes com origem 'usuario'
+        val, orig = resolve(
+            feature={'highway': 'primary', 'lanes': 4},
+            overrides={'lanes': 5, 'vel_livre': 80.0},
+            tabela_classes=tabela,
+        )
+        self.assertEqual((val['lanes'], orig['lanes']), (5, 'usuario'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (80.0, 'usuario'))
+
+        # Feição sem classe urbana não é afetada pela tabela urbana
+        val, orig = resolve(feature={'TipoPista': 'DUP'}, tabela_classes=tabela)
+        self.assertEqual((val['lanes'], orig['lanes']), (2, 'padrao'))
+        self.assertEqual((val['vel_livre'], orig['vel_livre']), (100.0, 'padrao'))
 
 
 if __name__ == '__main__':

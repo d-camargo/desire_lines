@@ -208,12 +208,21 @@ These arcs receive `escopo = 'rodoviario'` (except when flagged as an urban cros
 
 ### 4.2 Macroscopic Urban Scope
 
-For urban networks (such as OpenStreetMap extracts or municipal street layers), the engine combines four optional, composable macroscopic mechanisms:
+For urban networks (such as OpenStreetMap extracts or municipal street layers), the engine combines optional, composable macroscopic mechanisms, on the OSM network downloaded via GISBR or on your own network (an existing layer or GMNS):
 
-1. **Capacity and free-flow speed by urban functional class** ([section 13](#13-capacity-by-urban-functional-class)): when an arc carries a recognized `classe_funcional` from the OSM hierarchy (`motorway` through `service`, including `*_link`), default capacity is computed as $C_{\text{lane}} \times \text{lanes}$ (instead of highway HCM) and the arc receives `escopo = 'urbano'`. Table values are always tagged with `padrao` provenance and give way to `capacidade`, `lanes`, or `vel_livre` supplied in the layer, complementary layer, or UI.
+1. **Capacity and free-flow speed by urban functional class** ([section 13](#13-capacity-by-urban-functional-class)): when an arc carries a recognized `classe_funcional` from the OSM hierarchy (`motorway` through `service`, including `*_link`), default capacity is computed as $C_{\text{lane}} \times \text{lanes}$ (instead of highway HCM) and the arc receives `escopo = 'urbano'`. Table values are tagged with `padrao` provenance and give way to `capacidade`, `lanes`, or `vel_livre` supplied in the layer, complementary layer, UI, or the **class table CSV** (`usuario` provenance).
 2. **Delay functions suited to urban and saturated networks** ([section 11](#11-delay-functions-vdf)): in addition to BPR, each arc can use the **conical** function (Spiess, 1990) or **Akçelik's** function (1991, with additive queuing delay dependent on the analysis period $T$).
 3. **Stochastic assignment — Dial logit SUE** ([section 1.5](#15-stochastic-user-equilibrium-sue-dial-logit)): spreads flow across competing efficient paths in dense street grids.
 4. **Turns and intersection control** ([section 12](#12-turns-and-intersections)): selective node expansion supporting turn prohibitions (`de_link` → `para_link` or direct import of OSM `type=restriction` files), fixed movement penalties by control type (`semaforo`, `pare`, `rotatoria`, `preferencial`), and optional macroscopic flow-dependent approach delay (Akçelik), writing per-movement volumes and delays to `<tabela>_movimentos`.
+
+Besides these four mechanisms, urban and metropolitan scale rests on four network and graph-assembly features:
+
+* **OSM network via GISBR** (decision D17): the panel downloads the OpenStreetMap (Overpass) street network by boundary — metropolitan area, micro-region, meso-region, state or centroid extent — and writes it to `malha_osm_<area>`. The OSM network is **exclusive**: it is not added to SNV/DER, which OSM already covers. Complex intersections (for example, the two carriageways of an avenue crossing another road) are **consolidated into one node** within 20 m, and the report gives nodes and arcs before and after. `lanes` and `maxspeed` come from the OSM tags (`oficial` provenance); when absent, the class default applies (`padrao`), and the count of roads without those attributes appears in the final message.
+* **Urban connectors** (decision D19): the *Connectors per zone* control links each centroid to up to *k* distinct points of the network, with demand **split equally** among them; *Classes forbidden for connector* keeps a centroid from anchoring on, for instance, an expressway (recommended for urban networks: `motorway,trunk,motorway_link,trunk_link`). **ODME requires 1 connector per zone**: with *k* > 1 the panel warns and does not run.
+* **Degree-2 node contraction** (decision D18): chains of intermediate nodes are merged into a single arc before assignment and flows are returned to the original arcs. The contraction is **exact by construction**: it only merges arcs with the same capacity, using BPR or conical with the same parameters; the **Akçelik** function is **never contracted**. It applies **to the assignment only** (AoN, MSA, FW, CFW and BFW, single-class and multiclass) and to the gravity model. **SUE, ODME, calibration, select link and skims run on the original network** (SUE with a log warning).
+* **GMNS** (decision D20): import and export of the `node.csv`/`link.csv` format (and `movement.csv`). GMNS capacity is in veh/h **per lane**; imported parameters carry `usuario` provenance.
+
+Run times on a metropolitan network are in [section 5](#5-performance-envelope-decision-d4), and the GEH calibration against urban counts is in [section 7](#7-geh-macro-simulation-calibration); see §5 and §7 for the current status of each.
 
 ### 4.3 Urban Crossings on Highway Networks (Decision D11)
 
@@ -264,6 +273,76 @@ Measured by `scripts/bench_movimentos.py` on a synthetic two-way **112×112-node
 | 1 SUE iteration (it. 2, $\theta = 1.0$) | 2.59 s | 18.33 s | 26.47 s | 7.07× / 10.20× |
 
 Expanding 100% of the nodes in a 4-leg grid multiplies arcs by ~5× (~6× with Akçelik approaches) and nodes by ~8× (~12× with Akçelik approaches), raising per-iteration cost by ~7× for BFW and SUE with fixed penalties — and ~10–11× with Akçelik approaches (while `expandir` itself takes ~1.9–2.3 s). In practice, expansion is **selective**: only nodes with an explicit control or rule are split, keeping the cost proportional to the fraction of modelled intersections.
+
+### Large-network performance — OSM profile (benchmark)
+
+Measured by `scripts/bench_rede_grande.py` (offline, no QGIS) on a synthetic two-way grid with degree-2 node chains between intersections (urban OSM profile), comparing the **"before"** baseline against **"after graph"** (`traffic/graph.py` with integer node indices, flat CSR adjacency lists, and reused Dijkstra buffers, plus a spatial grid index in `anchor_centroids`). Wall-clock time is measured without `tracemalloc` (avoiding instrumentation overhead) and peak memory is measured with `tracemalloc` in a dedicated pass per stage (for BFW, with `reset_peak` right before iteration 4).
+
+* **Measurement date**: 2026-12-07.
+* **Machine**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7.8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3.
+* **Network size**: **123×123-intersection** grid (15,129 intersections), **5 segments per corridor** (4 intermediate degree-2 nodes between adjacent intersections; **120,048 degree-2 nodes**, or 88.8% of the 135,177 grid nodes), **150,060 features** (`secondary` every 4th corridor and `tertiary` elsewhere, two-way) → **300,120 raw directed arcs**; **16 zones** on a 4×4 grid (240 OD pairs at 200 veh/h each), yielding **300,184 arcs** (300,152 real + 32 connectors) and **135,209 nodes** in the graph after `anchor_centroids`.
+
+| Stage | Time — before (s) | Time — after graph (s) | Time — with contraction (s) | Peak memory — before (`tracemalloc`, MiB) | Peak memory — after graph (`tracemalloc`, MiB) | Peak memory — with contraction (`tracemalloc`, MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| `build_network` | 15.43 | 15.49 | = | 381.4 | 381.4 | = |
+| `anchor_centroids` | 4.72 | 1.48 | = | 107.7 | 38.4 | = |
+| `contrair` (degree-2 nodes) | — | — | 4.41 | — | — | 274.6 |
+| `build_graph` | 0.46 | 0.41 | 0.55 | 39.1 | 41.5 | 7.8 |
+| 1 Dijkstra (`shortest_paths`) | 0.55 | 0.27 | 0.06 | 18.5 | 15.6 | 1.8 |
+| 1 BFW iteration (it. 4, `bfw` direction) | 10.65 | 8.06 | 1.29 | 93.7 | 97.0 | 18.9 |
+
+In the **"after graph"** pass, 1 full Dijkstra takes half the time (**0.55 s → 0.27 s**, −16% peak memory), `anchor_centroids` with the spatial grid index runs **3.2× faster** (**4.72 s → 1.48 s**) with **64% less memory** (**107.7 → 38.4 MiB**), and 1 BFW iteration drops from **10.65 s to 8.06 s** (−24%).
+
+**With degree-2 node contraction** (decision 8; `traffic/contracao.py`): on the same network, contraction takes the graph from **300,184 to 60,084 arcs** and from **135,209 to 15,159 nodes** (120,050 nodes removed). The "with contraction" column measures, **in a separate run** (2026-12-08, same machine and Python version; in that run the uncontracted BFW iteration took 6.94 s and the Dijkstra 0.28 s), `contrair` + `build_graph` + 1 Dijkstra + 1 BFW iteration on the contracted network: 1 BFW iteration drops to **1.29 s** (≈ 5.4× less than the 6.94 s of the same run) with a **18.9 MiB** peak, and 1 Dijkstra to **0.06 s**. Contraction runs **once** per allocation (4.41 s and a 274.6 MiB peak on this network) and pays for itself within a few iterations; `=` marks a stage that precedes contraction and is unchanged. The flows expanded back to the original arcs are identical to those of the uncontracted network (tests in `test/test_contracao.py` and `test/test_traffic_panel.py`).
+
+**Scope of contraction.** The panel contracts only where the result goes through `assignment.assign`/`multiclass.assign_multiclasse` and then becomes a per-arc output: **Assignment** (single and multiclass; AoN, MSA, FW, CFW and BFW) and the **gravity model** (the allocation and the feedback loop). **SUE**, **ODME**, **calibration**, **select link** and **skims** use the graph by arc index and run on the original network, without contraction (SUE with a log warning). The *Contract degree-2 nodes* checkbox (on by default) controls it, and the `<table>_resumo` summary records `arcos_antes` and `arcos_depois`.
+
+### Performance on the real OSM network of the Belo Horizonte metropolitan region (benchmark)
+
+Measured by `scripts/bench_rm_osm.py` with headless QGIS and GISBR (real Overpass download, consolidation and layer), followed by `build_network`, `anchor_centroids`, contraction, `build_graph` and BFW with the panel defaults.
+
+* **Measurement date**: 2026-12-08.
+* **Machine and versions**: AMD EPYC 9354P 32-Core Processor (VM, 2 CPUs, 7.8 GiB RAM); Python 3.12.3, QGIS 3.34.4-Prizren, GISBR 1.4.1.
+* **Clip**: declared RMBH bbox `(-44.50, -20.35, -43.45, -19.20)` in EPSG:4674. The metropolitan-region polygon via GISBR failed in headless mode (`Erro ao obter camada para recorte tipo='rm', id='04501': No module named 'processing'`); there is therefore no polygon filter, and the numbers hold for this rectangle (which includes areas outside the region's municipalities).
+* **Overpass**: single query returning **1,237,355 OSM nodes** and **149,555 ways**; consolidation with a 20 m radius.
+* **Zones and demand (synthetic, declared)**: **200 zones** on a 13×16 grid (1 without a connector within 5,000 m of an eligible road); gravity demand 1/max(d, 1 km)², equal masses, declared total of **150,000 veh/h** (148,994 allocatable) over **39,402 OD pairs**. Classes forbidden for connectors: `motorway`, `trunk`, `motorway_link`, `trunk_link`.
+
+| Stage | Time (s) | Peak RSS (MiB) | Peak `tracemalloc` (MiB) | Note |
+|---|---:|---:|---:|---|
+| download without cache | 367.7 | 2,618 | n/m | 3 failed attempts (Overpass server), total wait of 210 s; 157.7 s without the waits |
+| download with cache | 40.9 | 2,643 | 1,894 | network not touched (origin `cache`); `tracemalloc` in a separate pass |
+| layer read | 0.5 | 3,040 | n/m | 251,258 features |
+| `build_network` | 135.1 | 3,356 | 787 | 457,579 directed arcs |
+| `anchor_centroids` | 7.6 | 3,570 | 241 | 457,895 real arcs + 398 connectors |
+| contraction | 6.7 | 3,545 | 389 | 458,293 → 425,558 arcs (18,230 nodes removed) |
+| `build_graph` | 0.8 | 3,545 | 62 | 425,558 arcs, 162,823 nodes |
+| BFW (time budget exhausted) | 1,014.8 | 3,545 | 101 | **8 iterations**; ~126.8 s/iter; final gap not recorded |
+
+Stage times are measured without `tracemalloc`; the `tracemalloc` peak comes from a separate pass (for BFW, over 3 iterations). The process peak RSS (VmHWM, **3,545 MiB**) includes the QGIS layer and objects from earlier stages still alive; there was no OOM on the 7 GiB machine.
+
+**Consolidation.** Nodes: **215,988 → 180,697**; arcs: **289,050 → 251,258**. **Contraction**: **458,293 → 425,558 arcs (−7.1%)**.
+
+**BFW with the panel defaults (500 iterations, gap 1e-4) does not fit in 60 min on this machine.** It ran **8 iterations in 1,014.8 s**, or **126.8 s/iter** (steady between 122.3 and 135.1 s). The script stopped at the 900 s budget, checked at the end of each iteration (hence 1,014.8 s), and the gap of the last iteration was not recorded at the interruption. The linear extrapolation of 500 iterations, **~17.6 h**, was **not measured**.
+
+**Overpass.** `overpass-api.de` answered "at capacity"; `overpass.kumi.systems` and `overpass.private.coffee` intermittently answered with a `runtime error` and **HTTP 200**. GISBR 1.4.1 does not switch to the next mirror when the error comes with HTTP 200; the script therefore repeats the call (up to 6 times, wait of 30 s × 2ⁿ, max. 300 s). For the RMBH there were 3 failed attempts and success on the 4th.
+
+**OSM attributes.** Of the 251,258 consolidated arcs, **223,569 (89%)** have no `lanes` and **231,056 (92%)** have no `maxspeed`; almost everything falls back to the per-class table (provenance `padrao`).
+
+**Belo Horizonte clip (partial run).** Measured in an earlier run of the same script (`--recorte bh --zonas 50`), before fixing an `UnboundLocalError` at the end of the interrupted BFW; only the log exists, with no BFW block in the JSON.
+
+| Item | Value |
+|---|---|
+| bbox | `(-44.06, -20.06, -43.85, -19.77)` |
+| download without cache | 819.2 s with 5 failed attempts (total wait of 750 s); successful query: 59.6 s |
+| download with cache | 18.0 s (`tracemalloc` 514 MiB) |
+| consolidation | nodes 77,313 → 60,977; arcs 106,772 → 89,259 |
+| `build_network` | 91.9 s; 155,395 arcs (`tracemalloc` 257 MiB) |
+| `anchor_centroids` | 9.5 s; 50 zones, 0 without a connector, 100 connectors (`tracemalloc` 73 MiB) |
+| contraction | 2.8 s; 155,562 → 144,995 arcs (6,384 nodes removed; `tracemalloc` 126 MiB) |
+| `build_graph` | 0.9 s; 54,677 nodes (`tracemalloc` 20 MiB) |
+| BFW (60 s budget) | 4 iterations in 69.9 s (~17.5 s/iter, from the log) |
+
+**Comparison with the synthetic grid.** On the synthetic grid with degree-2 chains, contraction removes ~80% of the arcs; on the real RMBH network it yields little (**−7.1%**), because consolidation already breaks the network at intersections and attributes are heterogeneous across segments. The bottlenecks before equilibrium are `build_network` (**135.1 s**) and, above all, BFW (**~127 s per iteration**), which decides whether the 500-iteration default is viable at this scale.
 
 ---
 
@@ -441,6 +520,27 @@ With a single class the method reduces exactly to single-class ODME (regression-
 To prevent methodological ambiguity, one key scope principle is emphasized:
 
 * **GEH measures goodness-of-fit, not a formal statistical test**: GEH is a heuristic and empirical metric standard in traffic engineering. It **does not constitute a formal statistical hypothesis test** (such as Chi-squared, ANOVA, or Student's $t$-test) and does not assume theoretical sampling distributions or probabilistic significance levels ($p$-value).
+
+### 7.7 Urban application: RMBH
+
+GEH calibration of the RMBH auto assignment for the 7 a.m. and 5 p.m. peak hours, measured on 2026-12-08 by `scripts/calibra_rm_geh.py` (2 CPUs, 7.8 GiB RAM; Python 3.12.3, QGIS 3.34.4, GISBR 1.4.1, SciPy 1.17.1). **This is an application exercise, not a successful calibration: the DNIT criteria are not met (table below).**
+
+* **Counts**: BHTrans radars, **April 2023** (PBH open data; 88 stations by address and direction). Volume = median of `volume_auto` in the hour (07:00-07:59 and 17:00-17:59) on Tuesdays, Wednesdays and Thursdays, excluding 2023-04-06 (Holy Thursday) and hours with fewer lanes seen than the station maximum (partial radar: 5 hours dropped at 7 a.m. and 2 at 5 p.m.); at least 4 valid days (no station dropped for that). Addresses with both directions measured have both summed (9); with a single direction, only `Centro/Bairro` (`afasta`, 25) or `Bairro/Centro` (`aproxima`, 29) are kept. **16 single-direction stations between neighborhoods were excluded** (e.g. `Betânia/Barreiro`, `Savassi / Sta. Efigênia`); **63 counts** remain per peak hour.
+* **Station-to-arc matching** (rule revised twice after diagnoses of the stations with zero modeled value: the first, distance-only version matched several stations to a service road, side street or ramp next to the avenue): 50 m radius, on the network before contraction. (1) For `afasta`/`aproxima`, the arcs of any link within the radius whose end is farther from / closer to Praça Sete (-43.9386; -19.9191) than its start are kept. **Summed stations (empty direction)** apply the rule once with `afasta` and once with `aproxima` and add the two volumes (covers a two-way single carriageway and a dual carriageway with two links); if either direction finds no arc the station is dropped. (2) Among the arcs, **the arc whose OSM `name`, normalized (no accents, lower case, "Av."→"avenida", "R."→"rua", no number or complement), equals the station's street name is preferred** (column `via`, from the registry `endereco`); an **approximate** name (`difflib.SequenceMatcher`, ratio ≥ 0.85) also counts (`nome_aprox`), exact ones first; **class guard**: a name match on a `residential`, `service`, `living_street`, `unclassified` or `track` arc does not count when there is, within the radius and in the right direction, a `tertiary` or higher arc whose name also matches. With no name matching, the **highest functional class** is used (`motorway` > `trunk` > `primary` > `secondary` > `tertiary` > `unclassified` > `residential` > `living_street` > `service`; `*_link` just below its base). (3) Ties are broken by **distance** (arcs of the same link within 1 m are summed). Result, same at 7 a.m. and 5 p.m.: **63 of 63 stations matched** (0 without an arc in the radius, 0 without an arc in the direction; 16 single-direction stations between neighborhoods had already been excluded from the counts), of which **51 by street name, 5 by approximate name, 5 by functional class and 2 by distance**. The 9 summed stations have 2 or more arcs each. The same arc serves more than one station (62 distinct arcs for 63 stations). **Stations that still have zero or near-zero modeled value** (same at 7 a.m. and 5 p.m.): **326** (0) and **403** (13.0 at 7 a.m.; 11.7 at 5 p.m.): there is no arc of the station's street within 50 m, only residential streets and alleys (Av. Cristiano Machado and Av. Nossa Senhora do Carmo are not in the radius); **386** (0): the match is right (Avenida Eliseu Resende, `secondary`, both directions), the arcs are in the largest strongly connected component of the network (180,889 of 181,429 nodes; 390 of 393 zones in the same component), but no shortest path of the OD uses them; why the alternative route dominates was **not investigated**. Station 321 ("Teresa" in the registry, "Tereza" in OSM) now matches the trunk by approximate name (modeled 2,812.5 veh/h at 7 a.m. and 695.2 at 5 p.m.).
+* **Demand**: 2019 mobile-phone OD (ARMBH; all modes, persons, 393 UEs) times the auto share by UE and hour from the 2012 OD. 55,347 pairs and 168,817 veh/h at 7 a.m.; 55,031 pairs and 142,428 veh/h at 5 p.m.; all demand was assignable.
+* **Network**: OSM via GISBR, declared RMBH bbox `(-44.50, -20.35, -43.45, -19.20)`, cache downloaded on 2026-12-08 (same as the section 5 benchmark): 149,555 ways, 251,258 arcs after consolidation, 457,579 directed arcs; with connectors for the 393 UEs (786 arcs; no UE without a connector; forbidden classes `motorway`, `trunk` and their `_link`), 458,993 arcs; contraction to 426,283, protecting the 71 stations' arcs. Capacities from the default table by class (89% of arcs without `lanes`).
+* **Engine**: BFW with the SciPy AoN (`AON_MOTOR = 'scipy'`); 1st iteration 15.5 s and later iterations ~16.4 s at 7 a.m. (15.2 s and 16.3 s at 5 p.m.). `--max-iter 30`, target gap 1e-3.
+
+| Hour | Situation | Stations | % GEH<5 | % GEH<10 | %RMSE | k | Iterations; final gap |
+|---|---|---:|---:|---:|---:|---:|---|
+| 7 a.m. | before (factor 1) | 63 | 9.5% | 25.4% | 61.6% | | 30; 2.0e-3 |
+| 7 a.m. | after (matrix × k, reassigned) | 63 | 9.5% | 25.4% | 61.7% | 0.9976 | 30; 3.0e-3 |
+| 5 p.m. | before (factor 1) | 63 | 15.9% | 25.4% | 64.1% | | 12; 8.1e-4 |
+| 5 p.m. | after (matrix × k, reassigned) | 63 | 7.9% | 27.0% | 61.4% | 1.1545 | 24; 9.0e-4 |
+
+The global factor k is the least-squares one, Σ(m·c)/Σ(m²). Scaling the matrix and reassigning does **not improve** the fit (at 5 p.m. %GEH<5 drops from 15.9% to 7.9%): the error is not a global scale but the spatial distribution of flows (%RMSE ~61-64%). With the distance-only rule the results were 6.3% and 11.1% GEH<5 before and %RMSE ~81-83%; the street-based rule lowered them, without meeting the DNIT criteria.
+
+**Limitations**: lag between the OD (2019) and the counts (2023), and the persons-to-vehicles conversion absorbed in k; 2012 auto share applied to 2019; the OD covers only adults and trips over 500 m; through traffic from outside the RMBH and freight (heavy vehicles) are not modeled; carpooling is left out of the numerator; default capacity table; the extent is a rectangle, not the RM polygon; name matching depends on spelling (0.85 threshold chosen, not calibrated) and stations 326, 386 and 403 remain at zero or near-zero modeled value.
 
 ---
 
@@ -759,17 +859,26 @@ $$C = C_{\text{lane}}(\text{class}) \times \text{lanes}$$
 
 | `classe_funcional` (OSM `highway`) | Default lanes / dir (`lanes`) | Default free-flow speed (`vel_livre`, km/h) | Default capacity / lane (veh/h/lane) | Resulting default capacity (veh/h/dir) |
 |---|---:|---:|---:|---:|
-| `motorway` | 2 | 90 | 2,000 | 4,000 |
+| `motorway` | 2 | 80 | 2,000 | 4,000 |
 | `trunk` | 2 | 80 | 1,800 | 3,600 |
 | `primary` | 2 | 60 | 900 | 1,800 |
-| `secondary` | 1 | 50 | 800 | 800 |
+| `secondary` | 1 | 60 | 800 | 800 |
 | `tertiary` | 1 | 40 | 700 | 700 |
 | `unclassified` | 1 | 40 | 600 | 600 |
 | `residential` | 1 | 30 | 500 | 500 |
-| `living_street` | 1 | 20 | 300 | 300 |
-| `service` | 1 | 20 | 400 | 400 |
+| `living_street` | 1 | 30 | 300 | 300 |
+| `service` | 1 | 30 | 400 | 400 |
 
-### Source and provenance
+### Source of each number
 
-* **Source**: **urban macro-model default values** mapped to the OpenStreetMap `highway` hierarchy (`PADRAO_POR_CLASSE` and `CAPACIDADE_POR_FAIXA_CLASSE` in [`traffic/params.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/params.py)), consistent with typical transport-planning ranges (HCM 6th Edition and Ortúzar & Willumsen: ~1,800–2,000 veh/h/lane on uninterrupted expressways, ~800–900 veh/h/lane on signalized urban arterials, and 300–700 veh/h/lane on collectors and local streets).
-* **Approximate nature (Rule D7)**: these values are **not** an official national standard (DNIT/CET); they always carry **`padrao`** provenance and should be overridden by local counts, actual lane counts, or measured capacities whenever available. See the full resolution cascade in [HCM Parameters and the Provenance Rule](parametros-hcm.en.md).
+| Number | Source | Status |
+|---|---|---|
+| `vel_livre` of the urban classes | **CTB** (Brazilian Traffic Code, Law 9,503/1997), **art. 61, §1, I**: expressway 80 km/h, arterial 60 km/h, collector 40 km/h, local 30 km/h. Mapping OSM classes to those categories is the plugin's: `motorway` and `trunk` → expressway; `primary` and `secondary` → arterial; `tertiary` and `unclassified` → collector; `residential`, `living_street` and `service` → local | National source |
+| Lanes per direction (`lanes`) | Plugin default, for when OSM carries no `lanes` | No published source |
+| Capacity per lane (`cap_faixa`) | **Macro-model default adopted by the plugin**; order of magnitude checked against osm2gmns's `default_capacity_dict` (of North American origin) and typical planning ranges (HCM 6th Edition; Ortúzar & Willumsen) | **No published national source — explicit pending item** |
+
+### Provenance and user override
+
+* **Approximate nature (Rule D7)**: the capacity-per-lane and lane values are **not** an official Brazilian standard (DNIT/CET); they carry **`padrao`** provenance and should be overridden by local counts, actual lane counts or measured capacities whenever available. See the full resolution cascade in [HCM Parameters and the Provenance Rule](parametros-hcm.en.md).
+* **User class table (CSV)**: the panel's *Class table (CSV)* field accepts a file with the columns `classe,lanes,vel_livre,cap_faixa`, comma- or semicolon-separated; empty cells keep the class default, and an unknown class or invalid value stops the read with the line number. A value coming from the CSV has **`usuario`** provenance; a value present on the feature (for example OSM's `maxspeed`) still prevails as `oficial`.
+* **`_link` classes**: use the base class row.

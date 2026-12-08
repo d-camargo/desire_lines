@@ -76,6 +76,21 @@ def is_available():
     return False
 
 
+def osm_disponivel():
+    """Verifica se os módulos OSM do GisBR estão disponíveis no ambiente.
+
+    Checa `gisbr.core.connectors.osm` (consulta/cache Overpass) e
+    `gisbr.core.osm_topologia` (construção de arcos topológicos e sentido),
+    usados por `malha_osm.baixar_malha_osm`.
+    """
+    try:
+        import gisbr.core.connectors.osm  # noqa: F401
+        import gisbr.core.osm_topologia  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def fetch_road_network(bbox=None, crs=None, uf=None):
     """Obtém a malha rodoviária oficial via GisBR (D1 do plano 0.8.0).
 
@@ -104,7 +119,9 @@ def fontes_rodoviarias(uf):
     2. Fontes com rede.tipo == 'rodoviaria', uf em ufs e
        protocolo em ('wfs', 'arcgis', 'zip_remoto'), na ordem do catálogo.
 
-    Ficam de fora: fontes sem rede (ex.: IBGE BC250), OSM e protocolos não suportados.
+    Ficam de fora: fontes sem rede (ex.: IBGE BC250), protocolos não suportados
+    e a malha urbana OSM (que segue fluxo próprio em `malha_osm.baixar_malha_osm`,
+    verificado por `osm_disponivel()`).
     Devolve [] se o GisBR não estiver disponível / não puder ser importado.
 
     Args:

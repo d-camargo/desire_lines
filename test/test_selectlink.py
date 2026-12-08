@@ -4,11 +4,11 @@
 import ast
 import unittest
 
-from desire_lines.traffic import selectlink
+from desire_lines.traffic import network, selectlink
 from desire_lines.traffic.assignment import assign
 from desire_lines.traffic.graph import build_graph
 from desire_lines.traffic.multiclass import Classe, assign_multiclasse
-from desire_lines.traffic.network import Arc
+from desire_lines.traffic.network import Arc, CONNECTOR_LINK_ID
 
 
 def _rede_duas_rotas():
@@ -331,6 +331,126 @@ class TestSelectLinkMulticlasse(unittest.TestCase):
             for c in classes
         )
         self.assertAlmostEqual(soma_ucp, fluxos_ucp[0], delta=1e-6)
+
+
+def _rede_duas_subzonas():
+    """Rede da decisão 6: zona O com 2 sub-zonas de conector em rotas distintas até D.
+
+    A demanda de O se divide meio a meio entre as sub-zonas
+    (network.expandir_od_conectores); cada rota tem um arco exclusivo
+    (0 para subO0, 2 para subO1) e ambas compartilham o arco 4 de chegada.
+
+    Índices dos arcos:
+      0: subO0→A (t0=10)   1: A→D (t0=12)   — rota da sub-zona 0
+      2: subO1→B (t0=15)   3: B→D (t0=14)   — rota da sub-zona 1
+      4: D→subD (t0=0,6, conector de chegada, comum às duas)
+    """
+    subO0 = (CONNECTOR_LINK_ID, 'O', 0)
+    subO1 = (CONNECTOR_LINK_ID, 'O', 1)
+    subD = (CONNECTOR_LINK_ID, 'D', 0)
+    nA = (5.0, 5.0)
+    nB = (5.0, -5.0)
+    nD = (10.0, 0.0)
+
+    def arco(i, u, v, t0, cap, scope="rodoviario"):
+        return Arc("a%d" % i, "L%d" % i, u, v, 1000.0, t0, cap, scope, {}, {}, [u, v])
+
+    arcs = [
+        arco(0, subO0, nA, 10.0, 1000.0),
+        arco(1, nA, nD, 12.0, 1200.0),
+        arco(2, subO1, nB, 15.0, 1500.0),
+        arco(3, nB, nD, 14.0, 1100.0),
+        arco(4, nD, subD, 0.6, 999999.0, CONNECTOR_LINK_ID),
+    ]
+    conectores = {'O': [subO0, subO1], 'D': [subD]}
+    return build_graph(arcs), arcs, conectores
+
+
+class TestSelectLinkConectoresPorZona(unittest.TestCase):
+    """Select-link com demanda expandida nas sub-zonas de conector (decisão 6)."""
+
+    def _preparar(self):
+        """Expande (O, D, 3000) nas sub-zonas, roda AoN e devolve o registro."""
+        graph, arcs, conectores = _rede_duas_subzonas()
+        od = network.expandir_od_conectores(
+            [('O', 'D', 3000.0)], conectores)
+        registro = {}
+        fluxos, _hist, _st = assign(
+            graph, od_pairs=od, method='aon', registro=registro,
+        )
+        return graph, arcs, conectores, od, fluxos, registro
+
+    def test_k2_demanda_divide_meio_a_meio_e_total_conserva(self):
+        """k=2: 3000 vira dois sub-pares de 1500 e o arco comum leva os 3000."""
+        graph, _arcs, conectores, od, fluxos, _reg = self._preparar()
+        subO0, subO1, subD = conectores['O'][0], conectores['O'][1], conectores['D'][0]
+
+        self.assertEqual(
+            od,
+            [(subO0, subD, 1500.0), (subO1, subD, 1500.0)],
+        )
+        # cada rota exclusiva leva metade; o total (arco comum) se conserva
+        self.assertAlmostEqual(fluxos[0], 1500.0, delta=1e-9)
+        self.assertAlmostEqual(fluxos[1], 1500.0, delta=1e-9)
+        self.assertAlmostEqual(fluxos[2], 1500.0, delta=1e-9)
+        self.assertAlmostEqual(fluxos[3], 1500.0, delta=1e-9)
+        self.assertAlmostEqual(fluxos[4], 3000.0, delta=1e-9)
+
+    def test_k2_submatriz_reagregada_por_zona_soma(self):
+        """k=2: submatriz volta por par de zonas (soma dos sub-pares que usam o arco)."""
+        graph, _arcs, conectores, od, _fluxos, registro = self._preparar()
+        subO0, _subO1, subD = conectores['O'][0], conectores['O'][1], conectores['D'][0]
+
+        # Arco exclusivo da sub-zona 0: só o sub-par dela passa — reagregado, 1500
+        fluxos_sl, submatriz, stats = selectlink.analisar(
+            graph, registro, [0], od_pairs=od, conectores_por_zona=conectores,
+        )
+        self.assertEqual(submatriz, [('O', 'D', 1500.0)])
+        self.assertAlmostEqual(fluxos_sl[0], 1500.0, delta=1e-6)
+        self.assertEqual(stats['pares'], 1)
+        self.assertAlmostEqual(stats['demanda_total_sel'], 1500.0, delta=1e-6)
+
+        # Sem o mapa, o comportamento atual: rótulos de sub-zona
+        _f_sm, sub_sm, _st_sm = selectlink.analisar(
+            graph, registro, [0], od_pairs=od,
+        )
+        self.assertEqual(sub_sm, [(subO0, subD, 1500.0)])
+
+        # Arco comum às duas sub-zonas: a soma reagrega os dois sub-pares (3000)
+        fluxos_sl4, sub4, stats4 = selectlink.analisar(
+            graph, registro, [4], od_pairs=od, conectores_por_zona=conectores,
+        )
+        self.assertEqual(sub4, [('O', 'D', 3000.0)])
+        self.assertAlmostEqual(fluxos_sl4[4], 3000.0, delta=1e-6)
+        self.assertAlmostEqual(stats4['demanda_total_sel'], 3000.0, delta=1e-6)
+
+        # Arco exclusivo da sub-zona 1: também 1500 reagregado por zona
+        fluxos_sl2, sub2, _st2 = selectlink.analisar(
+            graph, registro, [2], od_pairs=od, conectores_por_zona=conectores,
+        )
+        self.assertEqual(sub2, [('O', 'D', 1500.0)])
+        self.assertAlmostEqual(fluxos_sl2[2], 1500.0, delta=1e-6)
+
+    def test_k2_multiclasse_submatriz_por_classe_reagregada(self):
+        """k=2 multiclasse: submatriz total e por classe voltam reagregadas por zona."""
+        graph, arcs, conectores, od, _fluxos, _reg = self._preparar()
+        classes = [
+            Classe('carros', od, 1.0, False),
+            Classe('pesados', od, 2.0, True),
+        ]
+        registro = {}
+        assign_multiclasse(
+            graph, arcs=arcs, classes=classes, method='aon', registro=registro,
+        )
+
+        fluxos_sl, submatriz, stats = selectlink.analisar(
+            graph, registro, [0], classes=classes, conectores_por_zona=conectores,
+        )
+        # submatriz total em UCP (1500 * 1 + 1500 * 2 = 4500); por classe, em veículos
+        self.assertEqual(submatriz, [('O', 'D', 4500.0)])
+        self.assertEqual(stats['submatriz_classe']['carros'], [('O', 'D', 1500.0)])
+        self.assertEqual(stats['submatriz_classe']['pesados'], [('O', 'D', 1500.0)])
+        self.assertAlmostEqual(fluxos_sl[0], 4500.0, delta=1e-6)
 
 
 class TestSelectLinkValidacoes(unittest.TestCase):
