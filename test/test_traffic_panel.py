@@ -4792,7 +4792,8 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
 
     # --- Contração de nós de grau 2 na alocação (D8, passo 12) -----------
 
-    def _run_assignment_contracao(self, contrair, method_index, multiclass=False):
+    def _run_assignment_contracao(self, contrair, method_index, multiclass=False,
+                                  exportar_gmns=False):
         """Roda run_assignment numa rede em laço com cadeias de grau 2.
 
         Duas rotas entre as zonas 1 e 2: A (4 trechos retos, 400 m) e B (por
@@ -4856,6 +4857,8 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         d.taMethod.setCurrentIndex(method_index)
         d.taMaxIter.setValue(30)
         d.taContractCheck.setChecked(contrair)
+        d.taExportGmnsCheck.setChecked(exportar_gmns)
+        self._ultimo_tmpdir = tmpdir
         if multiclass:
             d.taClassPnt.click()
 
@@ -4946,6 +4949,248 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(res_on['arcos_antes'], res_on['arcos_depois'])
         self._assert_saidas_iguais(
             self._saida_por_arco(lay_off), self._saida_por_arco(lay_on))
+
+    # --- GMNS: importar e exportar pelo painel (D9, passo 15) --------------
+
+    GMNS_FIXTURE = os.path.join(
+        os.path.dirname(__file__), 'data', 'gmns_osm2gmns')
+
+    def _mock_write_publicando(self):
+        """Mocka ``_write_layer_to_gpkg``: registra a camada no projeto e a devolve."""
+        from qgis.core import QgsProject
+        project = QgsProject.instance()
+        published = {}
+
+        def _write(layer, table):
+            project.addMapLayer(layer)
+            published[table] = layer
+            return layer
+
+        self.dialog._write_layer_to_gpkg = MagicMock(side_effect=_write)
+        self.addCleanup(lambda: project.removeMapLayers(
+            [lyr.id() for lyr in published.values()]))
+        return published
+
+    @staticmethod
+    def _escreve_gmns_sintetico(pasta):
+        """T com 4 nós em graus; link 5 só para bicicleta; 3 regras de movimento."""
+        import csv as _csv
+        nos = [(1, -43.950, -19.920), (2, -43.940, -19.920),
+               (3, -43.940, -19.910), (4, -43.930, -19.920)]
+        with open(os.path.join(pasta, 'node.csv'), 'w', newline='') as fh:
+            w = _csv.writer(fh)
+            w.writerow(['node_id', 'x_coord', 'y_coord'])
+            w.writerows(nos)
+        links = [  # id, de, para, directed, free_speed, lanes, capacity, allowed_uses
+            (1, 1, 2, 1, 50, 2, 900, 'auto'), (2, 2, 3, 1, 40, 1, 800, 'auto'),
+            (3, 2, 4, 1, 60, 2, 900, 'auto'), (4, 2, 1, 1, 50, 2, 900, 'auto'),
+            (5, 3, 4, 1, 20, 1, 500, 'bike'),
+        ]
+        with open(os.path.join(pasta, 'link.csv'), 'w', newline='') as fh:
+            w = _csv.writer(fh)
+            w.writerow(['link_id', 'from_node_id', 'to_node_id', 'directed',
+                        'free_speed', 'lanes', 'capacity', 'allowed_uses'])
+            w.writerows(links)
+        with open(os.path.join(pasta, 'movement.csv'), 'w', newline='') as fh:
+            w = _csv.writer(fh)
+            w.writerow(['mvmt_id', 'node_id', 'ib_link_id', 'ob_link_id',
+                        'penalty', 'prohibited'])
+            w.writerow([1, 2, 1, 2, '', 1])       # proibição
+            w.writerow([2, 2, 1, 3, 15, 0])       # penalidade
+            w.writerow([3, 2, 1, 99, '', 1])      # link inexistente: descartada
+
+    def test_gmns_botoes_nos_grupos_certos(self):
+        d = self.dialog
+        self.assertTrue(d.taNetworkGroup.isAncestorOf(d.taImportGmns))
+        self.assertTrue(d.taAssignGroup.isAncestorOf(d.taExportGmnsCheck))
+        self.assertFalse(d.taExportGmnsCheck.isChecked())
+
+    def test_importar_gmns_fixture_osm2gmns_cria_e_seleciona_a_rede(self):
+        from desire_lines.traffic import gmns
+        d = self.dialog
+        published = self._mock_write_publicando()
+        d.taNetFromGisbr.setChecked(True)
+        d.import_gmns(self.GMNS_FIXTURE)
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual(list(published), ['malha_gmns_gmns_osm2gmns'])
+        layer = published['malha_gmns_gmns_osm2gmns']
+        _f, _r, rel = gmns.ler_gmns(self.GMNS_FIXTURE)
+        self.assertEqual(layer.featureCount(), rel['links_importados'])
+        self.assertGreater(layer.featureCount(), 100)
+        self.assertFalse(layer.crs().isGeographic())          # métrico (UTM 23S)
+        self.assertEqual(layer.crs().authid(), 'EPSG:32723')
+        self.assertEqual(layer.customProperty('desire_lines/origem'), 'gmns')
+        self.assertIs(d.taNetworkCombo.currentLayer(), layer)
+        self.assertTrue(d.taNetFromLayer.isChecked())
+        self.assertEqual(d.taIdField.currentField(), 'link_id')
+        self.assertIsNone(d.taTurnsCombo.currentLayer())      # sem movement.csv
+        ext = layer.extent()                                   # metros, não graus
+        self.assertGreater(ext.xMinimum(), 1000.0)
+        msg = d.last_message[1]
+        self.assertIn('{} node(s)'.format(rel['nos_lidos']), msg)
+        self.assertIn('{} link(s)'.format(rel['links_importados']), msg)
+        self.assertIn('0 by allowed_uses', msg)
+        self.assertIn('EPSG:4326 to EPSG:32723', msg)
+
+    def test_importar_gmns_grava_no_gpkg_de_verdade(self):
+        """Sem mock da escrita: a tabela vai ao GPKG de saída e é recarregada pelo iface."""
+        from qgis.core import QgsProject, QgsVectorLayer
+        d = self.dialog
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'saida.gpkg'))
+        carregadas = []
+
+        def _add(uri, nome, provedor):
+            lyr = QgsVectorLayer(uri, nome, provedor)
+            QgsProject.instance().addMapLayer(lyr)
+            carregadas.append(lyr)
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add
+        self.addCleanup(lambda: QgsProject.instance().removeMapLayers(
+            [lyr.id() for lyr in carregadas]))
+        pasta = os.path.join(tmpdir, 'Rede T')
+        os.makedirs(pasta)
+        self._escreve_gmns_sintetico(pasta)
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.import_gmns(pasta)
+        self.assertIn(d.last_message[0], ('success', 'warning'), d.last_message)
+        self.assertTrue(os.path.isfile(os.path.join(tmpdir, 'saida.gpkg')))
+        self.assertEqual(sorted(lyr.name() for lyr in carregadas),
+                         ['malha_gmns_rede_t', 'regras_gmns_rede_t'])
+        self.assertEqual(d.taNetworkCombo.currentLayer().name(), 'malha_gmns_rede_t')
+        self.assertEqual(d.taTurnsCombo.currentLayer().name(), 'regras_gmns_rede_t')
+        self.assertEqual(d.taNetworkCombo.currentLayer().featureCount(), 4)
+
+    def test_importar_gmns_sintetico_cria_e_seleciona_a_camada_de_regras(self):
+        d = self.dialog
+        published = self._mock_write_publicando()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        self._escreve_gmns_sintetico(tmpdir)
+        d.import_gmns(tmpdir)
+        self.assertEqual(d.last_message[0], 'warning', d.last_message)  # há descartes
+        nome_rede = [t for t in published if t.startswith('malha_gmns')][0]
+        nome_regras = [t for t in published if t.startswith('regras_gmns')][0]
+        rede, regras = published[nome_rede], published[nome_regras]
+        self.assertEqual(rede.featureCount(), 4)               # link 5 (bike) fora
+        self.assertIs(d.taNetworkCombo.currentLayer(), rede)
+        self.assertIs(d.taTurnsCombo.currentLayer(), regras)
+        self.assertFalse(regras.isSpatial())
+        self.assertEqual([f.name() for f in regras.fields()],
+                         ['de_link', 'para_link', 'proibido', 'penalidade_s'])
+        # o leitor do próprio painel aceita a tabela
+        lidas, avisos = d._read_turn_rules(regras)
+        self.assertEqual(avisos, [])
+        por_par = {(r['de_link'], r['para_link']): r for r in lidas}
+        self.assertEqual(set(por_par), {(1, 2), (1, 3)})
+        self.assertEqual(por_par[(1, 2)]['proibido'], 1)
+        self.assertNotIn('penalidade_s', por_par[(1, 2)])
+        self.assertEqual(por_par[(1, 3)]['proibido'], 0)
+        self.assertAlmostEqual(por_par[(1, 3)]['penalidade_s'], 15.0)
+        msg = d.last_message[1]
+        self.assertIn('1 by allowed_uses', msg)
+        self.assertIn('turn rules: 3 read, 1 discarded', msg)
+        self.assertIn(nome_regras, msg)
+
+    def test_importar_gmns_proveniencia_usuario_e_regras_valem_na_rede(self):
+        """A rede importada sai com proveniência `usuario` e as regras viram movimentos."""
+        from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform
+        from qgis.core import QgsPointXY, QgsProject
+        d = self.dialog
+        published = self._mock_write_publicando()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        self._escreve_gmns_sintetico(tmpdir)
+        d.import_gmns(tmpdir)
+        rede = d.taNetworkCombo.currentLayer()
+        xf = QgsCoordinateTransform(
+            QgsCoordinateReferenceSystem('EPSG:4326'), rede.crs(), QgsProject.instance())
+        cents = [(p.x(), p.y()) for p in (
+            xf.transform(QgsPointXY(-43.949, -19.920)),
+            xf.transform(QgsPointXY(-43.931, -19.920)))]
+        g, arcs, zone_node, _unc = d.build_traffic_network(
+            road_layer=rede, centroids=cents, zone_keys=[1, 2],
+            id_field=d.taIdField.currentField(), max_dist_m=500.0,
+            centroids_crs=rede.crs())
+        self.assertIsNotNone(g)
+        reais = [a for a in arcs if a.scope not in network.VIRTUAL_SCOPES]
+        self.assertTrue(reais)
+        for a in reais:
+            self.assertEqual(a.sources['mao_unica'], 'usuario')
+            self.assertEqual(a.sources['vel_livre'], 'usuario')
+            self.assertEqual(a.sources['lanes'], 'usuario')
+            self.assertEqual(a.sources['capacidade'], 'usuario')
+        # a mesma camada fora do GMNS (sem a propriedade) não ganha `usuario` à força
+        rede.setCustomProperty('desire_lines/origem', None)
+        _g, arcs2, _z, _u = d.build_traffic_network(
+            road_layer=rede, centroids=cents, zone_keys=[1, 2],
+            id_field=d.taIdField.currentField(), max_dist_m=500.0,
+            centroids_crs=rede.crs())
+        self.assertTrue(any(
+            a.sources.get('vel_livre') == 'oficial'
+            for a in arcs2 if a.scope not in network.VIRTUAL_SCOPES))
+
+    def test_importar_gmns_erros_sao_criticos_e_nao_publicam(self):
+        d = self.dialog
+        published = self._mock_write_publicando()
+        vazio = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, vazio, True)
+        d.import_gmns(vazio)
+        self.assertEqual(d.last_message[0], 'critical')
+        # coordenadas já métricas: não são graus
+        metrico = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, metrico, True)
+        with open(os.path.join(metrico, 'node.csv'), 'w') as fh:
+            fh.write('node_id,x_coord,y_coord\n1,700000,4830000\n2,700100,4830000\n')
+        with open(os.path.join(metrico, 'link.csv'), 'w') as fh:
+            fh.write('link_id,from_node_id,to_node_id\n1,1,2\n')
+        d.import_gmns(metrico)
+        self.assertEqual(d.last_message[0], 'critical')
+        self.assertIn('WGS84', d.last_message[1])
+        self.assertEqual(published, {})
+
+    def test_exportar_gmns_depois_da_alocacao_confere_com_a_camada_de_saida(self):
+        import csv as _csv
+        for idx, metodo in ((0, 'aon'), (4, 'bfw')):
+            volumes = {}
+            for contrair in (False, True):
+                with self.subTest(metodo=metodo, contrair=contrair):
+                    layer, res, msg = self._run_assignment_contracao(
+                        contrair, idx, exportar_gmns=True)
+                    pasta = os.path.join(
+                        self._ultimo_tmpdir, 'out_gmns_alocacao_{}'.format(metodo))
+                    self.assertTrue(os.path.isfile(os.path.join(pasta, 'node.csv')))
+                    self.assertIn(pasta, msg)
+                    if contrair:
+                        self.assertLess(res['arcos_depois'], res['arcos_antes'])
+                    with open(os.path.join(pasta, 'link.csv'), newline='') as fh:
+                        linhas = list(_csv.DictReader(fh))
+                    feicoes = list(layer.getFeatures())
+                    self.assertEqual(len(linhas), len(feicoes))
+                    self.assertGreater(len(linhas), 0)
+                    for lin, feat in zip(linhas, feicoes):
+                        self.assertAlmostEqual(
+                            float(lin['volume']), feat['volume'], delta=1e-9)
+                        self.assertAlmostEqual(
+                            float(lin['vc']), feat['vc'], delta=1e-9)
+                        self.assertEqual(lin['escopo'], feat['escopo'])
+                    self.assertGreater(sum(float(lin['volume']) for lin in linhas), 0.0)
+                    # coordenadas de volta em graus
+                    primeiro = lin['geometry'].split('(')[1].split(',')[0].split()
+                    self.assertTrue(-180.0 <= float(primeiro[0]) <= 180.0)
+                    self.assertTrue(-90.0 <= float(primeiro[1]) <= 90.0)
+                    volumes[contrair] = [float(lin['volume']) for lin in linhas]
+            for a, b in zip(volumes[False], volumes[True]):
+                self.assertAlmostEqual(a, b, delta=1e-6 * max(1.0, abs(a)))
+
+    def test_exportar_gmns_desligado_nao_grava_pasta(self):
+        self._run_assignment_contracao(True, 0, exportar_gmns=False)
+        self.assertFalse(any(
+            n.startswith('out_gmns_') for n in os.listdir(self._ultimo_tmpdir)))
 
     def test_skim_layer_reread_by_read_od_pairs_preserves_values_and_counts_unreachable(self):
         """(c) Releitura da camada _skim por read_od_pairs devolve alcançáveis e conta inalcançáveis em unmatched (D4)."""
@@ -5790,7 +6035,8 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         (3, 2): 580.0, (1, 3): 40.0, (3, 1): 50.0,
     }
 
-    def _gravity_setup(self, demand=None, with_fields=False, prod_attr=None):
+    def _gravity_setup(self, demand=None, with_fields=False, prod_attr=None,
+                       road_lines=None, cent_pos=None):
         """Rede, 3 centroides e matriz OD completa; mocka a gravação no GPKG.
 
         Devolve a lista ``published`` de ``(tabela, camada)`` gravadas.
@@ -5799,7 +6045,7 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer,
         )
 
-        road_layer = self._line_layer('EPSG:32614', [
+        road_layer = self._line_layer('EPSG:32614', road_lines or [
             [(700000.0, 4830000.0), (700100.0, 4830000.0)],
             [(700100.0, 4830000.0), (700100.0, 4830100.0)],
         ])
@@ -5808,9 +6054,9 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
             'Point?crs=EPSG:32614&field=zone_id:int' + extra, 'centroids', 'memory')
         prod_attr = prod_attr or {}
         c_feats = []
-        for zid, (x, y) in [(1, (700000.0, 4830005.0)),
-                            (2, (700100.0, 4830050.0)),
-                            (3, (700100.0, 4830095.0))]:
+        for zid, (x, y) in (cent_pos or [(1, (700000.0, 4830005.0)),
+                                         (2, (700100.0, 4830050.0)),
+                                         (3, (700100.0, 4830095.0))]):
             feat = QgsFeature(cent_layer.fields())
             feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
             feat.setAttribute('zone_id', zid)
@@ -5992,6 +6238,52 @@ class TrafficAssignmentPanelTest(unittest.TestCase):
         self.assertEqual(d.last_message[0], 'success', d.last_message)
         self.assertIn('feedback: converged in 2 iteration(s)', d.last_message[1])
         self.assertEqual(len(published), 1)
+
+    def _gravity_com_cadeias(self, contrair, feedback, method_index):
+        """Gravidade na rede em laço com cadeias de grau 2; devolve ``{(o, d): demanda}``."""
+        y0, y1, x0 = 4830000.0, 4830100.0, 700000.0
+        lines = [[(x0 + 100.0 * i, y0), (x0 + 100.0 * (i + 1), y0)] for i in range(4)]
+        lines += [
+            [(x0, y0), (x0, y1)], [(x0, y1), (x0 + 200.0, y1)],
+            [(x0 + 200.0, y1), (x0 + 400.0, y1)], [(x0 + 400.0, y1), (x0 + 400.0, y0)],
+        ]
+        published = self._gravity_setup(
+            road_lines=lines,
+            cent_pos=[(1, (x0, y0 - 5.0)), (2, (x0 + 400.0, y0 - 5.0)),
+                      (3, (x0 + 200.0, y1 + 5.0))])
+        d = self.dialog
+        d.taMethod.setCurrentIndex(method_index)
+        d.taContractCheck.setChecked(contrair)
+        d.taGravityFeedback.setChecked(feedback)
+        mapas = []
+        original = d._contrair_para_alocacao
+
+        def _espia(*args, **kwargs):
+            resultado = original(*args, **kwargs)
+            mapas.append(resultado[2])
+            return resultado
+
+        d._contrair_para_alocacao = _espia
+        self._run_gravity()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual([t for t, _l in published], ['matriz_od_gravidade'])
+        # A contração de fato aconteceu (ou não) conforme a caixa.
+        self.assertEqual(len(mapas), 1)
+        self.assertEqual(mapas[0] is not None, contrair)
+        return self._layer_matrix(published[0][1])
+
+    def test_gravity_contracao_ligada_e_desligada_da_mesma_matriz(self):
+        """Passo 12: a contração não muda ``matriz_od_gravidade`` (com e sem realimentação, AoN e BFW)."""
+        for method_index in (0, 4):
+            for feedback in (False, True):
+                with self.subTest(metodo=method_index, feedback=feedback):
+                    off = self._gravity_com_cadeias(False, feedback, method_index)
+                    self.dialog.taContractCheck.setChecked(True)
+                    on = self._gravity_com_cadeias(True, feedback, method_index)
+                    self.assertEqual(set(on), set(off))
+                    self.assertEqual(len(on), 6)
+                    for par, valor in off.items():
+                        self.assertAlmostEqual(on[par], valor, delta=1e-6)
 
     def test_gravity_feedback_not_converged_is_warning(self):
         """Realimentação com 1 iteração máxima não converge: warning e matriz ainda gravada."""

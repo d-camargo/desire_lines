@@ -418,5 +418,40 @@ class TestFixtureOsm2gmns(unittest.TestCase):
         self.assertEqual(len(d1), len(d2))
 
 
+class TestPassoPainel(unittest.TestCase):
+    """Auxiliares usados pelo painel (passo 15)."""
+
+    def test_extensao_nos(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            with open(os.path.join(pasta, 'node.csv'), 'w') as fh:
+                fh.write('node_id,x_coord,y_coord\n1,-43.5,-19.9\n2,-43.1,-19.2\n3,,\n')
+            self.assertEqual(gmns.extensao_nos(pasta), (-43.5, -19.9, -43.1, -19.2))
+            with open(os.path.join(pasta, 'node.csv'), 'w') as fh:
+                fh.write('node_id,x_coord,y_coord\n')
+            self.assertIsNone(gmns.extensao_nos(pasta))
+        with tempfile.TemporaryDirectory() as pasta:
+            with self.assertRaises(FileNotFoundError):
+                gmns.extensao_nos(pasta)
+
+    def test_arcos_de_link_dividido_tem_id_proprio_no_link_csv(self):
+        feats = [{'id': 7, 'geometry': [(0.0, 0.0), (100.0, 0.0), (200.0, 0.0)],
+                  'attributes': {'mao_unica': True}}]
+        arcs = network_split_um_link(feats)
+        with tempfile.TemporaryDirectory() as pasta:
+            gmns.escrever_gmns(pasta, arcs)
+            with open(os.path.join(pasta, 'link.csv'), newline='') as fh:
+                ids = [lin['link_id'] for lin in csv.DictReader(fh)]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertGreater(len(ids), 1)
+        self.assertTrue(all(i.startswith('7_p') for i in ids), ids)
+
+
+def network_split_um_link(feats):
+    """Rede de um link dividido por uma âncora no meio (pedaços ``(link, sentido, k)``)."""
+    arcs = build_network(feats)
+    net, _conectores, _zn, _rel = anchor_centroids(arcs, [(100.0, 1.0)], 50.0)
+    return net
+
+
 if __name__ == '__main__':
     unittest.main()

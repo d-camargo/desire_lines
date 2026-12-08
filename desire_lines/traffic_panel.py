@@ -15,6 +15,7 @@ from qgis.core import (
     QgsFeature,
     QgsField,
     QgsFieldProxyModel,
+    QgsGeometry,
     QgsMapLayerProxyModel,
     QgsMessageLog,
     QgsPointXY,
@@ -48,6 +49,7 @@ try:
         odme,
         multiclass,
         contracao,
+        gmns,
         skims,
         selectlink,
         demand,
@@ -71,6 +73,7 @@ except ImportError:
         odme,
         multiclass,
         contracao,
+        gmns,
         skims,
         selectlink,
         demand,
@@ -105,6 +108,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self._build_gravity_ui()
         self._build_skim_ui()
         self._build_contraction_ui()
+        self._build_gmns_ui()
         self._build_select_link_ui()
         self._build_odme_counts_ui()
         # QGIS 4/Qt6 can emit layerChanged before currentLayer() reflects the
@@ -129,6 +133,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taRunOdme.clicked.connect(self.run_odme)
         self.taScenRunButton.clicked.connect(self.run_scenario_comparison)
         self.taDownloadNetwork.clicked.connect(self.run_download)
+        self.taImportGmns.clicked.connect(lambda _checked=False: self.import_gmns())
         for radio in (self.taNetFromLayer, self.taNetFromGisbr):
             radio.toggled.connect(self._update_traffic_tab_state)
         self.taMalhaTipo.currentIndexChanged.connect(self._update_traffic_tab_state)
@@ -782,6 +787,26 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             'in the gravity model; SUE, ODME, calibration, select link and '
             'skims use the original network.'))
         self.taAssignGrid.addWidget(self.taContractCheck, 19, 0, 1, 4)
+
+    def _build_gmns_ui(self):
+        """Create the GMNS import button (Network) and export option (Assignment), decision 9."""
+        self.taImportGmns = QtWidgets.QPushButton(self.tr('Import GMNS…'))
+        self.taImportGmns.setObjectName('taImportGmns')
+        self.taImportGmns.setToolTip(self.tr(
+            'Reads node.csv and link.csv (and movement.csv, if any) of a GMNS '
+            'folder, writes the network to the output GeoPackage and selects it '
+            'as the highway layer. Coordinates must be WGS84 degrees; they are '
+            'reprojected to the metric CRS of the study area.'))
+        self.taNetworkGrid.addWidget(self.taImportGmns, 10, 0, 1, 2)
+
+        self.taExportGmnsCheck = QtWidgets.QCheckBox(self.tr('Export GMNS'))
+        self.taExportGmnsCheck.setObjectName('taExportGmnsCheck')
+        self.taExportGmnsCheck.setChecked(False)
+        self.taExportGmnsCheck.setToolTip(self.tr(
+            'After the assignment, writes the network and the result as GMNS '
+            '(node.csv, link.csv with volume and vc) in the folder '
+            '<GeoPackage name>_gmns_<table>, next to the output GeoPackage.'))
+        self.taAssignGrid.addWidget(self.taExportGmnsCheck, 20, 0, 1, 4)
 
     def _build_select_link_ui(self):
         """Create the Select link analysis button in the Assignment tab (D4)."""
@@ -2132,6 +2157,12 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         # D1: CRS of the mesh the arcs actually came from — with the GisBR path
         # the caller cannot know it in advance — and the metric CRS everything
         # is computed (and the output labelled) in.
+        # Decision 9: a layer made by "Import GMNS…" carries the custom property
+        # `desire_lines/origem = gmns`; its parameters are the user's (D7). Read
+        # it here, before any reprojection/clip replaces the layer.
+        origem_gmns = (
+            callable(getattr(road_layer, 'customProperty', None))
+            and road_layer.customProperty(self.GMNS_ORIGEM_PROP) == 'gmns')
         crs_getter = getattr(road_layer, 'crs', None)
         src_crs = crs_getter() if callable(crs_getter) else None
         work_crs = src_crs
@@ -2259,6 +2290,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             complementos=complementos, defaults=defaults,
             capacidade_em_ucp=capacidade_em_ucp,
             tabela_classes=tabela_classes) if features else []
+        if origem_gmns and arcs:
+            gmns.marcar_proveniencia_usuario(
+                arcs, {'campos_usuario': self._gmns_campos_usuario(features, id_field)})
 
         if not arcs:
             self._push_message(
@@ -2563,6 +2597,244 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 '{} urban arc(s): HCM highway capacity does not apply to urban '
                 'crossings — read those with care').format(urban)
         return note
+
+    # --- GMNS (decision 9, #18) -------------------------------------------
+
+    # Custom property that marks a layer made by "Import GMNS…": its
+    # parameters come from the user's file, so provenance is 'usuario' (D7).
+    GMNS_ORIGEM_PROP = 'desire_lines/origem'
+    _GMNS_CAMPOS_PARAM = (
+        'mao_unica', 'classe_funcional', 'vel_livre', 'lanes', 'capacidade',
+        'tempo_livre')
+
+    def _gmns_campos_usuario(self, features, id_field):
+        """``{link_id: [parameters present in the feature]}`` for ``marcar_proveniencia_usuario``.
+
+        The key is the same ``link_id`` ``network.build_network`` uses: the
+        ``id_field`` value, or the feature id when there is none.
+        """
+        mapa = {}
+        for feat in features:
+            if not (hasattr(feat, 'attribute') and hasattr(feat, 'fields')):
+                continue
+            names = {f.name() for f in feat.fields()}
+            if id_field:
+                if id_field not in names:
+                    continue
+                link_id = self._clean_feature_attr(feat[id_field])
+            else:
+                link_id = feat.id()
+            if link_id is None:
+                continue
+            campos = []
+            for nome in self._GMNS_CAMPOS_PARAM:
+                if nome in names and self._clean_feature_attr(feat[nome]) is not None:
+                    campos.append(nome)
+            mapa[link_id] = campos
+        return mapa
+
+    def import_gmns(self, pasta=None):
+        """"Import GMNS…": folder → network layer (and turn-rule table) in the output GPKG.
+
+        ``node.csv``/``link.csv`` are read by ``gmns.ler_gmns`` with a
+        WGS84 → metric CRS transform at the panel's edge (the UTM zone of the
+        nodes, or SIRGAS 2000 / Brazil Albers, as ``aon.pick_metric_crs`` does
+        for the OSM mesh). The links become the layer ``malha_gmns_<folder>``,
+        marked ``desire_lines/origem = gmns`` so ``build_traffic_network`` sets
+        the provenance to ``usuario``, and are selected as the highway layer
+        (link id field ``link_id``). ``movement.csv`` rules become the table
+        ``regras_gmns_<folder>`` (``de_link``, ``para_link``, ``proibido``,
+        ``penalidade_s`` — what ``_read_turn_rules`` reads) and are selected in
+        the turns field.
+
+        Args:
+            pasta (str | None): GMNS folder; None asks for it.
+        """
+        if pasta is None:
+            pasta = QFileDialog.getExistingDirectory(
+                self, self.tr('GMNS folder (node.csv, link.csv)'))
+            if not pasta:
+                return
+        try:
+            ext = gmns.extensao_nos(pasta)
+        except (FileNotFoundError, OSError) as err:
+            self._push_message(
+                self.tr('Could not read the GMNS folder: {}').format(err),
+                level='critical')
+            return
+        if ext is None:
+            self._push_message(
+                self.tr('The GMNS folder has no node with coordinates.'),
+                level='critical')
+            return
+        if not (-180.0 <= ext[0] and ext[2] <= 180.0
+                and -90.0 <= ext[1] and ext[3] <= 90.0):
+            self._push_message(
+                self.tr('The GMNS node coordinates are not WGS84 degrees '
+                        '(longitude/latitude); reproject node.csv and link.csv '
+                        'to EPSG:4326 and import again.'),
+                level='critical')
+            return
+        crs_geo = QgsCoordinateReferenceSystem('EPSG:4326')
+        crs_m, _motivo = aon.pick_metric_crs(crs_geo, ext)
+        if crs_m is None or not crs_m.isValid():
+            self._push_message(
+                self.tr('Could not determine a metric CRS for the GMNS network.'),
+                level='critical')
+            return
+        xform = QgsCoordinateTransform(
+            crs_geo, crs_m, QgsProject.instance().transformContext())
+
+        def transformar(x, y):
+            pt = xform.transform(QgsPointXY(x, y))
+            return pt.x(), pt.y()
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            try:
+                features, regras, rel = gmns.ler_gmns(pasta, transformar=transformar)
+            except (FileNotFoundError, ValueError, OSError) as err:
+                self._push_message(
+                    self.tr('Could not read the GMNS network: {}').format(err),
+                    level='critical')
+                return
+            if not features:
+                self._push_message(
+                    self.tr('No GMNS link was imported ({} read, {} discarded '
+                            'by allowed_uses, {} without nodes/geometry).').format(
+                                rel['links_lidos'], rel['descartados_allowed_uses'],
+                                rel['descartados_sem_geometria']),
+                    level='critical')
+                return
+
+            ids = [f['id'] for f in features]
+            int_ids = all(isinstance(i, int) and not isinstance(i, bool) for i in ids)
+            tipo_id = 'long' if int_ids else 'string'
+            sufixo = scenarios.slug(os.path.basename(os.path.normpath(pasta)))
+            tabela = 'malha_gmns_' + sufixo if sufixo else 'malha_gmns'
+            mem = QgsVectorLayer(
+                'LineString?crs={}&field=link_id:{}&field=name:string'
+                '&field=classe_funcional:string&field=lanes:integer'
+                '&field=vel_livre:double&field=capacidade:double'
+                '&field=tempo_livre:double&field=mao_unica:integer'
+                '&field=fonte:string'.format(crs_m.authid(), tipo_id),
+                tabela, 'memory')
+            feats = []
+            for item in features:
+                at = item['attributes']
+                feat = QgsFeature(mem.fields())
+                feat.setGeometry(QgsGeometry.fromPolylineXY(
+                    [QgsPointXY(x, y) for x, y in item['geometry']]))
+                feat.setAttributes([
+                    item['id'] if int_ids else str(item['id']),
+                    at.get('nome'), at.get('classe_funcional'), at.get('lanes'),
+                    at.get('vel_livre'), at.get('capacidade'),
+                    at.get('tempo_livre'), 1 if at.get('mao_unica') else 0,
+                    'gmns'])
+                feats.append(feat)
+            mem.dataProvider().addFeatures(feats)
+            mem.updateExtents()
+            out_layer = self._write_layer_to_gpkg(mem, tabela)
+            if out_layer is None:
+                self._push_message(
+                    self.tr('Could not load the imported network from {}')
+                    .format(self._output_path()), level='critical')
+                return
+            out_layer.setCustomProperty(self.GMNS_ORIGEM_PROP, 'gmns')
+            self.taNetFromLayer.setChecked(True)
+            self.taNetworkCombo.setLayer(out_layer)
+            self.taIdField.setField('link_id')
+
+            tabela_regras = None
+            if regras:
+                tabela_regras = 'regras_gmns_' + sufixo if sufixo else 'regras_gmns'
+                reg_mem = QgsVectorLayer(
+                    'None?field=de_link:{0}&field=para_link:{0}'
+                    '&field=proibido:integer&field=penalidade_s:double'
+                    .format(tipo_id), tabela_regras, 'memory')
+                reg_feats = []
+                for r in regras:
+                    feat = QgsFeature(reg_mem.fields())
+                    feat.setAttributes([
+                        r['de'] if int_ids else str(r['de']),
+                        r['para'] if int_ids else str(r['para']),
+                        1 if r.get('proibido') else 0,
+                        None if r.get('proibido') else r.get('penalidade_s')])
+                    reg_feats.append(feat)
+                reg_mem.dataProvider().addFeatures(reg_feats)
+                reg_layer = self._write_layer_to_gpkg(reg_mem, tabela_regras)
+                if reg_layer is not None:
+                    self.taTurnsCombo.setLayer(reg_layer)
+                else:
+                    tabela_regras = None
+        except Exception as err:
+            self._push_message(
+                self.tr('GMNS import failed: {}').format(err), level='critical')
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        for aviso in rel.get('avisos', []):
+            QgsMessageLog.logMessage(
+                str(aviso), 'Desire Lines', Qgis.MessageLevel.Warning)
+        descartes = (rel['descartados_allowed_uses'] + rel['descartados_sem_geometria']
+                     + rel['descartados_id_duplicado'] + rel['regras_descartadas'])
+        note = self.tr(
+            'GMNS imported: {nos} node(s), {links} link(s) into {table}; '
+            'discarded: {permit} by allowed_uses, {geom} without nodes/geometry, '
+            '{dup} with duplicate id; turn rules: {lidas} read, {desc} discarded'
+        ).format(
+            nos=rel['nos_lidos'], links=rel['links_importados'], table=tabela,
+            permit=rel['descartados_allowed_uses'],
+            geom=rel['descartados_sem_geometria'],
+            dup=rel['descartados_id_duplicado'],
+            lidas=rel['movimentos_lidos'], desc=rel['regras_descartadas'])
+        if tabela_regras:
+            note += self.tr(' ({} rule(s) into {})').format(
+                len(regras), tabela_regras)
+        note += '; ' + self.tr(
+            'CRS: coordinates reprojected from EPSG:4326 to {}').format(
+                crs_m.authid())
+        self._push_message(note, level='warning' if descartes else 'success')
+
+    def _export_gmns(self, arcs, base_table):
+        """Write the allocation network and result as GMNS next to the output GPKG.
+
+        Folder: ``<GeoPackage without extension>_gmns_<base_table>``. ``arcs``
+        are the original arcs of the allocation (flows already expanded when
+        the contraction was on); ``volume`` and ``vc`` are the ones of the
+        published layer, arc by arc. Coordinates go back to WGS84.
+
+        Returns:
+            tuple: ``(folder, counts)`` — counts as in ``gmns.escrever_gmns``.
+        """
+        pasta = '{}_gmns_{}'.format(
+            os.path.splitext(self._output_path())[0], base_table)
+        publicados = [
+            a for a in arcs
+            if getattr(a, 'scope', None) not in network.VIRTUAL_SCOPES]
+        fluxos, razoes = {}, {}
+        for arc, feat in zip(publicados, self._last_assignment_mem.getFeatures()):
+            if feat['arc_id'] != str(arc.arc_id):
+                raise RuntimeError(
+                    'GMNS export: the output layer is out of step with the arcs')
+            fluxos[arc.arc_id] = feat['volume']
+            razoes[arc.arc_id] = feat['vc']
+        inversa = None
+        crs = getattr(self, 'traffic_crs', None)
+        if (crs is not None and hasattr(crs, 'isValid') and crs.isValid()
+                and crs.authid() != 'EPSG:4326'):
+            xf = QgsCoordinateTransform(
+                crs, QgsCoordinateReferenceSystem('EPSG:4326'),
+                QgsProject.instance().transformContext())
+
+            def inversa(x, y):
+                pt = xf.transform(QgsPointXY(x, y))
+                return pt.x(), pt.y()
+
+        contagens = gmns.escrever_gmns(
+            pasta, arcs, fluxos=fluxos, vc=razoes, inversa=inversa)
+        return pasta, contagens
 
     def run_download(self):
         """Download the official or OSM network via GisBR in a QgsTask (D1, D2).
@@ -3042,6 +3314,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         atraso_inter = None
         skim_table = None
         skim_summary = None
+        gmns_pasta = None
+        gmns_cont = None
 
         # Multiclass (issue #4) and the input conversion — unit, N, K and D
         # (issue #7) — are validated before anything runs: nothing is
@@ -3151,6 +3425,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     arcs, flows, stats=stats, crs=self.traffic_crs,
                     layer_name=mov_table)
                 self._write_layer_to_gpkg(mov_mem, mov_table)
+            # GMNS export: network + result (volume, vc) of the published layer.
+            if self.taExportGmnsCheck.isChecked():
+                gmns_pasta, gmns_cont = self._export_gmns(arcs, base_table)
             # Skim matrix (<table>_skim): zone × zone times and distances
             # computed on the final equilibrium (or AoN free-flow) costs (D4).
             if self.taSkimCheck.isChecked():
@@ -3209,6 +3486,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         if mov_table is not None:
             notes.append(self.tr('movements: {} (intersection delay: {} veh·h)').format(
                 mov_table, scenario_layout._num(atraso_inter)))
+        if gmns_pasta is not None:
+            notes.append(self.tr('GMNS: {} ({} links)').format(
+                gmns_pasta, gmns_cont['links']))
         if skim_summary is not None:
             if skim_summary['inalcancaveis']:
                 notes.append(self.tr('skim: {} ({} pairs, {} unreachable)').format(

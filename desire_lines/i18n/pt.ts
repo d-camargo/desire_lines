@@ -2230,5 +2230,90 @@
         <source>contraction: {} → {} arcs</source>
         <translation>contração: {} → {} arcos</translation>
     </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Import GMNS…</source>
+        <translation>Importar GMNS…</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Reads node.csv and link.csv (and movement.csv, if any) of a GMNS folder, writes the network to the output GeoPackage and selects it as the highway layer. Coordinates must be WGS84 degrees; they are reprojected to the metric CRS of the study area.</source>
+        <translation>Lê node.csv e link.csv (e movement.csv, se houver) de uma pasta GMNS, grava a malha no GeoPackage de saída e a seleciona como camada de rodovias. As coordenadas devem estar em graus WGS84; são reprojetadas para o CRS métrico da área de estudo.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Export GMNS</source>
+        <translation>Exportar GMNS</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>After the assignment, writes the network and the result as GMNS (node.csv, link.csv with volume and vc) in the folder &lt;GeoPackage name&gt;_gmns_&lt;table&gt;, next to the output GeoPackage.</source>
+        <translation>Após a alocação, grava a malha e o resultado como GMNS (node.csv, link.csv com volume e vc) na pasta &lt;nome do GeoPackage&gt;_gmns_&lt;tabela&gt;, ao lado do GeoPackage de saída.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>GMNS folder (node.csv, link.csv)</source>
+        <translation>Pasta GMNS (node.csv, link.csv)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Could not read the GMNS folder: {}</source>
+        <translation>Não foi possível ler a pasta GMNS: {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>The GMNS folder has no node with coordinates.</source>
+        <translation>A pasta GMNS não tem nenhum nó com coordenadas.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>The GMNS node coordinates are not WGS84 degrees (longitude/latitude); reproject node.csv and link.csv to EPSG:4326 and import again.</source>
+        <translation>As coordenadas dos nós GMNS não são graus WGS84 (longitude/latitude); reprojete node.csv e link.csv para EPSG:4326 e importe de novo.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Could not determine a metric CRS for the GMNS network.</source>
+        <translation>Não foi possível determinar um CRS métrico para a malha GMNS.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Could not read the GMNS network: {}</source>
+        <translation>Não foi possível ler a malha GMNS: {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>No GMNS link was imported ({} read, {} discarded by allowed_uses, {} without nodes/geometry).</source>
+        <translation>Nenhum link GMNS foi importado ({} lidos, {} descartados por allowed_uses, {} sem nós/geometria).</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>Could not load the imported network from {}</source>
+        <translation>Não foi possível carregar a malha importada de {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>GMNS import failed: {}</source>
+        <translation>Falha na importação GMNS: {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>GMNS imported: {nos} node(s), {links} link(s) into {table}; discarded: {permit} by allowed_uses, {geom} without nodes/geometry, {dup} with duplicate id; turn rules: {lidas} read, {desc} discarded</source>
+        <translation>GMNS importado: {nos} nó(s), {links} link(s) em {table}; descartados: {permit} por allowed_uses, {geom} sem nós/geometria, {dup} com id duplicado; regras de conversão: {lidas} lidas, {desc} descartadas</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source> ({} rule(s) into {})</source>
+        <translation> ({} regra(s) em {})</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>CRS: coordinates reprojected from EPSG:4326 to {}</source>
+        <translation>CRS: coordenadas reprojetadas de EPSG:4326 para {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1"/>
+        <source>GMNS: {} ({} links)</source>
+        <translation>GMNS: {} ({} links)</translation>
+    </message>
 </context>
 </TS>

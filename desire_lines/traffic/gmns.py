@@ -342,6 +342,26 @@ def ler_gmns(pasta, transformar=None):
     return features, regras, rel
 
 
+def extensao_nos(pasta):
+    """Caixa ``(min_x, min_y, max_x, max_y)`` dos nós de ``node.csv``, ou None se não houver nó.
+
+    Serve para o chamador escolher o CRS métrico antes de :func:`ler_gmns`.
+    """
+    caminho = os.path.join(pasta, 'node.csv')
+    if not os.path.isfile(caminho):
+        raise FileNotFoundError(caminho)
+    xs, ys = [], []
+    for lin in _ler_csv(caminho):
+        x, y = _num(lin.get('x_coord')), _num(lin.get('y_coord'))
+        if x is None or y is None:
+            continue
+        xs.append(x)
+        ys.append(y)
+    if not xs:
+        return None
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
 def marcar_proveniencia_usuario(arcs, relatorio):
     """Grava ``'usuario'`` em ``arc.sources`` dos parâmetros vindos do arquivo GMNS (D7).
 
@@ -398,8 +418,17 @@ def _valor(mapa, arc, idx):
 
 
 def _id_link_arc(arc):
-    """Id GMNS do arco: o link_id no sentido direto e ``<link_id>_bw`` no reverso."""
-    return str(arc.link_id) if arc.forward else '%s_bw' % arc.link_id
+    """Id GMNS do arco: o link_id no sentido direto e ``<link_id>_bw`` no reverso.
+
+    Um arco de link dividido por âncora (``arc_id=(link_id, sentido, k)``)
+    ganha o sufixo ``_p<k>`` antes do sentido, para que cada pedaço tenha id
+    próprio em ``link.csv``.
+    """
+    base = str(arc.link_id)
+    arc_id = getattr(arc, 'arc_id', None)
+    if isinstance(arc_id, (tuple, list)) and len(arc_id) == 3:
+        base = '%s_p%s' % (base, arc_id[2])
+    return base if arc.forward else '%s_bw' % base
 
 
 def _fmt(v):
