@@ -1410,6 +1410,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 names.append(field)
         return names
 
+    def _vol_fields_by_class(self, class_names=None):
+        """Map each demand class name to its ``vol_<slug>`` column on the assignment layer (D2)."""
+        names = (
+            list(class_names)
+            if class_names is not None
+            else self._demand_class_names()
+        )
+        return dict(zip(names, outputs._campos_classes(names)))
+
     def _odme_count_field_combo(self, field=''):
         """New numeric field combo of an ODME count row, pointed at the counts layer."""
         combo = QgsFieldComboBox()
@@ -1759,17 +1768,18 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             self.taCountsCombo.currentLayer()
             and self.taCountField.currentField()
         )
+        multiclass_counts_ready = (
+            multiclass_mode
+            and bool(self.taCountsCombo.currentLayer())
+            and self.taOdmeCountTable.rowCount() >= 1
+        )
         self.taRunCalibration.setEnabled(bool(
             self.taCalibAssignCombo.currentLayer()
-            and counts_ready
+            and (counts_ready or multiclass_counts_ready)
         ))
         self.taOdmeClassGroup.setEnabled(multiclass_mode)
         if multiclass_mode:
-            odme_ready = (
-                assign_ready
-                and bool(self.taCountsCombo.currentLayer())
-                and self.taOdmeCountTable.rowCount() >= 1
-            )
+            odme_ready = assign_ready and multiclass_counts_ready
         else:
             odme_ready = assign_ready and counts_ready
         self.taRunOdme.setEnabled(odme_ready)
@@ -4326,6 +4336,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def run_calibration(self):
         """Calibrate highway assignment against traffic counts (D3, D5)."""
+        if self._is_multiclass() and (
+            self.taOdmeCountTable.rowCount() >= 1
+            or not self.taCountField.currentField()
+        ):
+            return self._run_calibration_multiclass()
         assign_layer = self.taCalibAssignCombo.currentLayer()
         posts_layer = self.taCountsCombo.currentLayer()
         count_field = self.taCountField.currentField()
@@ -4417,6 +4432,211 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 self.tr('Post {}: count {}, modeled {}, GEH {:.2f}').format(
                     r['posto'], f"{r['contagem']:g}", f"{r['modelado']:g}", r['geh']),
                 'Desire Lines', Qgis.MessageLevel.Info)
+
+    def _run_calibration_multiclass(self):
+        """Calibrate a multiclass assignment per row of taOdmeCountTable (D3, D4, D5, D7)."""
+        count_rows = self._validate_odme_count_rows()
+        if count_rows is None:
+            return
+
+        vol_by_class = self._vol_fields_by_class()
+        for _field, row_classes in count_rows:
+            unknown = [c for c in row_classes if c not in vol_by_class]
+            if unknown:
+                self._push_message(
+                    self.tr('Unknown demand class(es): {}').format(', '.join(unknown)),
+                    level='critical',
+                )
+                return
+
+        assign_layer = self.taCalibAssignCombo.currentLayer()
+        posts_layer = self.taCountsCombo.currentLayer()
+        id_field = self.taPostIdField.currentField() or None
+        max_dist_m = self.taCalibMaxDist.value()
+        fator = self.taCalibFactor.value()
+        transform_ctx = QgsProject.instance().transformContext()
+
+        progress = (
+            self._push_progress(self.tr('Calibrating assignment…'))
+            if iface is not None and iface.messageBar() is not None else None
+        )
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            row_data = []
+            total_valid_posts = 0
+            try:
+                for count_field, row_classes in count_rows:
+                    volume_fields = [vol_by_class[c] for c in row_classes]
+                    resultados_row, n_invalidos_row = counts.casar_postos(
+                        assign_layer=assign_layer,
+                        posts_layer=posts_layer,
+                        count_field=count_field,
+                        id_field=id_field,
+                        max_dist_m=max_dist_m,
+                        fator=fator,
+                        transform_context=transform_ctx,
+                        volume_fields=volume_fields,
+                    )
+                    total_valid_posts += len(resultados_row)
+                    row_data.append({
+                        'field': count_field,
+                        'classes': list(row_classes),
+                        'resultados': resultados_row,
+                        'n_invalidos': n_invalidos_row,
+                    })
+                if total_valid_posts == 0:
+                    self._push_message(
+                        self.tr('No valid count posts found.'), level='critical')
+                    return
+            except (ValueError, RuntimeError) as err:
+                self._push_message(str(err), level='critical')
+                return
+
+            try:
+                cobertas = odme.observacoes_cobertas([
+                    (
+                        row['classes'],
+                        [
+                            r['posto']
+                            for r in row['resultados']
+                            if r.get('faixa') != 'sem_link'
+                        ],
+                    )
+                    for row in row_data
+                ])
+                resultados_totais = []
+                for row, cobertos in zip(row_data, cobertas):
+                    row['resumo'] = calibration.resumo(row['resultados'])
+                    row['n_cobertas'] = sum(
+                        1 for r in row['resultados']
+                        if r.get('faixa') != 'sem_link' and r['posto'] in cobertos
+                    )
+                    for r in row['resultados']:
+                        if r.get('faixa') != 'sem_link' and r['posto'] in cobertos:
+                            continue
+                        resultados_totais.append(r)
+                resumo_total = calibration.resumo(resultados_totais)
+
+                crs = assign_layer.crs() if assign_layer is not None else None
+                used_geh_tables = set()
+                for row in row_data:
+                    slug_base = scenarios.slug(row['field']) or 'contagem'
+                    base_table = self._nome_tabela(f'calibracao_geh_{slug_base}')
+                    table_name = base_table
+                    suffix_n = 2
+                    while table_name in used_geh_tables:
+                        table_name = f'{base_table}_{suffix_n}'
+                        suffix_n += 1
+                    used_geh_tables.add(table_name)
+                    mem_layer = outputs.calibration_to_layer(
+                        row['resultados'], crs=crs, layer_name=table_name)
+                    out_layer = self._write_layer_to_gpkg(mem_layer, table_name)
+                    if out_layer is not None:
+                        outputs.apply_geh_style(out_layer)
+            except Exception as err:
+                self._push_message(
+                    self.tr('Calibration failed: {}').format(err), level='critical')
+                return
+        finally:
+            QApplication.restoreOverrideCursor()
+            if (iface is not None and progress is not None
+                    and iface.messageBar() is not None):
+                iface.messageBar().popWidget(progress)
+
+        self._last_calib_factor = fator
+        self._update_traffic_tab_state()
+
+        def _fmt_rmse(res):
+            return f"{res['rmse_pct']:.1f}%" if res['rmse_pct'] is not None else 'n/a'
+
+        row_summaries = []
+        for row in row_data:
+            res = row['resumo']
+            cls_label = '+'.join(row['classes'])
+            row_summaries.append(
+                self.tr(
+                    '{field} ({classes}): {n} post(s) · A {pct_a:.1f}% · '
+                    'A+B {pct_ab:.1f}% · %RMSE {rmse}'
+                ).format(
+                    field=row['field'],
+                    classes=cls_label,
+                    n=res['n'],
+                    pct_a=res['pct_a'] * 100.0,
+                    pct_ab=res['pct_ab'] * 100.0,
+                    rmse=_fmt_rmse(res),
+                )
+            )
+
+        extra_notes = []
+        n_sem_link_total = sum(row['resumo']['n_sem_link'] for row in row_data)
+        if n_sem_link_total:
+            extra_notes.append(
+                self.tr('{} post(s) without a link within {:.0f} m').format(
+                    n_sem_link_total, max_dist_m
+                )
+            )
+        extra_str = ('; ' + '; '.join(extra_notes)) if extra_notes else ''
+
+        dnit_status = (
+            self.tr('met') if resumo_total['atende_dnit'] else self.tr('not met')
+        )
+        level = 'success' if resumo_total['atende_dnit'] else 'warning'
+
+        msg = self.tr(
+            'Calibration (multiclass): {n} observation(s) — {per_row} — '
+            'total: A {pct_a:.1f}% · A+B {pct_ab:.1f}% · %RMSE {rmse} — '
+            'DNIT criterion (≥60% A, ≥95% A+B): {status} (factor {factor}){extra}'
+        ).format(
+            n=resumo_total['n'],
+            per_row='; '.join(row_summaries),
+            pct_a=resumo_total['pct_a'] * 100.0,
+            pct_ab=resumo_total['pct_ab'] * 100.0,
+            rmse=_fmt_rmse(resumo_total),
+            status=dnit_status,
+            factor=f'{fator:g}',
+            extra=extra_str,
+        )
+        self._push_message(msg, level=level)
+        for row in row_data:
+            if row['n_cobertas']:
+                QgsMessageLog.logMessage(
+                    self.tr(
+                        '{field}: {n} post(s) excluded from total summary '
+                        '(covered by finer counts)'
+                    ).format(field=row['field'], n=row['n_cobertas']),
+                    'Desire Lines',
+                    Qgis.MessageLevel.Info,
+                )
+
+        for row in row_data:
+            if row['n_invalidos']:
+                QgsMessageLog.logMessage(
+                    self.tr(
+                        "Count field '{}': {} post(s) without a valid value (skipped)"
+                    ).format(row['field'], row['n_invalidos']),
+                    'Desire Lines',
+                    Qgis.MessageLevel.Info,
+                )
+
+        postos_geh = [
+            (row['field'], r)
+            for row in row_data
+            for r in row['resultados']
+            if r.get('geh') is not None
+        ]
+        postos_geh.sort(key=lambda item: item[1]['geh'], reverse=True)
+        for field_name, r in postos_geh[:10]:
+            QgsMessageLog.logMessage(
+                self.tr('Post {} ({}): count {}, modeled {}, GEH {:.2f}').format(
+                    r['posto'],
+                    field_name,
+                    f"{r['contagem']:g}",
+                    f"{r['modelado']:g}",
+                    r['geh'],
+                ),
+                'Desire Lines',
+                Qgis.MessageLevel.Info,
+            )
 
     def export_calibrated_od(self):
         """Export the Assignment-tab OD matrix scaled by the last calibration factor (D5)."""

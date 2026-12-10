@@ -112,7 +112,7 @@ Todas as tabelas e camadas que o painel urbano grava no *GeoPackage de saída* l
 | `urb_alocacao_<...>_sl`, `_sl_matriz` e `_sl_desejo` | Botão **Análise select-link** (a base é o nome da camada de alocação, já prefixado) |
 | `urb_matriz_od_gravidade` | Botão **Rodar modelo gravitacional** |
 | `urb_matriz_od_classes` | Botão **Importar matrizes por classe (XLSX/CSV)…** |
-| `urb_calibracao_geh` | Botão **Calibrar** |
+| `urb_calibracao_geh` (classe única) ou `urb_calibracao_geh_<campo>` (multiclasse, uma por linha) | Botão **Calibrar** |
 | `urb_alocacao_odme`, `urb_matriz_od_odme`, `urb_matriz_od_odme_classes` e `urb_calibracao_geh_odme_<campo>` | Botão **Estimar matriz OD (ODME)** |
 | `urb_comparacao_<base>_x_<proposto>` (cortada em 60 caracteres) | Aba **Cenários** |
 

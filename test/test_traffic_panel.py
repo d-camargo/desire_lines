@@ -4373,6 +4373,343 @@ class TrafficAssignmentPanelTest(_PanelTestBase):
         d.taMatrixCombo.setLayer(None)
         self.assertFalse(d.taRunOdme.isEnabled())
 
+    def test_vol_fields_by_class_maps_names_accents_and_duplicate_slugs(self):
+        """_vol_fields_by_class mapeia cada classe para vol_<slug> igual a outputs._campos_classes, incl. acentos e colisões (D2)."""
+        from qgis.core import QgsProject, QgsVectorLayer
+        from desire_lines.traffic import outputs
+
+        d = self.dialog
+        # Tabela de classes vazia -> mapa vazio
+        self.assertEqual(d._vol_fields_by_class(), {})
+
+        # Preset PNT
+        self._multiclass_setup()
+        d.taClassPnt.click()
+        self.assertEqual(
+            d._vol_fields_by_class(),
+            {
+                'Matriz_L': 'vol_matriz_l',
+                'Matriz_P_I': 'vol_matriz_p_i',
+                'Matriz_P_II': 'vol_matriz_p_ii',
+            },
+        )
+
+        # Nomes com acento, espaços/hífen e colisões de slug (+ linha vazia ignorada)
+        cls_names = ['Ônibus', 'Caminhão', 'Caminhao', 'Pesado A', 'Pesado-A']
+        matrix = QgsVectorLayer('None?field=origem:int&field=destino:int', 'od_accents', 'memory')
+        matrix.dataProvider().addAttributes(
+            [outputs._create_field(name, 'double') for name in cls_names]
+        )
+        matrix.updateFields()
+        project = QgsProject.instance()
+        project.addMapLayers([matrix])
+        self.addCleanup(lambda: project.removeMapLayers([matrix.id()]))
+
+        d.taMatrixCombo.setLayer(matrix)
+        d.taClassTable.setRowCount(0)
+        d._add_class_row('', '1.0', False)  # linha em branco ignorada
+        for name in cls_names:
+            d._add_class_row(name, '1.0', False)
+
+        mapping = d._vol_fields_by_class()
+        self.assertEqual(
+            mapping,
+            {
+                'Ônibus': 'vol_onibus',
+                'Caminhão': 'vol_caminhao',
+                'Caminhao': 'vol_caminhao_2',
+                'Pesado A': 'vol_pesado_a',
+                'Pesado-A': 'vol_pesado_a_2',
+            },
+        )
+        self.assertEqual(list(mapping.keys()), cls_names)
+
+    def test_calibration_button_enabling_rule_multiclass_and_single_class(self):
+        """taRunCalibration habilita em multiclasse com tabela preenchida mesmo sem taCountField; classe única inalterado (D6)."""
+        from qgis.core import QgsProject
+
+        self._multiclass_setup()
+        assign_layer = self._create_calib_assign_layer()
+        posts = self._multiclass_counts_layer()
+        project = QgsProject.instance()
+        project.addMapLayers([assign_layer])
+        self.addCleanup(lambda: project.removeMapLayers([assign_layer.id()]))
+
+        d = self.dialog
+        d.taClassPnt.click()
+        d.taCalibAssignCombo.setLayer(assign_layer)
+        d.taCountsCombo.setLayer(posts)
+        d.taCountField.setField('')
+        d._update_traffic_tab_state()
+
+        # Multiclasse, sem taCountField e tabela vazia -> desabilitado
+        self.assertFalse(d.taRunCalibration.isEnabled())
+
+        # Adiciona 1 linha em taOdmeCountTable sem taCountField -> habilita
+        d.taOdmeCountAdd.click()
+        self.assertEqual(d.taCountField.currentField(), '')
+        self.assertTrue(d.taRunCalibration.isEnabled())
+
+        # Sem camada de alocação -> desabilita
+        d.taCalibAssignCombo.setLayer(None)
+        self.assertFalse(d.taRunCalibration.isEnabled())
+        d.taCalibAssignCombo.setLayer(assign_layer)
+        self.assertTrue(d.taRunCalibration.isEnabled())
+
+        # Sem camada de postos -> desabilita
+        d.taCountsCombo.setLayer(None)
+        self.assertFalse(d.taRunCalibration.isEnabled())
+        d.taCountsCombo.setLayer(posts)
+        d.taCountField.setField('')
+        d._update_traffic_tab_state()
+        self.assertTrue(d.taRunCalibration.isEnabled())
+
+        # Remove a linha -> desabilita (sem taCountField)
+        d.taOdmeCountRemove.click()
+        self.assertEqual(d.taOdmeCountTable.rowCount(), 0)
+        self.assertFalse(d.taRunCalibration.isEnabled())
+
+        # Multiclasse com tabela vazia mas taCountField preenchido -> habilita (volume total)
+        d.taCountField.setField('cont_total')
+        self.assertTrue(d.taRunCalibration.isEnabled())
+
+        # Classe única inalterado: linhas residuais na tabela de contagens não habilitam sem taCountField
+        d.taOdmeCountAdd.click()
+        d.taClassTable.setRowCount(0)
+        d.taCountField.setField('')
+        d._update_traffic_tab_state()
+        self.assertFalse(d.taRunCalibration.isEnabled())
+
+        d.taCountField.setField('cont_total')
+        self.assertTrue(d.taRunCalibration.isEnabled())
+
+        d.taCalibAssignCombo.setLayer(None)
+        self.assertFalse(d.taRunCalibration.isEnabled())
+        d.taCalibAssignCombo.setLayer(assign_layer)
+        d.taCountsCombo.setLayer(None)
+        self.assertFalse(d.taRunCalibration.isEnabled())
+
+    def _setup_multiclass_calib_fixture(self, include_vol_p=True):
+        """Setup 2 classes (L, P), multiclass assign layer and posts layer for calibration tests."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
+
+        project = QgsProject.instance()
+        matrix = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=L:double&field=P:double',
+            'od_calib_mc',
+            'memory',
+        )
+        assign_fields = 'field=link_id:string&field=volume:double&field=vol_l:double'
+        if include_vol_p:
+            assign_fields += '&field=vol_p:double'
+        assign_layer = QgsVectorLayer(
+            f'LineString?crs=EPSG:31983&{assign_fields}',
+            'alocacao_mc',
+            'memory',
+        )
+        f1 = QgsFeature(assign_layer.fields())
+        f1.setGeometry(QgsGeometry.fromPolylineXY([
+            QgsPointXY(500000.0, 7400000.0),
+            QgsPointXY(501000.0, 7400000.0),
+        ]))
+        f1['link_id'] = 'L1'
+        f1['volume'] = 150.0
+        f1['vol_l'] = 100.0
+        if include_vol_p:
+            f1['vol_p'] = 50.0
+
+        f2 = QgsFeature(assign_layer.fields())
+        f2.setGeometry(QgsGeometry.fromPolylineXY([
+            QgsPointXY(500000.0, 7405000.0),
+            QgsPointXY(501000.0, 7405000.0),
+        ]))
+        f2['link_id'] = 'L2'
+        f2['volume'] = 50.0
+        f2['vol_l'] = 40.0
+        if include_vol_p:
+            f2['vol_p'] = 10.0
+
+        assign_layer.dataProvider().addFeatures([f1, f2])
+        assign_layer.updateExtents()
+
+        posts_layer = self._create_multiclass_posts_layer(
+            [
+                # P1 tem leves, pesados e total (total propositalmente ruim p/ testar exclusão do resumo total)
+                ('P1', (500500.0, 7400020.0), {'leves': 200.0, 'pesados': 100.0, 'total': 1000.0}),
+                # P2 tem apenas total (não coberto -> entra no resumo total)
+                ('P2', (500500.0, 7405020.0), {'total': 100.0}),
+            ],
+            count_fields=('leves', 'pesados', 'total'),
+            crs_auth='EPSG:31983',
+            id_field='posto_id',
+            name='postos_calib_mc',
+        )
+
+        project.addMapLayers([matrix, assign_layer, posts_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [matrix.id(), assign_layer.id(), posts_layer.id()]
+        ))
+
+        d = self.dialog
+        d.taMatrixCombo.setLayer(matrix)
+        d.taClassTable.setRowCount(0)
+        d._add_class_row('L', '1.0', False)
+        d._add_class_row('P', '2.0', True)
+        d._refresh_odme_count_classes()
+        d.taCalibAssignCombo.setLayer(assign_layer)
+        d.taCountsCombo.setLayer(posts_layer)
+        d.taCountField.setField('')
+        d.taPostIdField.setField('posto_id')
+        d.taCalibFactor.setValue(2.0)
+        d.taOdmeCountTable.setRowCount(0)
+        d._add_odme_count_row('leves', ['L'])
+        d._add_odme_count_row('pesados', ['P'])
+        d._add_odme_count_row('total', ['L', 'P'])
+        d._update_traffic_tab_state()
+        return assign_layer, posts_layer
+
+    def test_run_calibration_multiclass_layers_modeled_volumes_and_covered_total_summary(self):
+        """Multiclasse com leves(L), pesados(P), total(L+P): 3 camadas calibracao_geh_<campo>, modelado = soma(vol_*)*fator, resumo por linha+total excluindo coberto do total mas mantendo na camada total (D3, D4, D5, D7)."""
+        from qgis.core import QgsProject, QgsVectorLayer
+
+        tmpdir = tempfile.mkdtemp()
+        gpkg_path = os.path.join(tmpdir, 'calib_mc.gpkg')
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(gpkg_path)
+
+        self._setup_multiclass_calib_fixture(include_vol_p=True)
+
+        project = QgsProject.instance()
+        added_layers = {}
+
+        def _add_vector_layer(uri, name, provider):
+            lyr = QgsVectorLayer(uri, name, provider)
+            project.addMapLayers([lyr])
+            self.addCleanup(lambda lid=lyr.id(): project.removeMapLayers([lid]))
+            added_layers[name] = lyr
+            return lyr
+
+        mock_iface = MagicMock()
+        mock_iface.addVectorLayer.side_effect = _add_vector_layer
+
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch('desire_lines.traffic_panel.QgsMessageLog.logMessage') as mock_log:
+            self.dialog.run_calibration()
+
+        # Três camadas no projeto e gravadas no GPKG
+        expected = ('calibracao_geh_leves', 'calibracao_geh_pesados', 'calibracao_geh_total')
+        self.assertEqual(set(added_layers.keys()), set(expected))
+        for table_name in expected:
+            gpkg_lyr = QgsVectorLayer(f'{gpkg_path}|layername={table_name}', table_name, 'ogr')
+            self.assertTrue(gpkg_lyr.isValid(), f'Camada {table_name} ausente no GPKG')
+
+        # Volumes modelados = soma dos vol_* × fator (2.0)
+        leves_by_posto = {
+            f['posto']: (f['contagem'], f['modelado'], f['faixa'])
+            for f in added_layers['calibracao_geh_leves'].getFeatures()
+        }
+        self.assertEqual(set(leves_by_posto.keys()), {'P1'})
+        self.assertAlmostEqual(leves_by_posto['P1'][1], 200.0, places=5)
+        self.assertEqual(leves_by_posto['P1'][2], 'A')
+
+        pesados_by_posto = {
+            f['posto']: (f['contagem'], f['modelado'], f['faixa'])
+            for f in added_layers['calibracao_geh_pesados'].getFeatures()
+        }
+        self.assertEqual(set(pesados_by_posto.keys()), {'P1'})
+        self.assertAlmostEqual(pesados_by_posto['P1'][1], 100.0, places=5)
+        self.assertEqual(pesados_by_posto['P1'][2], 'A')
+
+        # Camada total contém P1 (mesmo coberto por leves+pesados) e P2
+        total_by_posto = {
+            f['posto']: (f['contagem'], f['modelado'], f['faixa'])
+            for f in added_layers['calibracao_geh_total'].getFeatures()
+        }
+        self.assertEqual(set(total_by_posto.keys()), {'P1', 'P2'})
+        self.assertAlmostEqual(total_by_posto['P1'][1], 300.0, places=5)
+        self.assertEqual(total_by_posto['P1'][2], 'D')
+        self.assertAlmostEqual(total_by_posto['P2'][1], 100.0, places=5)
+        self.assertEqual(total_by_posto['P2'][2], 'A')
+
+        # Mensagem: resumo por linha + total (P1 em total não entra no resumo total -> 3 obs, 100% A, DNIT met)
+        level, msg = self.dialog.last_message
+        self.assertEqual(level, 'success')
+        self.assertIn('3 observation(s)', msg)
+        self.assertIn('leves (L):', msg)
+        self.assertIn('pesados (P):', msg)
+        self.assertIn('total (L+P):', msg)
+        self.assertIn('A 50.0%', msg)
+        self.assertIn('total: A 100.0% · A+B 100.0% · %RMSE 0.0%', msg)
+        self.assertIn('met', msg)
+        self.assertNotIn('not met', msg)
+        self.assertNotIn('excluded from total summary', msg)
+        logged = [call.args[0] for call in mock_log.call_args_list]
+        self.assertIn(
+            'total: 1 post(s) excluded from total summary (covered by finer counts)',
+            logged,
+        )
+        self.assertAlmostEqual(self.dialog._last_calib_factor, 2.0)
+
+    def test_run_calibration_multiclass_missing_vol_class_column_critical(self):
+        """Camada alocada sem vol_<classe> gera critical nomeando a coluna e não cria nenhuma camada (D3, D7)."""
+        tmpdir = tempfile.mkdtemp()
+        gpkg_path = os.path.join(tmpdir, 'calib_missing.gpkg')
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(gpkg_path)
+
+        self._setup_multiclass_calib_fixture(include_vol_p=False)
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            self.dialog.run_calibration()
+
+        level, msg = self.dialog.last_message
+        self.assertEqual(level, 'critical')
+        self.assertIn('vol_p', msg)
+        mock_iface.addVectorLayer.assert_not_called()
+        self.assertFalse(os.path.exists(gpkg_path))
+
+    def test_run_calibration_multiclass_invalid_table_exits_without_layer(self):
+        """Tabela de contagens por classe inválida (campo vazio, sem classe ou campo duplicado) sai com warning e sem camada (D3, D7)."""
+        tmpdir = tempfile.mkdtemp()
+        gpkg_path = os.path.join(tmpdir, 'calib_invalid.gpkg')
+        self.addCleanup(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
+        self.dialog.taOutputFile.setFilePath(gpkg_path)
+
+        self._setup_multiclass_calib_fixture(include_vol_p=True)
+        d = self.dialog
+        mock_iface = MagicMock()
+
+        # Caso 1: linha sem campo de contagem
+        d.taOdmeCountTable.cellWidget(1, 0).setField('')
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.run_calibration()
+        self.assertEqual(d.last_message[0], 'warning')
+        mock_iface.addVectorLayer.assert_not_called()
+        self.assertFalse(os.path.exists(gpkg_path))
+
+        # Caso 2: campo duplicado
+        d.taOdmeCountTable.cellWidget(1, 0).setField('leves')
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.run_calibration()
+        self.assertEqual(d.last_message[0], 'warning')
+        mock_iface.addVectorLayer.assert_not_called()
+        self.assertFalse(os.path.exists(gpkg_path))
+
+        # Caso 3: linha sem nenhuma classe marcada
+        d.taOdmeCountTable.cellWidget(1, 0).setField('pesados')
+        d.taOdmeCountTable.cellWidget(1, 1).deselectAllOptions()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface):
+            d.run_calibration()
+        self.assertEqual(d.last_message[0], 'warning')
+        mock_iface.addVectorLayer.assert_not_called()
+        self.assertFalse(os.path.exists(gpkg_path))
+
     def test_odme_multiclass_total_row_covered_is_left_out_of_fit(self):
         """Linha total coberta por leves+pesados sai do ajuste mas segue no GEH e na mensagem (issue #19 b)."""
         from qgis.core import QgsProject, QgsVectorLayer

@@ -461,3 +461,202 @@ class TestCasamentoPostos(unittest.TestCase):
         r = resultados[0]
         self.assertEqual(r['faixa'], 'sem_link')
         self.assertEqual(r['arc_ids'], [])
+
+    def test_volume_fields_soma_dois_campos_com_fator(self):
+        """volume_fields soma dois campos vol_* nos sentidos fw/bw e aplica fator."""
+        assign_layer = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=link_id:string&field=volume:double'
+            '&field=vol_L:double&field=vol_P_I:double',
+            'assign_multiclass',
+            'memory',
+        )
+        pr_a = assign_layer.dataProvider()
+
+        f_fw = QgsFeature(assign_layer.fields())
+        f_fw.setGeometry(self.geom_line)
+        f_fw['link_id'] = 'L1'
+        f_fw['volume'] = 999.0
+        f_fw['vol_L'] = 120.0
+        f_fw['vol_P_I'] = 30.0
+
+        f_bw = QgsFeature(assign_layer.fields())
+        f_bw.setGeometry(self.geom_line)
+        f_bw['link_id'] = 'L1'
+        f_bw['volume'] = 888.0
+        f_bw['vol_L'] = 80.0
+        f_bw['vol_P_I'] = 20.0
+
+        pr_a.addFeatures([f_fw, f_bw])
+        assign_layer.updateExtents()
+
+        posts_layer = _create_posts_layer('EPSG:31983')
+        pr_p = posts_layer.dataProvider()
+        p = QgsFeature(posts_layer.fields())
+        p.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500500.0, 7400050.0)))
+        p['contagem'] = 520.0
+        pr_p.addFeatures([p])
+        posts_layer.updateExtents()
+
+        resultados, n_invalidos = casar_postos(
+            assign_layer,
+            posts_layer,
+            count_field='contagem',
+            fator=2.0,
+            volume_fields=['vol_L', 'vol_P_I'],
+        )
+
+        self.assertEqual(n_invalidos, 0)
+        self.assertEqual(len(resultados), 1)
+        r = resultados[0]
+        # (120+30) + (80+20) = 250; * fator 2.0 = 500.0
+        self.assertEqual(r['modelado'], 500.0)
+        self.assertEqual(r['fator'], 2.0)
+        self.assertEqual(r['dif'], -20.0)
+        self.assertEqual(r['faixa'], 'A')
+        self.assertAlmostEqual(r['geh'], 0.8856, places=3)
+
+    def test_volume_fields_default_sem_parametro_inalterado(self):
+        """Sem volume_fields (ou None), usa exclusivamente o campo 'volume'."""
+        assign_layer = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=link_id:string&field=volume:double'
+            '&field=vol_L:double&field=vol_P_I:double',
+            'assign_default_vol',
+            'memory',
+        )
+        pr_a = assign_layer.dataProvider()
+
+        f_fw = QgsFeature(assign_layer.fields())
+        f_fw.setGeometry(self.geom_line)
+        f_fw['link_id'] = 'L1'
+        f_fw['volume'] = 300.0
+        f_fw['vol_L'] = 10.0
+        f_fw['vol_P_I'] = 20.0
+
+        f_bw = QgsFeature(assign_layer.fields())
+        f_bw.setGeometry(self.geom_line)
+        f_bw['link_id'] = 'L1'
+        f_bw['volume'] = 200.0
+        f_bw['vol_L'] = 30.0
+        f_bw['vol_P_I'] = 40.0
+
+        pr_a.addFeatures([f_fw, f_bw])
+        assign_layer.updateExtents()
+
+        posts_layer = _create_posts_layer('EPSG:31983')
+        pr_p = posts_layer.dataProvider()
+        p = QgsFeature(posts_layer.fields())
+        p.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500500.0, 7400050.0)))
+        p['contagem'] = 520.0
+        pr_p.addFeatures([p])
+        posts_layer.updateExtents()
+
+        res_default, inv_default = casar_postos(
+            assign_layer,
+            posts_layer,
+            count_field='contagem',
+        )
+        res_none, inv_none = casar_postos(
+            assign_layer,
+            posts_layer,
+            count_field='contagem',
+            volume_fields=None,
+        )
+
+        self.assertEqual(inv_default, 0)
+        self.assertEqual(inv_none, 0)
+        self.assertEqual(res_default[0]['modelado'], 500.0)
+        self.assertEqual(res_none[0]['modelado'], 500.0)
+        self.assertEqual(res_default[0]['geh'], res_none[0]['geh'])
+
+    def test_volume_fields_ausente_levanta_value_error_com_nome(self):
+        """Campo vol_* ausente em assign_layer levanta ValueError nomeando a coluna."""
+        assign_layer = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=link_id:string&field=vol_L:double',
+            'assign_missing_vol_class',
+            'memory',
+        )
+        posts_layer = _create_posts_layer('EPSG:31983')
+
+        with self.assertRaises(ValueError) as ctx:
+            casar_postos(
+                assign_layer,
+                posts_layer,
+                count_field='contagem',
+                volume_fields=['vol_L', 'vol_P_II'],
+            )
+
+        self.assertIn('vol_P_II', str(ctx.exception))
+
+    def test_volume_fields_valor_nulo_num_campo_trecho_sem_volume(self):
+        """Valor nulo num dos campos de volume_fields torna o trecho sem volume."""
+        assign_layer = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=link_id:string'
+            '&field=vol_L:double&field=vol_P_I:double',
+            'assign_null_vol_class',
+            'memory',
+        )
+        pr_a = assign_layer.dataProvider()
+
+        # fw tem vol_P_I nulo → trecho inteiro sem volume (não contribui 120.0)
+        f_fw = QgsFeature(assign_layer.fields())
+        f_fw.setGeometry(self.geom_line)
+        f_fw['link_id'] = 'L1'
+        f_fw['vol_L'] = 120.0
+        f_fw['vol_P_I'] = NULL
+
+        # bw tem ambos preenchidos → contribui 80.0 + 20.0 = 100.0
+        f_bw = QgsFeature(assign_layer.fields())
+        f_bw.setGeometry(self.geom_line)
+        f_bw['link_id'] = 'L1'
+        f_bw['vol_L'] = 80.0
+        f_bw['vol_P_I'] = 20.0
+
+        pr_a.addFeatures([f_fw, f_bw])
+        assign_layer.updateExtents()
+
+        posts_layer = _create_posts_layer('EPSG:31983')
+        pr_p = posts_layer.dataProvider()
+        p = QgsFeature(posts_layer.fields())
+        p.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(500500.0, 7400050.0)))
+        p['contagem'] = 100.0
+        pr_p.addFeatures([p])
+        posts_layer.updateExtents()
+
+        resultados, n_invalidos = casar_postos(
+            assign_layer,
+            posts_layer,
+            count_field='contagem',
+            volume_fields=['vol_L', 'vol_P_I'],
+        )
+
+        self.assertEqual(n_invalidos, 0)
+        self.assertEqual(len(resultados), 1)
+        r = resultados[0]
+        self.assertEqual(r['link_id'], 'L1')
+        self.assertEqual(r['modelado'], 100.0)
+        self.assertEqual(r['faixa'], 'A')
+
+        # Quando todos os trechos do link têm nulo num campo, modelado é 0.0
+        assign_all_null = QgsVectorLayer(
+            'LineString?crs=EPSG:31983&field=link_id:string'
+            '&field=vol_L:double&field=vol_P_I:double',
+            'assign_all_null_vol_class',
+            'memory',
+        )
+        f_only = QgsFeature(assign_all_null.fields())
+        f_only.setGeometry(self.geom_line)
+        f_only['link_id'] = 'L1'
+        f_only['vol_L'] = 120.0
+        f_only['vol_P_I'] = None
+        assign_all_null.dataProvider().addFeatures([f_only])
+        assign_all_null.updateExtents()
+
+        res_zero, inv_zero = casar_postos(
+            assign_all_null,
+            posts_layer,
+            count_field='contagem',
+            volume_fields=['vol_L', 'vol_P_I'],
+        )
+        self.assertEqual(inv_zero, 0)
+        self.assertEqual(res_zero[0]['link_id'], 'L1')
+        self.assertEqual(res_zero[0]['modelado'], 0.0)

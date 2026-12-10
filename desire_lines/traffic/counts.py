@@ -31,12 +31,15 @@ def casar_postos(
     max_dist_m=200.0,
     fator=1.0,
     transform_context=None,
+    volume_fields=None,
 ):
     """Associa postos de contagem aos trechos alocados mais próximos e calcula GEH.
 
     Args:
         assign_layer (QgsVectorLayer): Camada com a rede de alocação de tráfego.
-            Deve possuir CRS métrico projetado e conter os atributos 'link_id' e 'volume'.
+            Deve possuir CRS métrico projetado e conter o atributo 'link_id' e
+            os atributos de volume informados em ``volume_fields`` (ou 'volume'
+            por padrão).
         posts_layer (QgsVectorLayer): Camada de pontos com os postos de contagem.
         count_field (str): Nome do atributo numérico contendo o volume contado.
         id_field (str, optional): Nome do atributo identificador do posto. Se omitido,
@@ -46,6 +49,11 @@ def casar_postos(
         fator (float): Fator multiplicador aplicado ao volume modelado (padrão 1.0).
         transform_context (QgsCoordinateTransformContext, optional): Contexto de
             transformação de coordenadas. Se None, cria uma instância vazia.
+        volume_fields (sequence[str] | str | None, optional): Nomes dos atributos
+            numéricos de volume em ``assign_layer`` a serem somados por trecho
+            (ex.: ``['vol_L', 'vol_P_I']``). Se ``None`` (padrão), utiliza
+            ``('volume',)``. Se qualquer campo informado for nulo ou não numérico
+            num trecho, o trecho é tratado como sem volume (``None``).
 
     Returns:
         tuple[list[dict], int]: Tupla (resultados, n_invalidos), onde:
@@ -67,18 +75,31 @@ def casar_postos(
               não-numérica ou negativa.
 
     Raises:
-        ValueError: Se assign_layer não possuir os campos 'link_id' ou 'volume',
-            ou se count_field não existir em posts_layer.
+        ValueError: Se assign_layer não possuir 'link_id' ou algum campo de
+            volume esperado, se volume_fields for vazio, ou se count_field não
+            existir em posts_layer.
         RuntimeError: Se o CRS de assign_layer for geográfico.
     """
     if assign_layer is None or posts_layer is None:
         raise ValueError("Camadas de alocação e postos são obrigatórias.")
 
+    if volume_fields is None:
+        vol_fields = ('volume',)
+    elif isinstance(volume_fields, str):
+        vol_fields = (volume_fields,)
+    else:
+        vol_fields = tuple(volume_fields)
+
+    if not vol_fields:
+        raise ValueError("volume_fields não pode ser vazio.")
+
     assign_fields = [f.name() for f in assign_layer.fields()]
-    missing = [f for f in ('link_id', 'volume') if f not in assign_fields]
+    required_fields = ('link_id',) + vol_fields
+    missing = list(dict.fromkeys(f for f in required_fields if f not in assign_fields))
     if missing:
         raise ValueError(
-            f"Camada de alocação não possui os campos obrigatórios: {', '.join(missing)}"
+            f"Camada de alocação não possui os campos obrigatórios: "
+            f"{', '.join(str(f) for f in missing)}"
         )
     has_arc_id = 'arc_id' in assign_fields
 
@@ -119,14 +140,21 @@ def casar_postos(
         if geom is None or geom.isNull() or geom.isEmpty():
             continue
 
-        raw_vol = feat['volume']
-        if raw_vol is None or raw_vol == NULL:
-            vol = None
-        else:
+        vol = 0.0
+        for vf in vol_fields:
+            raw_vol = feat[vf]
+            if raw_vol is None or raw_vol == NULL or isinstance(raw_vol, bool):
+                vol = None
+                break
             try:
-                vol = float(raw_vol)
+                val = float(raw_vol)
             except (ValueError, TypeError):
                 vol = None
+                break
+            if math.isnan(val) or math.isinf(val):
+                vol = None
+                break
+            vol += val
 
         raw_link_id = feat['link_id']
         link_id = None if raw_link_id == NULL else raw_link_id
