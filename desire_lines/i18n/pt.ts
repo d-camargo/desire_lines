@@ -2400,5 +2400,30 @@
         <source>Desire Lines — Macro-simulation (Urban)</source>
         <translation>Desire Lines — Macrossimulação (Urbano)</translation>
     </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4447"/>
+        <source>Unknown demand class(es): {}</source>
+        <translation>Classe(s) de demanda desconhecida(s): {}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4557"/>
+        <source>{field} ({classes}): {n} post(s) · A {pct_a:.1f}% · A+B {pct_ab:.1f}% · %RMSE {rmse}</source>
+        <translation>{field} ({classes}): {n} posto(s) · A {pct_a:.1f}% · A+B {pct_ab:.1f}% · %RMSE {rmse}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4581"/>
+        <source>{field}: {n} post(s) excluded from total summary (covered by finer counts)</source>
+        <translation>{field}: {n} posto(s) excluído(s) do resumo total (cobertos por contagens mais detalhadas)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4593"/>
+        <source>Calibration (multiclass): {n} observation(s) — {per_row} — total: A {pct_a:.1f}% · A+B {pct_ab:.1f}% · %RMSE {rmse} — DNIT criterion (≥60% A, ≥95% A+B): {status} (factor {factor}){extra}</source>
+        <translation>Calibração (multiclasse): {n} observação(ões) — {per_row} — total: A {pct_a:.1f}% · A+B {pct_ab:.1f}% · %RMSE {rmse} — critério DNIT (≥60% A, ≥95% A+B): {status} (fator {factor}){extra}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4628"/>
+        <source>Post {} ({}): count {}, modeled {}, GEH {:.2f}</source>
+        <translation>Posto {} ({}): contagem {}, modelado {}, GEH {:.2f}</translation>
+    </message>
 </context>
 </TS>

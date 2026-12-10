@@ -112,7 +112,7 @@ All tables and layers that the urban panel saves to the *Output GeoPackage* carr
 | `urb_alocacao_<...>_sl`, `_sl_matriz` and `_sl_desejo` | **Select link analysis** button (the base is the name of the assignment layer, already prefixed) |
 | `urb_matriz_od_gravidade` | **Run gravity model** button |
 | `urb_matriz_od_classes` | **Import class matrices (XLSX/CSV)…** button |
-| `urb_calibracao_geh` | **Calibrate** button |
+| `urb_calibracao_geh` (single-class) or `urb_calibracao_geh_<field>` (multiclass, one per row) | **Calibrate** button |
 | `urb_alocacao_odme`, `urb_matriz_od_odme`, `urb_matriz_od_odme_classes` and `urb_calibracao_geh_odme_<field>` | **Estimate OD matrix (ODME)** button |
 | `urb_comparacao_<base>_x_<proposed>` (cut to 60 characters) | **Scenarios** tab |
 
