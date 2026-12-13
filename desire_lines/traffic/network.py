@@ -34,6 +34,26 @@ ANCHOR_AMBIGUITY_M = 0.5
 CONNECTOR_WARN_M = 1000.0
 DEGREES_SUSPECT_SPAN = 10.0
 
+_MAX_IDS_CAPACIDADE_AUSENTE = 10
+
+
+class CapacidadeAusenteError(ValueError):
+    """Erro levantado quando ``exigir_capacidade=True`` e links não têm capacidade > 0.
+
+    Attributes:
+        ids (list): Lista de ``link_id`` dos links sem capacidade informada (> 0).
+    """
+
+    def __init__(self, ids):
+        self.ids = list(ids)
+        total = len(self.ids)
+        amostra = ', '.join(str(lid) for lid in self.ids[:_MAX_IDS_CAPACIDADE_AUSENTE])
+        if total > _MAX_IDS_CAPACIDADE_AUSENTE:
+            amostra += ', ...'
+        msg = (f"{total} link(s) without informed capacity "
+               f"(capacity unit veh/day, no HCM fallback): {amostra}")
+        super().__init__(msg)
+
 
 class Arc(object):
     """Representa um arco direcionado na malha rodoviária.
@@ -196,7 +216,8 @@ def calculate_free_flow_time(length_m, ffs_kmh):
 
 def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=None, precision=3,
                         field_map=None, complemento=None, defaults=None,
-                        capacidade_em_ucp=False, tabela_classes=None):
+                        capacidade_em_ucp=False, tabela_classes=None,
+                        exigir_capacidade=False):
     """Constrói os arcos direcionados (1 ou 2 arcos por link) para um link rodoviário (D1, D5).
 
     Args:
@@ -217,9 +238,17 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
             (ex.: saída de ``params.ler_tabela_classes``); quando fornece ``lanes``,
             ``vel_livre`` ou ``cap_faixa``, a origem correspondente é ``'usuario'``
             (decisão 5).
+        exigir_capacidade (bool): Quando ``True``, não usa a capacidade calculada
+            (HCM ou classe urbana) como fallback quando a capacidade informada
+            não for > 0, levantando :class:`CapacidadeAusenteError`.
 
     Returns:
         tuple: (arc_fw, arc_bw) com os arcos direto e reverso (arc_bw é None quando mão única).
+
+    Raises:
+        ValueError: Se a geometria tiver menos de 2 pontos.
+        CapacidadeAusenteError: Se ``exigir_capacidade=True`` e a capacidade
+            informada não for > 0.
     """
     if not points or len(points) < 2:
         raise ValueError(f"Link {link_id} não possui geometria válida com ao menos 2 pontos.")
@@ -230,6 +259,16 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
     valores, origens = resolve(feature=feature, overrides=overrides, field_map=field_map,
                                complemento=complemento, defaults=defaults,
                                tabela_classes=tabela_classes)
+
+    cap_inf = valores.get('capacidade', 0.0)
+    try:
+        cap_val = float(cap_inf) if cap_inf is not None else 0.0
+    except (TypeError, ValueError):
+        cap_val = 0.0
+    cap_valida = math.isfinite(cap_val) and cap_val > 0.0
+    if exigir_capacidade and not cap_valida:
+        raise CapacidadeAusenteError([link_id])
+
     classe = _classe(valores)
     cap_faixa_usuario = False
     if classe in CAPACIDADE_POR_FAIXA_CLASSE:
@@ -264,13 +303,8 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
     else:
         cap_calc, scope = segment_capacity(valores)
 
-    cap_inf = valores.get('capacidade', 0.0)
-    try:
-        cap_val = float(cap_inf) if cap_inf is not None else 0.0
-    except (TypeError, ValueError):
-        cap_val = 0.0
-    cap = cap_val if cap_val > 0.0 else cap_calc
-    if cap_val <= 0.0 and cap_faixa_usuario:
+    cap = cap_val if cap_valida else cap_calc
+    if not cap_valida and cap_faixa_usuario:
         origens = dict(origens)
         origens['capacidade'] = 'usuario'
 
@@ -323,7 +357,7 @@ def build_directed_arcs(link_id, points, feature=None, overrides=None, length_m=
 
 def build_network(features, overrides=None, precision=3, id_field=None, field_map=None,
                   complementos=None, defaults=None, capacidade_em_ucp=False,
-                  tabela_classes=None):
+                  tabela_classes=None, exigir_capacidade=False):
     """Processa uma coleção de feições/links rodoviários e constrói a rede de arcos direcionados.
 
     Args:
@@ -338,14 +372,24 @@ def build_network(features, overrides=None, precision=3, id_field=None, field_ma
         capacidade_em_ucp (bool): Modo multiclasse; ver `build_directed_arcs`.
         tabela_classes (dict | None): Tabela por classe funcional urbana do usuário;
             ver `build_directed_arcs` (decisão 5).
+        exigir_capacidade (bool): Quando ``True``, exige capacidade informada > 0
+            em todos os links (sem fallback HCM ou classe urbana), acumulando os
+            ``link_id`` ausentes e levantando :class:`CapacidadeAusenteError` ao
+            final; ver `build_directed_arcs`.
 
     Returns:
         list: Lista de objetos Arc direcionados (1 ou 2 arcos por link).
+
+    Raises:
+        ValueError: Se ``id_field`` informado não existir na feição.
+        CapacidadeAusenteError: Se ``exigir_capacidade=True`` e ao menos um link
+            não tiver capacidade informada > 0.
     """
     arcs = []
     if not features:
         return arcs
     complementos = complementos or {}
+    sem_capacidade = []
 
     idx = 0
     for feat in features:
@@ -394,22 +438,30 @@ def build_network(features, overrides=None, precision=3, id_field=None, field_ma
         if not points or len(points) < 2:
             continue
 
-        fw, bw = build_directed_arcs(
-            link_id=link_id,
-            points=points,
-            feature=attr_dict,
-            overrides=overrides,
-            precision=precision,
-            field_map=field_map,
-            complemento=complementos.get(fid) if fid is not None else None,
-            defaults=defaults,
-            capacidade_em_ucp=capacidade_em_ucp,
-            tabela_classes=tabela_classes,
-        )
+        try:
+            fw, bw = build_directed_arcs(
+                link_id=link_id,
+                points=points,
+                feature=attr_dict,
+                overrides=overrides,
+                precision=precision,
+                field_map=field_map,
+                complemento=complementos.get(fid) if fid is not None else None,
+                defaults=defaults,
+                capacidade_em_ucp=capacidade_em_ucp,
+                tabela_classes=tabela_classes,
+                exigir_capacidade=exigir_capacidade,
+            )
+        except CapacidadeAusenteError as exc:
+            sem_capacidade.extend(exc.ids)
+            continue
         if fw is not None:
             arcs.append(fw)
         if bw is not None:
             arcs.append(bw)
+
+    if sem_capacidade:
+        raise CapacidadeAusenteError(sem_capacidade)
 
     return arcs
 
@@ -1397,6 +1449,7 @@ def anchor_centroids(
 
 __all__ = [
     'Arc',
+    'CapacidadeAusenteError',
     'CONNECTOR_LINK_ID',
     'MOVIMENTO_SCOPE',
     'VIRTUAL_SCOPES',

@@ -567,9 +567,9 @@ def resumo_to_layer(ind, stats, cenario, camada, atraso_intersecoes_veic_h=None)
     `metodo`, `iteracoes`, `gap` (NULL se None), `cenario`, `camada` e `data`
     (ISO). Quando presentes nos stats (issues #4, #7, #9, #11): `theta` e
     `theta_origem` (SUE; 'padrao' ou 'usuario'), `unidade_matriz`,
-    `periodo_h`, `fator_k`, `fator_d`, `fator_conversao`, `ucp_origem` e
-    `fator_k_origem` ('padrao' do preset ou 'usuario'), `classes` e
-    `arcos_antes`/`arcos_depois` (contração de nós de grau 2).
+    `unidade_capacidade`, `periodo_h`, `fator_k`, `fator_d`, `fator_conversao`,
+    `ucp_origem` e `fator_k_origem` ('padrao' do preset ou 'usuario'), `classes`
+    e `arcos_antes`/`arcos_depois` (contração de nós de grau 2).
 
     Args:
         ind (dict): Retorno de `scenarios.indicadores`.
@@ -621,6 +621,8 @@ def resumo_to_layer(ind, stats, cenario, camada, atraso_intersecoes_veic_h=None)
     # Multiclasse e fatores de conversão (issues #4, #7), só quando presentes nos stats
     if stats.get('unidade_matriz') is not None:
         linhas.append(('unidade_matriz', None, str(stats['unidade_matriz'])))
+    if stats.get('unidade_capacidade') is not None:
+        linhas.append(('unidade_capacidade', None, str(stats['unidade_capacidade'])))
     for chave in ('periodo_h', 'fator_k', 'fator_d', 'fator_conversao'):
         if stats.get(chave) is not None:
             linhas.append((chave, float(stats[chave]), None))

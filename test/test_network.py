@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from desire_lines.traffic import assignment, graph, network, params
 from desire_lines.traffic.network import (
     Arc,
+    CapacidadeAusenteError,
     node_key,
     extract_points,
     calculate_length_m,
@@ -1404,6 +1405,137 @@ class TestAgregarPorZona(unittest.TestCase):
             [(0, 'nó_livre', 7.0)])
         self.assertEqual(
             network.agregar_por_zona(None, self.CONECTORES), [])
+
+
+class TestExigirCapacidade(unittest.TestCase):
+    """Exigência de capacidade informada > 0 sem fallback HCM/classe urbana."""
+
+    PTS = [(0.0, 0.0), (1000.0, 0.0)]
+
+    @staticmethod
+    def _assinatura(arcs):
+        return [
+            (
+                a.arc_id, a.link_id, a.from_node, a.to_node,
+                a.length, a.t0, a.capacity, a.scope,
+                a.params, a.sources, a.geometry, a.forward,
+            )
+            for a in arcs
+        ]
+
+    def test_flag_false_gera_arcos_identicos_ao_padrao(self):
+        """exigir_capacidade=False devolve exatamente os mesmos arcos que o padrão."""
+        features = [
+            {'id': 'rod', 'geometry': self.PTS, 'attributes': {'tipo_pista': 'duplicada', 'faixas': 2}},
+            {'id': 'urb', 'geometry': self.PTS, 'attributes': {'highway': 'primary'}},
+            {'id': 'inf', 'geometry': self.PTS, 'attributes': {'capacidade': 15000.0}},
+        ]
+        padrao = build_network(features)
+        explicito = build_network(features, exigir_capacidade=False)
+        self.assertEqual(self._assinatura(explicito), self._assinatura(padrao))
+
+        fw_p, bw_p = build_directed_arcs('rod', self.PTS, feature={'tipo_pista': 'simples'})
+        fw_e, bw_e = build_directed_arcs(
+            'rod', self.PTS, feature={'tipo_pista': 'simples'}, exigir_capacidade=False
+        )
+        self.assertEqual(self._assinatura([fw_e, bw_e]), self._assinatura([fw_p, bw_p]))
+
+    def test_flag_true_um_link_sem_capacidade_levanta_erro_com_id(self):
+        """Flag True com 1 link sem capacidade (vazio, 0, None, texto) → erro com o id."""
+        casos = [
+            ('ausente', {}),
+            ('vazio', {'capacidade': ''}),
+            ('zero_int', {'capacidade': 0}),
+            ('zero_float', {'capacidade': 0.0}),
+            ('none', {'capacidade': None}),
+            ('texto', {'capacidade': 'nao_numerico'}),
+            ('negativo', {'capacidade': -500.0}),
+        ]
+        for nome, attrs in casos:
+            link_id = f'LINK_{nome}'
+            with self.subTest(caso=nome):
+                feat = {'id': link_id, 'geometry': self.PTS, 'attributes': attrs}
+                with self.assertRaises(CapacidadeAusenteError) as ctx_net:
+                    build_network([feat], exigir_capacidade=True)
+                err_net = ctx_net.exception
+                self.assertIsInstance(err_net, ValueError)
+                self.assertEqual(err_net.ids, [link_id])
+                self.assertIn(link_id, str(err_net))
+
+                with self.assertRaises(CapacidadeAusenteError) as ctx_arc:
+                    build_directed_arcs(
+                        link_id, self.PTS, feature=attrs, exigir_capacidade=True
+                    )
+                err_arc = ctx_arc.exception
+                self.assertEqual(err_arc.ids, [link_id])
+                self.assertIn(link_id, str(err_arc))
+
+    def test_doze_links_sem_capacidade_lista_dez_na_mensagem_e_doze_em_ids(self):
+        """12 links sem capacidade → mensagem com '12' e só 10 ids; err.ids com 12."""
+        ids_faltando = [f'L{i:02d}' for i in range(1, 13)]
+        features = [
+            {'id': lid, 'geometry': self.PTS, 'attributes': {}}
+            for lid in ids_faltando
+        ]
+        # Mistura um link válido para garantir que não entra na lista de faltantes
+        features.insert(5, {'id': 'L_OK', 'geometry': self.PTS, 'attributes': {'capacidade': 12000.0}})
+
+        with self.assertRaises(CapacidadeAusenteError) as ctx:
+            build_network(features, exigir_capacidade=True)
+
+        err = ctx.exception
+        msg = str(err)
+        self.assertEqual(err.ids, ids_faltando)
+        self.assertEqual(len(err.ids), 12)
+        self.assertIn('12', msg)
+        for lid in ids_faltando[:10]:
+            self.assertIn(lid, msg)
+        for lid in ids_faltando[10:]:
+            self.assertNotIn(lid, msg)
+        self.assertNotIn('L_OK', msg)
+
+    def test_override_global_de_capacidade_satisfaz_exigencia(self):
+        """Override global de capacidade (> 0) satisfaz exigir_capacidade=True."""
+        features = [
+            {'id': 1, 'geometry': self.PTS, 'attributes': {}},
+            {'id': 2, 'geometry': self.PTS, 'attributes': {'capacidade': 0}},
+            {'id': 3, 'geometry': self.PTS, 'attributes': {'highway': 'primary'}},
+        ]
+        arcs = build_network(
+            features, overrides={'capacidade': 18000.0}, exigir_capacidade=True
+        )
+        self.assertEqual(len(arcs), 6)
+        for arc in arcs:
+            self.assertAlmostEqual(arc.capacity, 18000.0)
+            self.assertEqual(arc.sources['capacidade'], 'usuario')
+
+    def test_classe_urbana_sem_capacidade_informada_bloqueia(self):
+        """Classe urbana sem capacidade informada bloqueia mesmo com tabela_classes."""
+        tabela = {'primary': {'lanes': 2, 'vel_livre': 60.0, 'cap_faixa': 1000.0}}
+        feat = {'id': 'URB_1', 'geometry': self.PTS, 'attributes': {'highway': 'primary'}}
+
+        with self.assertRaises(CapacidadeAusenteError) as ctx:
+            build_network([feat], exigir_capacidade=True)
+        self.assertEqual(ctx.exception.ids, ['URB_1'])
+
+        with self.assertRaises(CapacidadeAusenteError) as ctx_tab:
+            build_network([feat], tabela_classes=tabela, exigir_capacidade=True)
+        self.assertEqual(ctx_tab.exception.ids, ['URB_1'])
+
+        # Com capacidade informada > 0, classe urbana passa e mantém escopo 'urbano'
+        feat_ok = {
+            'id': 'URB_OK',
+            'geometry': self.PTS,
+            'attributes': {'highway': 'primary', 'capacidade': 22000.0},
+        }
+        arcs = build_network([feat_ok], exigir_capacidade=True)
+        self.assertEqual(len(arcs), 2)
+        self.assertAlmostEqual(arcs[0].capacity, 22000.0)
+        self.assertEqual(arcs[0].scope, 'urbano')
+
+    def test_erro_exportado_em_all(self):
+        """CapacidadeAusenteError está exportado em network.__all__."""
+        self.assertIn('CapacidadeAusenteError', network.__all__)
 
 
 if __name__ == '__main__':

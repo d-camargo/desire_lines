@@ -51,9 +51,10 @@ PRESET_PNT = [
     ('Matriz_P_II', 2.0, True),
 ]
 
-# Fator K do preset: razão cap/hora ÷ cap/dia da tabela de capacidades por tipo
-# de pista do DNIT (2026), cap/dia = 10 × cap/hora; é uma inferência da tabela,
-# não um K declarado.
+# Fator K do preset: K = 0,10 é a razão cap/hora ÷ cap/dia da Tabela 3.1 do
+# DNIT (2023–2026), uma inferência e não um parâmetro declarado. O K não é
+# parâmetro do modelo do DNIT; com capacidade diária na camada, o caminho
+# equivalente é `Unidade da capacidade = veh/dia`.
 PRESET_PNT_K = 0.10
 
 

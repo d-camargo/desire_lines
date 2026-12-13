@@ -351,6 +351,100 @@ class PtBrTranslationsTest(unittest.TestCase):
             rodoviario.tr('Intersection control feature #{} has empty geometry; ignored.'),
             'A feição #{} do controle de interseção tem geometria vazia; ignorada.')
 
+    def test_pt_capacity_unit_strings(self):
+        """Strings de unidade da capacidade (issue #37) estão traduzidas e formatam corretamente."""
+        file_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm')
+        translator = QTranslator()
+        self.assertTrue(translator.load(file_path))
+        QCoreApplication.installTranslator(translator)
+        self.addCleanup(QCoreApplication.removeTranslator, translator)
+
+        casos = {
+            'Capacity unit': 'Unidade da capacidade',
+            'veh/h': 'veíc/h',
+            'veh/day (AADT)': 'veíc/dia (VMDa)',
+            '{0} link(s) without informed capacity (capacity unit veh/day, '
+            'no HCM fallback): {1}':
+                '{0} link(s) sem capacidade informada (unidade da capacidade '
+                'veíc/dia, sem fallback HCM): {1}',
+            'Unit of the link capacity column. With veh/day, the OD matrix '
+            'must also be veh/day, peak-hour factor K is ignored, and every '
+            'link must have an informed capacity (no HCM fallback).':
+                'Unidade da coluna de capacidade dos links. Com veíc/dia, a '
+                'matriz OD também precisa estar em veíc/dia, o fator de hora '
+                'de pico K é ignorado e todo link precisa ter capacidade '
+                'informada (sem fallback HCM).',
+            'PNT = Pesquisa Nacional de Tráfego. Fills the three PNT classes '
+            '(L, P_I, P_II) with the DNIT PCE values, matrix unit veh/day (AADT), '
+            'capacity unit veh/h and K = 0.10 (cap/h ÷ cap/day ratio inferred '
+            'from DNIT Table 3.1; not a DNIT model parameter). With daily '
+            'capacities on the layer, switch Capacity unit to veh/day instead. '
+            'Editable.':
+                'PNT = Pesquisa Nacional de Tráfego. Preenche as três classes '
+                'da PNT (L, P_I, P_II) com as UCP do DNIT, unidade da matriz '
+                'veíc/dia (VMDa), unidade da capacidade veíc/h e K = 0,10 '
+                '(razão cap/h ÷ cap/dia inferida da Tabela 3.1 do DNIT; não é '
+                'parâmetro do modelo do DNIT). Com capacidades diárias na '
+                'camada, troque Unidade da capacidade para veíc/dia. Editável.',
+            'The capacity unit is veh/day: set the matrix unit to '
+            'veh/day (AADT) before running.':
+                'A unidade da capacidade é veíc/dia: defina a unidade da matriz '
+                'como veíc/dia (VMDa) antes de executar.',
+            'The capacity unit is veh/day: disable "Flow-dependent '
+            'intersection delay (Akçelik approach)" before running '
+            '(approach capacities are hourly).':
+                'A unidade da capacidade é veíc/dia: desmarque "Atraso '
+                'dependente do fluxo em interseções (aproximação Akçelik)" '
+                'antes de executar (as capacidades de aproximação são horárias).',
+            'matrix unit: veh/day (AADT), capacity unit: veh/day (no K)':
+                'unidade da matriz: veíc/dia (VMDa), unidade da capacidade: '
+                'veíc/dia (sem K)',
+            'capacity in PCE/day (heavy vehicles enter through the PCE, '
+            'without the HCM f_HV)':
+                'capacidade em UCP/dia (os pesados entram pela UCP, sem o '
+                'f_HV do HCM)',
+            'Sets the Model → count factor to 1/f (f = D from the '
+            'two-way setting) so daily modelled flows compare against '
+            'counts in the matrix unit.':
+                'Define o fator modelo → contagem como 1/f (f = D da opção de '
+                'dois sentidos) para comparar os fluxos modelados diários com '
+                'contagens na unidade da matriz.',
+            'counts compared as daily volumes (factor 1); '
+            'for counts in the matrix unit use 1/f = {:g}':
+                'contagens comparadas como volumes diários (fator 1); '
+                'para contagens na unidade da matriz use 1/f = {:g}',
+            'Capacity unit: {0}': 'Unidade da capacidade: {0}',
+            'Volumes are in veh/day (AADT).':
+                'Os volumes estão em veíc/dia (VMDa).',
+            'Warning: the scenarios have different capacity units '
+            '(veh/h vs veh/day); the volumes are not comparable.':
+                'Atenção: os cenários têm unidades de capacidade diferentes '
+                '(veíc/h vs veíc/dia); os volumes não são comparáveis.',
+        }
+        for origem, esperado in casos.items():
+            self.assertEqual(
+                QCoreApplication.translate('TrafficAssignmentPanel', origem),
+                esperado,
+            )
+
+        self.assertEqual(
+            QCoreApplication.translate(
+                'TrafficAssignmentPanel', 'Capacity unit: {0}'
+            ).format('veh/day (AADT)'),
+            'Unidade da capacidade: veh/day (AADT)',
+        )
+        self.assertEqual(
+            QCoreApplication.translate(
+                'TrafficAssignmentPanel',
+                'counts compared as daily volumes (factor 1); '
+                'for counts in the matrix unit use 1/f = {:g}',
+            ).format(2.0),
+            'contagens comparadas como volumes diários (fator 1); '
+            'para contagens na unidade da matriz use 1/f = 2',
+        )
+
 
 if __name__ == "__main__":
     suite = unittest.makeSuite(PtBrTranslationsTest)
