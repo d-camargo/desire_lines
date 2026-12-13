@@ -2490,5 +2490,10 @@
         <source>Warning: the scenarios have different capacity units (veh/h vs veh/day); the volumes are not comparable.</source>
         <translation>Atenção: os cenários têm unidades de capacidade diferentes (veíc/h vs veíc/dia); os volumes não são comparáveis.</translation>
     </message>
+    <message>
+        <location filename="../traffic_panel.py" line="3558"/>
+        <source>SciPy is not available in the QGIS Python environment; the assignment uses the pure-Python shortest path (heapq), which is slow and runs on a single core. To enable the compiled engine, install SciPy and restart QGIS. Windows (OSGeo4W Shell): python -m pip install scipy. QGIS Flatpak: flatpak run --command=python3 org.qgis.qgis -m pip install --user scipy{} (the Flatpak has no pip3, only python3 -m pip). Other Linux/macOS: python3 -m pip install --user scipy (or the python3-scipy package of your distribution).</source>
+        <translation>O SciPy não está disponível no ambiente Python do QGIS; a alocação usa o caminho mínimo em Python puro (heapq), que é lento e roda em um único núcleo. Para habilitar o motor compilado, instale o SciPy e reinicie o QGIS. Windows (OSGeo4W Shell): python -m pip install scipy. QGIS Flatpak: flatpak run --command=python3 org.qgis.qgis -m pip install --user scipy{} (no Flatpak não existe pip3, só python3 -m pip). Demais Linux/macOS: python3 -m pip install --user scipy (ou o pacote python3-scipy da distribuição).</translation>
+    </message>
 </context>
 </TS>

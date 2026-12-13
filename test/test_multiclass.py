@@ -5,7 +5,7 @@ import gc
 import math
 import unittest
 
-from desire_lines.traffic.assignment import aon_load, assign
+from desire_lines.traffic.assignment import aon_load, assign, bpr_time
 from desire_lines.traffic.graph import build_graph
 from desire_lines.traffic.multiclass import (
     PRESET_PNT,
@@ -70,11 +70,43 @@ class TestEquivalenciaClasseUnica(unittest.TestCase):
                 self._comparar(ga, gb, ga.arcs, pares, metodo, 12)
 
     def test_sioux_falls(self):
+        # Sioux Falls tem t0 inteiros com empates de caminho mínimo; com
+        # AON_MOTOR='scipy' em `assign` e `heapq` em `assign_multiclasse`,
+        # os empates podem se resolver por arcos distintos na iteração 1.
+        # Comparamos invariantes e custo total (t0 no AoN; TSTT nos métodos
+        # iterativos, com iterações suficientes para convergir ao mesmo UE).
+        iters_por_metodo = {'aon': 1, 'msa': 60, 'fw': 40, 'cfw': 30, 'bfw': 30}
         for metodo in METODOS:
             with self.subTest(metodo=metodo):
                 ga, arcs, trips = _sioux()
                 gb = build_graph(arcs)
-                self._comparar(ga, gb, arcs, trips, metodo, 6)
+                max_iter = iters_por_metodo[metodo]
+                ref, hist_ref, st_ref = assign(
+                    ga, arcs=arcs, od_pairs=trips, method=metodo,
+                    max_iter=max_iter, gap_tol=1e-9)
+                got, hist, st = assign_multiclasse(
+                    gb, arcs=arcs, classes=[Classe('A', trips, 1.0, False)],
+                    method=metodo, max_iter=max_iter, gap_tol=1e-9)
+                self.assertEqual(len(ref), len(got))
+                for a, b in zip(got, st['fluxos_classe']['A']):
+                    self.assertAlmostEqual(a, b, delta=1e-9)
+                self.assertEqual(len(hist_ref), len(hist))
+                self.assertEqual(st['alocados'], st_ref['alocados'])
+                self.assertEqual(st['metodo'], metodo)
+                self.assertEqual(st['classes'], [('A', 1.0, False)])
+                if metodo == 'aon':
+                    c_ref = sum(f * arc.t0 for f, arc in zip(ref, arcs))
+                    c_got = sum(f * arc.t0 for f, arc in zip(got, arcs))
+                    self.assertAlmostEqual(c_ref, c_got, delta=1e-6)
+                else:
+                    tstt_ref = sum(
+                        f * bpr_time(arc.t0, f, arc.capacity)
+                        for f, arc in zip(ref, arcs))
+                    tstt_got = sum(
+                        f * bpr_time(arc.t0, f, arc.capacity)
+                        for f, arc in zip(got, arcs))
+                    self.assertLessEqual(
+                        abs(tstt_ref - tstt_got) / tstt_ref, 0.01)
 
 
 class TestDuasClasses(unittest.TestCase):

@@ -1,7 +1,9 @@
 # coding=utf-8
-"""Carga All-or-Nothing com o Dijkstra compilado do SciPy (protótipo).
+"""Carga All-or-Nothing com o Dijkstra compilado do SciPy.
 
-Mesma interface e mesmas estatísticas de `assignment.aon_load`, mas:
+Motor padrão de `assignment.aon_load` quando numpy/SciPy estão disponíveis
+(com volta automática para o Dijkstra em Python puro de `graph.py` caso
+contrário). Mesma interface e mesmas estatísticas de `assignment.aon_load`, mas:
 
 - o caminho mínimo vem de `scipy.sparse.csgraph.dijkstra`, em C, rodando várias
   origens por chamada (lotes limitados por memória, `_MAX_CELULAS`);
@@ -17,7 +19,9 @@ nunca estaria num caminho mínimo.
 
 Empates de caminho: com dois caminhos de custo igual, o SciPy pode escolher um
 diferente do `heapq`. O custo de cada rota é o mesmo, mas o fluxo por arco
-pode divergir nesses empates.
+pode divergir nesses empates — na rede Sioux Falls (`t0` inteiros, 76 arcos),
+o AoN a fluxo livre difere em 27 dos 76 arcos (máx. |Δfluxo| = 2 400 por arco),
+com o mesmo custo total (Σ fluxo×custo) e convergência equivalente em FW/BFW.
 
 Se numpy/SciPy não estiverem instalados, `DISPONIVEL` fica False e quem chama
 deve usar o Dijkstra em Python puro de `graph.py`.

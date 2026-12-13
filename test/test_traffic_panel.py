@@ -7054,6 +7054,81 @@ class TrafficAssignmentPanelTest(_PanelTestBase):
         self.assertGreater(len(movs), 0)
         self.assertEqual(len(zone_node), 2)
 
+    # --- Aviso no log ao cair no motor AoN em Python puro (heapq) -----------
+
+    def test_avisa_motor_aon_loga_warning_no_fallback(self):
+        """Com AON_MOTOR='scipy' e SciPy indisponível, _avisa_motor_aon loga Warning com dica Flatpak."""
+        from qgis.core import Qgis
+        from desire_lines.traffic import aon_csgraph
+
+        with patch.object(assignment, 'AON_MOTOR', 'scipy'), \
+             patch.object(aon_csgraph, 'DISPONIVEL', False), \
+             patch('desire_lines.traffic_panel.QgsMessageLog.logMessage') as mock_log:
+            self.dialog._avisa_motor_aon()
+
+        mock_log.assert_called_once()
+        msg, tag, level = mock_log.call_args.args
+        self.assertEqual(tag, 'Desire Lines')
+        self.assertEqual(level, Qgis.MessageLevel.Warning)
+        self.assertIn('flatpak run --command=python3 org.qgis.qgis -m pip install', msg)
+        self.assertIn('--user scipy', msg)
+        self.assertIn('OSGeo4W', msg)
+        self.assertIn('python3-scipy', msg)
+
+    def test_avisa_motor_aon_silencioso_com_scipy_ou_motor_python(self):
+        """Com SciPy disponível ou com AON_MOTOR='python', _avisa_motor_aon não loga."""
+        from desire_lines.traffic import aon_csgraph
+
+        for motor, disponivel in (('scipy', True), ('python', False), ('python', True)):
+            with self.subTest(motor=motor, disponivel=disponivel):
+                with patch.object(assignment, 'AON_MOTOR', motor), \
+                     patch.object(aon_csgraph, 'DISPONIVEL', disponivel), \
+                     patch('desire_lines.traffic_panel.QgsMessageLog.logMessage') as mock_log:
+                    self.dialog._avisa_motor_aon()
+                mock_log.assert_not_called()
+
+    def test_avisa_motor_aon_chamado_nos_quatro_runners(self):
+        """run_assignment, run_select_link, run_gravity_model e run_odme chamam _avisa_motor_aon."""
+        d = self.dialog
+        mock_iface = MagicMock()
+        for runner_name in (
+            'run_assignment',
+            'run_select_link',
+            'run_gravity_model',
+            'run_odme',
+        ):
+            with self.subTest(runner=runner_name):
+                with patch('desire_lines.traffic_panel.iface', mock_iface), \
+                     patch('desire_lines.ui_common.iface', mock_iface), \
+                     patch.object(d, '_input_conversion', return_value=(False, None)), \
+                     patch.object(d, '_avisa_motor_aon') as mock_avisa:
+                    getattr(d, runner_name)()
+                mock_avisa.assert_called_once_with()
+
+    def test_avisa_motor_aon_traducao_pt_br(self):
+        """Mensagem de fallback de _avisa_motor_aon sai traduzida em PT-BR com DesireLines_pt.qm."""
+        from qgis.PyQt.QtCore import QCoreApplication, QTranslator
+        from desire_lines.traffic import aon_csgraph
+
+        qm_path = os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)),
+            'desire_lines', 'i18n', 'DesireLines_pt.qm',
+        )
+        translator = QTranslator()
+        self.assertTrue(translator.load(qm_path))
+        QCoreApplication.installTranslator(translator)
+        self.addCleanup(QCoreApplication.removeTranslator, translator)
+
+        with patch.object(assignment, 'AON_MOTOR', 'scipy'), \
+             patch.object(aon_csgraph, 'DISPONIVEL', False), \
+             patch('desire_lines.traffic_panel.QgsMessageLog.logMessage') as mock_log:
+            self.dialog._avisa_motor_aon()
+
+        mock_log.assert_called_once()
+        msg = mock_log.call_args.args[0]
+        self.assertIn('não está disponível', msg)
+        self.assertIn('flatpak run --command=python3 org.qgis.qgis -m pip install', msg)
+
 
 class UrbanPanelTest(_PanelTestBase):
     """Urban panel (UrbanPanel): the urban-only controls and their behaviour (#31)."""

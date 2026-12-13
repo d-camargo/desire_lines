@@ -3545,6 +3545,31 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return g, arcs, zone_node, od_pairs, unmatched, od_ids
         return g, arcs, zone_node, od_pairs, unmatched
 
+    def _avisa_motor_aon(self):
+        """Log a warning when AoN falls back from SciPy to pure-Python heapq."""
+        if assignment.AON_MOTOR != 'scipy' or assignment.motor_aon_efetivo() == 'scipy':
+            return
+        try:
+            import numpy
+            pin = ' "numpy=={}"'.format(numpy.__version__)
+        except ImportError:
+            pin = ''
+        QgsMessageLog.logMessage(
+            self.tr(
+                'SciPy is not available in the QGIS Python environment; the '
+                'assignment uses the pure-Python shortest path (heapq), which is '
+                'slow and runs on a single core. To enable the compiled engine, '
+                'install SciPy and restart QGIS. Windows (OSGeo4W Shell): '
+                'python -m pip install scipy. QGIS Flatpak: flatpak run '
+                '--command=python3 org.qgis.qgis -m pip install --user scipy{} '
+                '(the Flatpak has no pip3, only python3 -m pip). Other Linux/macOS: '
+                'python3 -m pip install --user scipy (or the python3-scipy package '
+                'of your distribution).'
+            ).format(pin),
+            'Desire Lines',
+            Qgis.MessageLevel.Warning,
+        )
+
     def run_assignment(self):
         """"Assign": build the network, run AoN or MSA/BPR and publish the flows.
 
@@ -3554,6 +3579,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         — 'n/a' under AoN, where capacity never fed back into cost, so v/c
         above 1 means overload rather than equilibrium.
         """
+        self._avisa_motor_aon()
         method = self._traffic_method()
         scenario_name = self.taScenarioName.text().strip()
         ind = None
@@ -3782,6 +3808,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def run_select_link(self):
         """"Select link analysis": decompose traffic crossing selected arcs or posts (D4/D5)."""
+        self._avisa_motor_aon()
         if self._traffic_method() == 'sue':
             self._push_message(
                 self.tr(
@@ -4107,6 +4134,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         in the unit of the input matrix; only the assignment callback applies
         the factor, so ``matriz_od_gravidade`` comes back in that same unit.
         """
+        self._avisa_motor_aon()
         if self._is_multiclass():
             self._push_message(self.tr(
                 'The gravity model supports a single demand class only: '
@@ -5328,6 +5356,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def run_odme(self):
         """Estimate the OD matrix from traffic counts via bi-level Spiess ODME (D3, D4, D5, D6)."""
+        self._avisa_motor_aon()
         if self._traffic_method() == 'sue':
             self._push_message(
                 self.tr(
