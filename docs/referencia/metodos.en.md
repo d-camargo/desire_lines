@@ -384,6 +384,36 @@ On larger networks (~50,000-arc envelope), the SciPy engine speeds up AoN loadin
 
 * **Other Linux and macOS**: on native Linux installations, install your distribution's package (e.g. `sudo apt install python3-scipy` or `sudo dnf install python3-scipy`) or run `python3 -m pip install scipy` with the Python interpreter used by QGIS; on macOS (official QGIS installer), run `/Applications/QGIS.app/Contents/MacOS/bin/python3 -m pip install scipy` (adjusting the app bundle path if needed).
 
+### AoN loading on 2 cores (benchmark)
+
+Measured by `scripts/bench_aon.py` (`--trabalhadores 1` and `--trabalhadores 2`, each mode in a dedicated process; with 2 workers, the executor is pre-warmed before timing; best of 20 runs on Sioux Falls and 1 run on the synthetic grids), evaluating parallel execution of the SciPy engine ([`traffic/aon_csgraph.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/aon_csgraph.py)) on the same six scenarios from the previous subsection.
+
+* **Measurement date**: 2026-12-13.
+* **Machine and versions**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7.8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3, numpy 1.26.4, SciPy 1.17.1.
+* **GIL measurement (D1)**: measured on 2026-12-13 (SciPy 1.17.1, graph with $n = 5{,}000$ nodes and 400 origins on 2 vCPUs), `scipy.sparse.csgraph.dijkstra` **does not release the GIL** — threaded execution reached only **1.01×** against serial execution. Parallelism therefore uses separate processes (`ProcessPoolExecutor` with the `spawn` context) and an isolated worker module (`traffic/_paralelo/dl_aon_trabalhador.py`, kept outside the `desire_lines` package tree so child processes import only `numpy` and `SciPy`, without triggering `desire_lines/__init__.py` or QGIS).
+
+| Scenario | SciPy time (1 worker) | SciPy time (2 workers) | Factor (2w vs. 1w) | Max flow diff. |
+|---|---:|---:|---:|---:|
+| Sioux Falls (AoN)¹ | 0.001 s | 0.001 s | 1.00× | `0.00e+00` |
+| 30×30 grid, 100 zones (AoN)¹ | 0.038 s | 0.036 s | 1.06× | `5.46e-12` |
+| 70×70 grid, 300 zones (AoN) | 0.674 s | 0.409 s | 1.65× | `7.28e-11` |
+| 120×120 grid, 600 zones (AoN) | 4.826 s | 2.503 s | 1.93× | `2.33e-10` |
+| Sioux Falls (FW×50)¹ | 0.10 s | 0.11 s | 0.91× | `0.00e+00` |
+| 70×70 grid, 300 zones (MSA×10) | 7.79 s | 4.34 s | 1.79× | `2.91e-11` |
+| **Run peak memory** (`getrusage`, parent / children / total)² | **321.4 / 38.9 / 360.3 MiB** | **323.5 / 134.5 / 458.0 MiB** | **1.27× (+97.7 MiB)** | — |
+
+¹ *Sioux Falls* ($24 \times 24 = 576$ cells) and *30×30 grid, 100 zones* ($100 \times 901 = 90{,}100$ cells) fall below `_MIN_CELULAS_PARALELO` (`1,000,000`) and run serially in both modes. Across all 6 scenarios, `np.allclose` between 1-worker and 2-worker flows is `True`.
+² Measured via `resource.getrusage` at the end of each process (`RUSAGE_SELF` for the parent + `RUSAGE_CHILDREN` after `encerrar_trabalhadores()`, in MiB). With `--trabalhadores 1`, the `38.9 MiB` child peak comes from the helper subprocess spawned by `import scipy`; with `--trabalhadores 2`, the `134.5 MiB` reflects the peak RSS of a worker process.
+
+On networks above the parallel threshold, 2-core execution speeds up the SciPy engine by **1.65×** on the 70×70 grid (0.674 s → 0.409 s), **1.79×** on `MSA×10` over the same grid (7.79 s → 4.34 s, reusing the persistent pool across iterations), and **1.93×** on the 120×120 grid with 600 zones (4.826 s → 2.503 s, close to the 2× ceiling on 2 vCPUs).
+
+**Memory limit, lifecycle and fallback.**
+
+* **Configuration and threshold**: `aon_csgraph.AON_TRABALHADORES` defaults to **2** (no UI toggle; setting `1` forces serial execution). The worker pool is only used when `AON_TRABALHADORES > 1`, there are at least 2 origins, and `origins × nodes ≥ _MIN_CELULAS_PARALELO` (`1,000,000`), avoiding IPC overhead on small networks.
+* **Memory budget split per worker**: the global cap `_MAX_CELULAS = 20,000,000` `(origins × nodes)` cells for the `dist` (8 B) + `pred` (4 B) matrices (~240 MB peak) is divided by `AON_TRABALHADORES` (`_MAX_CELULAS // trab // n`, also bounded by `ceil(origins / trab)`). Each worker processes smaller sub-batches, keeping the combined `dist`/`pred` peak around ~240 MB instead of multiplying it by the core count.
+* **Worker lifecycle**: the `spawn` pool is created on demand (inside QGIS, `_python_executavel()` locates the matching Python interpreter when `sys.executable` points to the QGIS binary), reused across equilibrium iterations, and shut down by `encerrar_trabalhadores()` at the end of each panel run, in `DesireLines.unload()`, and via `atexit`, so idle workers do not retain RAM between runs.
+* **Automatic fallback**: if parallel execution fails with any exception (for example, failing to locate the Python executable or a `spawn`/IPC error), the plugin terminates the workers, disables parallelism for the remainder of the QGIS session (`_PARALELO_DESATIVADO = True`), logs a single warning (`Desire Lines`), and immediately reruns the loading on 1 core without aborting the assignment.
+
 ---
 
 ## 6. Validation on Sioux Falls

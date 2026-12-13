@@ -5,6 +5,7 @@ Pula tudo se numpy/SciPy não estiverem disponíveis.
 """
 import random
 import unittest
+from unittest import mock
 
 from desire_lines.traffic import aon_csgraph, assignment
 from desire_lines.traffic.graph import Graph
@@ -177,6 +178,106 @@ class SiouxFallsEmpatesTest(unittest.TestCase):
                 self.assertLessEqual(abs(gap_py - gap_sc), 5e-3)
                 self.assertLessEqual(
                     abs(tstt_py - tstt_sc) / max(1.0, tstt_py), 5e-3)
+
+
+@unittest.skipUnless(aon_csgraph.DISPONIVEL, 'numpy/SciPy indisponíveis')
+class AonCsgraphParaleloTest(AonCsgraphTest):
+    """Reexecuta `AonCsgraphTest` no modo paralelo com vários sublotes por trabalhador."""
+
+    def setUp(self):
+        super().setUp()
+        self._ant_trab = aon_csgraph.AON_TRABALHADORES
+        self._ant_min = aon_csgraph._MIN_CELULAS_PARALELO
+        self._ant_max = aon_csgraph._MAX_CELULAS
+        aon_csgraph.encerrar_trabalhadores(reativar=True)
+        aon_csgraph.AON_TRABALHADORES = 2
+        aon_csgraph._MIN_CELULAS_PARALELO = 0
+        # 20 origens × 145 nós -> 2 blocos de 10 origens, lote = 3 (4 sublotes/trabalhador).
+        aon_csgraph._MAX_CELULAS = 900
+
+    def tearDown(self):
+        desativado = aon_csgraph._PARALELO_DESATIVADO
+        try:
+            aon_csgraph.AON_TRABALHADORES = self._ant_trab
+            aon_csgraph._MIN_CELULAS_PARALELO = self._ant_min
+            aon_csgraph._MAX_CELULAS = self._ant_max
+        finally:
+            aon_csgraph.encerrar_trabalhadores(reativar=True)
+            super().tearDown()
+        self.assertFalse(desativado)
+
+
+@unittest.skipUnless(aon_csgraph.DISPONIVEL, 'numpy/SciPy indisponíveis')
+class AonCsgraphModoParaleloTest(unittest.TestCase):
+    """Testes específicos do modo paralelo (Sioux Falls, fallback e encerramento)."""
+
+    def setUp(self):
+        self._ant_trab = aon_csgraph.AON_TRABALHADORES
+        self._ant_min = aon_csgraph._MIN_CELULAS_PARALELO
+        self._ant_max = aon_csgraph._MAX_CELULAS
+        aon_csgraph.encerrar_trabalhadores(reativar=True)
+
+    def tearDown(self):
+        try:
+            aon_csgraph.AON_TRABALHADORES = self._ant_trab
+            aon_csgraph._MIN_CELULAS_PARALELO = self._ant_min
+            aon_csgraph._MAX_CELULAS = self._ant_max
+        finally:
+            aon_csgraph.encerrar_trabalhadores(reativar=True)
+
+    def test_sioux_falls_um_vs_dois_trabalhadores(self):
+        arcs, od = _sioux_falls()
+        aon_csgraph._MIN_CELULAS_PARALELO = 0
+
+        aon_csgraph.AON_TRABALHADORES = 1
+        f1, s1 = aon_csgraph.aon_load(Graph(arcs), od_pairs=od)
+
+        aon_csgraph.AON_TRABALHADORES = 2
+        f2, s2 = aon_csgraph.aon_load(Graph(arcs), od_pairs=od)
+
+        self.assertIsNotNone(aon_csgraph._EXECUTOR)
+        self.assertFalse(aon_csgraph._PARALELO_DESATIVADO)
+        self.assertEqual(s1, s2)
+        self.assertTrue(aon_csgraph.np.allclose(f1, f2))
+
+    def test_fallback_em_oserror_avisa_uma_vez(self):
+        arcs, od = _grade(seed=13)
+        aon_csgraph.AON_TRABALHADORES = 1
+        f_serial, s_serial = aon_csgraph.aon_load(Graph(arcs), od_pairs=od)
+
+        aon_csgraph.AON_TRABALHADORES = 2
+        aon_csgraph._MIN_CELULAS_PARALELO = 0
+
+        with mock.patch.object(
+            aon_csgraph, '_python_executavel', side_effect=OSError('sem spawn')
+        ) as mock_exe, mock.patch.object(aon_csgraph, '_avisar') as mock_avisar:
+            f1, s1 = aon_csgraph.aon_load(Graph(arcs), od_pairs=od)
+            f2, s2 = aon_csgraph.aon_load(Graph(arcs), od_pairs=od)
+
+        self.assertTrue(aon_csgraph._PARALELO_DESATIVADO)
+        self.assertIsNone(aon_csgraph._EXECUTOR)
+        self.assertEqual(mock_exe.call_count, 1)
+        self.assertEqual(mock_avisar.call_count, 1)
+        self.assertEqual(s1, s_serial)
+        self.assertEqual(s2, s_serial)
+        self.assertTrue(aon_csgraph.np.allclose(f1, f_serial))
+        self.assertTrue(aon_csgraph.np.allclose(f2, f_serial))
+
+    def test_encerrar_trabalhadores_idempotente_e_zera_executor(self):
+        aon_csgraph.encerrar_trabalhadores()
+        self.assertIsNone(aon_csgraph._EXECUTOR)
+
+        arcs, od = _grade(seed=17)
+        aon_csgraph.AON_TRABALHADORES = 2
+        aon_csgraph._MIN_CELULAS_PARALELO = 0
+        aon_csgraph.aon_load(Graph(arcs), od_pairs=od)
+        self.assertIsNotNone(aon_csgraph._EXECUTOR)
+
+        aon_csgraph.encerrar_trabalhadores()
+        self.assertIsNone(aon_csgraph._EXECUTOR)
+
+        aon_csgraph.encerrar_trabalhadores()
+        self.assertIsNone(aon_csgraph._EXECUTOR)
 
 
 if __name__ == '__main__':
