@@ -6154,6 +6154,571 @@ class TrafficAssignmentPanelTest(_PanelTestBase):
         self.assertIn('D', d.last_message[1])
         self.assertAlmostEqual(d.taCalibFactor.value(), 2.5, places=4)
 
+    # --- Capacity unit selector (issue #37, Decisões 3 e 7) -----------------
+
+    def test_capacity_unit_default_is_hour_and_helper(self):
+        """taCapacityUnit nasce em 'hora', sem colisão no taAssignGrid, com tooltip e _capacity_daily()."""
+        d = self.dialog
+        self.assertTrue(d.taAssignGroup.isAncestorOf(d.taLabelCapacityUnit))
+        self.assertTrue(d.taAssignGroup.isAncestorOf(d.taCapacityUnit))
+        self.assertEqual(d.taCapacityUnit.count(), 2)
+        self.assertEqual(
+            [d.taCapacityUnit.itemData(i) for i in range(d.taCapacityUnit.count())],
+            ['hora', 'dia'],
+        )
+        self.assertEqual(d.taCapacityUnit.currentData(), 'hora')
+        self.assertFalse(d._capacity_daily())
+
+        tip = d.taCapacityUnit.toolTip()
+        self.assertIn('veh/day', tip)
+        self.assertIn('K', tip)
+        self.assertIn('HCM', tip)
+
+        # Sem sobreposição de célula no taAssignGrid
+        grid = d.taAssignGrid
+        cells = [
+            grid.getItemPosition(grid.indexOf(w))[:2]
+            for w in (
+                d.taLabelPeriodHours, d.taPeriodHours,
+                d.taLabelCapacityUnit, d.taCapacityUnit,
+                d.taMatrixUnit, d.taPeakFactorK,
+                d.taTwoWayCheck, d.taDirSplit, d.taSkimCheck,
+            )
+        ]
+        self.assertEqual(len(cells), len(set(cells)))
+
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        self.assertTrue(d._capacity_daily())
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('hora'))
+        self.assertFalse(d._capacity_daily())
+
+    def test_capacity_unit_daily_disables_k_and_gates_calib_button_on_two_way(self):
+        """Com capacidade em 'dia', K e seu rótulo ficam desabilitados e taApplyCalibFactor segue two-way."""
+        d = self.dialog
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taTwoWayCheck.setChecked(False)
+        self.assertTrue(d.taPeakFactorK.isEnabled())
+        self.assertTrue(d.taLabelPeakFactorK.isEnabled())
+        self.assertTrue(d.taApplyCalibFactor.isEnabled())
+
+        # Capacidade em dia -> K/rótulo desabilitados; botão 1/f desabilitado sem two-way
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        self.assertFalse(d.taPeakFactorK.isEnabled())
+        self.assertFalse(d.taLabelPeakFactorK.isEnabled())
+        self.assertFalse(d.taApplyCalibFactor.isEnabled())
+
+        # Com two-way ligado -> botão 1/f habilita, K permanece desabilitado
+        d.taTwoWayCheck.setChecked(True)
+        self.assertFalse(d.taPeakFactorK.isEnabled())
+        self.assertFalse(d.taLabelPeakFactorK.isEnabled())
+        self.assertTrue(d.taApplyCalibFactor.isEnabled())
+
+        # Mesmo com matriz em periodo, capacidade em dia mantém K desabilitado
+        d.taTwoWayCheck.setChecked(False)
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('periodo'))
+        self.assertFalse(d.taPeakFactorK.isEnabled())
+        self.assertFalse(d.taLabelPeakFactorK.isEnabled())
+        self.assertFalse(d.taApplyCalibFactor.isEnabled())
+
+        # Voltando capacidade para hora -> K e botão 1/f voltam a habilitar
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('hora'))
+        self.assertTrue(d.taPeakFactorK.isEnabled())
+        self.assertTrue(d.taLabelPeakFactorK.isEnabled())
+        self.assertTrue(d.taApplyCalibFactor.isEnabled())
+
+    def test_pnt_preset_resets_capacity_unit_to_hour(self):
+        """Preset PNT (botão e importação) força taCapacityUnit para 'hora' e reabilita K."""
+        from desire_lines.traffic import multiclass
+        self._multiclass_setup()
+        d = self.dialog
+
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        self.assertTrue(d._capacity_daily())
+        d.taClassPnt.click()
+        self.assertEqual(d.taCapacityUnit.currentData(), 'hora')
+        self.assertFalse(d._capacity_daily())
+        self.assertEqual(d.taMatrixUnit.currentData(), 'dia')
+        self.assertTrue(d.taPeakFactorK.isEnabled())
+        self.assertAlmostEqual(d.taPeakFactorK.value(), multiclass.PRESET_PNT_K)
+
+        # Caminho da importação com as 3 classes PNT também força 'hora'
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        self.assertTrue(d._capacity_daily())
+        applied = d._fill_classes_from_import(['Matriz_L', 'Matriz_P_I', 'Matriz_P_II'])
+        self.assertTrue(applied)
+        self.assertEqual(d.taCapacityUnit.currentData(), 'hora')
+        self.assertFalse(d._capacity_daily())
+        self.assertTrue(d.taPeakFactorK.isEnabled())
+
+        tip = d.taClassPnt.toolTip()
+        self.assertIn('veh/h', tip)
+        self.assertIn('veh/day', tip)
+
+    # --- Capacity unit gate, stats and notes (issue #37, Passo 4) -----------
+
+    def test_capacity_daily_blocks_non_daily_matrix_with_message(self):
+        """Capacidade 'dia' + matriz veh/h ou veh/period → bloqueado com aviso."""
+        d = self.dialog
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+
+        for bad_unit in ('hora', 'periodo'):
+            d.last_message = None
+            d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData(bad_unit))
+            self.assertEqual(d._input_conversion(), (False, None))
+            self.assertIsNotNone(d.last_message)
+            self.assertEqual(d.last_message[0], 'warning')
+            self.assertIn('veh/day', d.last_message[1])
+
+    def test_capacity_daily_with_daily_matrix_returns_none_and_does_not_multiply(self):
+        """Capacidade 'dia' + matriz veh/day sem two-way → conv None e nenhuma multiplicação."""
+        from desire_lines.traffic import outputs
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taMethod.setCurrentIndex(0)
+
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taTwoWayCheck.setChecked(False)
+
+        # Mesmo com K=0 ou K=0.10 no spinbox desabilitado, devolve (True, None)
+        for k_val in (0.0, 0.10):
+            d.taPeakFactorK.setValue(k_val)
+            self.assertEqual(d._input_conversion(), (True, None))
+
+        # Alocação não multiplica a demanda (500 permanece 500, não 50)
+        d.taPeakFactorK.setValue(0.10)
+        d._write_layer_to_gpkg = MagicMock(return_value=None)
+        d._prepare_assignment = MagicMock(return_value=self._prepared_assignment())
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri'):
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        regs, _g = outputs.registros_da_camada(d._last_assignment_mem)
+        self.assertAlmostEqual(max(r['volume'] for r in regs), 500.0, places=6)
+        self.assertIn(
+            'matrix unit: veh/day (AADT), capacity unit: veh/day (no K)',
+            d.last_message[1],
+        )
+        self.assertNotIn('1/K', d.last_message[1])
+
+    def test_capacity_daily_two_way_uses_only_d_and_sets_unidade_capacidade(self):
+        """Capacidade 'dia' + two-way usa k=None, fator=D e conv['unidade_capacidade']; 'hora' idem."""
+        d = self.dialog
+
+        # Modo 'hora' com K=0.10 e D=0.6 -> unidade_capacidade == 'hora', fator == 0.06
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('hora'))
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.10)
+        d.taTwoWayCheck.setChecked(True)
+        d.taDirSplit.setValue(0.6)
+        ok, conv_h = d._input_conversion()
+        self.assertTrue(ok)
+        self.assertEqual(conv_h['unidade_capacidade'], 'hora')
+        self.assertAlmostEqual(conv_h['fator_k'], 0.10)
+        self.assertAlmostEqual(conv_h['fator_d'], 0.6)
+        self.assertAlmostEqual(conv_h['fator_conversao'], 0.06)
+
+        # Modo 'dia' com K=0.10 e D=0.6 -> k=None, fator=0.6 (só D), unidade_capacidade == 'dia'
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        ok, conv_d = d._input_conversion()
+        self.assertTrue(ok)
+        self.assertEqual(conv_d['unidade'], 'dia')
+        self.assertEqual(conv_d['unidade_capacidade'], 'dia')
+        self.assertIsNone(conv_d['periodo_h'])
+        self.assertIsNone(conv_d['fator_k'])
+        self.assertAlmostEqual(conv_d['fator_d'], 0.6)
+        self.assertAlmostEqual(conv_d['fator_conversao'], 0.6)
+
+        # Modo 'dia' com two-way mas D inválido -> bloqueado nomeando D
+        d.taDirSplit.setValue(0.0)
+        self.assertEqual(d._input_conversion(), (False, None))
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('D', d.last_message[1])
+
+    def test_k_is_preset_false_in_daily_capacity_mode(self):
+        """_k_is_preset() vira False quando taCapacityUnit muda para 'dia' (UCP segue preset)."""
+        self._multiclass_setup()
+        d = self.dialog
+        d.taClassPnt.click()
+        self.assertTrue(d._ucp_is_preset())
+        self.assertTrue(d._k_is_preset())
+
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        self.assertTrue(d._ucp_is_preset())
+        self.assertFalse(d._k_is_preset())
+
+    def test_annotate_stats_has_unidade_capacidade_in_both_modes_and_no_k_in_daily(self):
+        """_annotate_stats grava unidade_capacidade nos dois modos e omite fator_k no 'dia'."""
+        d = self.dialog
+
+        # 1) Modo 'hora' sem two-way (conv None)
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('hora'))
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        d.taTwoWayCheck.setChecked(False)
+        stats_h0 = d._annotate_stats({'metodo': 'aon'}, None, None)
+        self.assertEqual(stats_h0['unidade_capacidade'], 'hora')
+        self.assertNotIn('unidade_matriz', stats_h0)
+        self.assertNotIn('fator_k', stats_h0)
+
+        # 2) Modo 'hora' com matriz 'dia' e K=0.10
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taPeakFactorK.setValue(0.10)
+        ok, conv_hk = d._input_conversion()
+        self.assertTrue(ok)
+        stats_hk = d._annotate_stats({'metodo': 'bfw'}, None, conv_hk)
+        self.assertEqual(stats_hk['unidade_capacidade'], 'hora')
+        self.assertEqual(stats_hk['unidade_matriz'], 'veh/day (AADT)')
+        self.assertAlmostEqual(stats_hk['fator_k'], 0.10)
+        self.assertIn('fator_k_origem', stats_hk)
+
+        # 3) Modo 'dia' sem two-way (conv None, mesmo com K=0.10 no widget)
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        ok, conv_d0 = d._input_conversion()
+        self.assertTrue(ok)
+        self.assertIsNone(conv_d0)
+        stats_d0 = d._annotate_stats({'metodo': 'bfw'}, None, conv_d0)
+        self.assertEqual(stats_d0['unidade_capacidade'], 'dia')
+        self.assertEqual(stats_d0['unidade_matriz'], 'veh/day (AADT)')
+        self.assertNotIn('fator_k', stats_d0)
+        self.assertNotIn('fator_k_origem', stats_d0)
+        self.assertNotIn('fator_conversao', stats_d0)
+
+        # 4) Modo 'dia' com two-way D=0.6
+        d.taTwoWayCheck.setChecked(True)
+        d.taDirSplit.setValue(0.6)
+        ok, conv_dd = d._input_conversion()
+        self.assertTrue(ok)
+        stats_dd = d._annotate_stats({'metodo': 'bfw'}, None, conv_dd)
+        self.assertEqual(stats_dd['unidade_capacidade'], 'dia')
+        self.assertEqual(stats_dd['unidade_matriz'], 'veh/day (AADT)')
+        self.assertNotIn('fator_k', stats_dd)
+        self.assertNotIn('fator_k_origem', stats_dd)
+        self.assertAlmostEqual(stats_dd['fator_d'], 0.6)
+        self.assertAlmostEqual(stats_dd['fator_conversao'], 0.6)
+
+    def test_daily_notes_and_mode_dependent_volume_labels(self):
+        """Notas e rótulos de volume respeitam o modo 'dia' sem alterar textos do modo 'hora'."""
+        self._multiclass_setup()
+        d = self.dialog
+        d.taClassPnt.click()
+        specs = d._validate_class_inputs()
+        fake_stats = {'classes': [('Matriz_L', 1.0, False), ('Matriz_P_I', 1.5, True)]}
+
+        # Modo 'hora' preservado intacto
+        self.assertEqual(d.taMatrixUnit.itemText(0), 'veh/h (peak hour)')
+        ok, conv_h = d._input_conversion()
+        self.assertTrue(ok)
+        notes_h = ' | '.join(d._class_notes(fake_stats, specs, conv_h))
+        self.assertIn('capacity in PCE/h', notes_h)
+        self.assertIn('matrix unit: veh/day (AADT), K = 0.1', notes_h)
+        self.assertIn('for daily counts use calibration factor 1/K = 10', notes_h)
+        self.assertIn('PNT preset (DNIT)', notes_h)
+        self.assertIn('peak-hour modelled flows', d.taApplyCalibFactor.toolTip())
+
+        # Modo 'dia' sem two-way
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        d.taTwoWayCheck.setChecked(False)
+        self.assertEqual(
+            d._conv_unit_note(None),
+            'matrix unit: veh/day (AADT), capacity unit: veh/day (no K)',
+        )
+        notes_d = ' | '.join(d._class_notes(fake_stats, specs, None))
+        self.assertIn('capacity in PCE/day', notes_d)
+        self.assertNotIn('PCE/h', notes_d)
+        self.assertIn(
+            'matrix unit: veh/day (AADT), capacity unit: veh/day (no K)',
+            notes_d,
+        )
+        self.assertNotIn('1/K', notes_d)
+        self.assertNotIn('PNT preset (DNIT)', notes_d)
+        self.assertIn('daily modelled flows', d.taApplyCalibFactor.toolTip())
+        self.assertNotIn('peak-hour', d.taApplyCalibFactor.toolTip())
+
+        # ODME notes em 'dia' sem two-way (multiclasse e classe única)
+        for inc_h in (False, True):
+            odme_d0 = ' | '.join(d._odme_unit_notes(None, 1.0, include_hour=inc_h))
+            self.assertIn(
+                'matrix unit: veh/day (AADT), capacity unit: veh/day (no K), factor = 1',
+                odme_d0,
+            )
+            self.assertNotIn('veh/h', odme_d0)
+            self.assertNotIn('peak hour', odme_d0)
+            self.assertNotIn('peak-hour', odme_d0)
+
+        # ODME notes em 'dia' com two-way D=0.5 e factor=1
+        d.taTwoWayCheck.setChecked(True)
+        d.taDirSplit.setValue(0.5)
+        ok, conv_d = d._input_conversion()
+        self.assertTrue(ok)
+        self.assertEqual(
+            d._conv_unit_note(conv_d),
+            'matrix unit: veh/day (AADT), capacity unit: veh/day (no K), D = 0.5',
+        )
+        odme_dd = ' | '.join(d._odme_unit_notes(conv_d, 1.0, include_hour=True))
+        self.assertIn(
+            'counts compared as daily volumes (factor 1); '
+            'for counts in the matrix unit use 1/f = 2',
+            odme_dd,
+        )
+        self.assertNotIn('peak-hour', odme_dd)
+        self.assertNotIn('1/K', odme_dd)
+
+        # Caixa da unidade da matriz não muda no modo 'dia'
+        self.assertEqual(d.taMatrixUnit.itemText(0), 'veh/h (peak hour)')
+
+    # --- Daily capacity enforcement and E2E equivalence (issue #37, Passo 5) -
+
+    def _daily_capacity_panel_setup(
+        self, caps_by_id, single_demand=6000.0, pnt_demands=(4000.0, 600.0, 400.0)
+    ):
+        """Rede com 2 rotas paralelas (L1 direta, L2+L3 desvio), centróides e matriz OD."""
+        from qgis.core import QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
+
+        road_layer = QgsVectorLayer(
+            'LineString?crs=EPSG:32614&field=link_id:string&field=capacidade:double',
+            'roads_daily_cap', 'memory',
+        )
+        link_geoms = [
+            ('L1', [(700000.0, 4830000.0), (701000.0, 4830000.0)]),
+            ('L2', [(700000.0, 4830000.0), (700500.0, 4830300.0)]),
+            ('L3', [(700500.0, 4830300.0), (701000.0, 4830000.0)]),
+        ]
+        r_feats = []
+        for lid, pts in link_geoms:
+            feat = QgsFeature(road_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPolylineXY([QgsPointXY(x, y) for x, y in pts]))
+            feat.setAttribute('link_id', lid)
+            cap_val = caps_by_id.get(lid)
+            if cap_val is not None:
+                feat.setAttribute('capacidade', float(cap_val))
+            r_feats.append(feat)
+        road_layer.dataProvider().addFeatures(r_feats)
+        road_layer.updateExtents()
+
+        cent_layer = QgsVectorLayer(
+            'Point?crs=EPSG:32614&field=zone_id:int', 'centroids_daily_cap', 'memory',
+        )
+        c_feats = []
+        for zid, (x, y) in [(1, (700000.0, 4830000.0)), (2, (701000.0, 4830000.0))]:
+            feat = QgsFeature(cent_layer.fields())
+            feat.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            feat.setAttribute('zone_id', zid)
+            c_feats.append(feat)
+        cent_layer.dataProvider().addFeatures(c_feats)
+        cent_layer.updateExtents()
+
+        matrix_layer = QgsVectorLayer(
+            'None?field=origem:int&field=destino:int&field=demanda:double'
+            '&field=Matriz_L:double&field=Matriz_P_I:double&field=Matriz_P_II:double',
+            'od_daily_cap', 'memory',
+        )
+        m_feat = QgsFeature(matrix_layer.fields())
+        m_feat.setAttribute('origem', 1)
+        m_feat.setAttribute('destino', 2)
+        m_feat.setAttribute('demanda', float(single_demand))
+        m_feat.setAttribute('Matriz_L', float(pnt_demands[0]))
+        m_feat.setAttribute('Matriz_P_I', float(pnt_demands[1]))
+        m_feat.setAttribute('Matriz_P_II', float(pnt_demands[2]))
+        matrix_layer.dataProvider().addFeatures([m_feat])
+
+        project = QgsProject.instance()
+        project.addMapLayers([road_layer, cent_layer, matrix_layer])
+        self.addCleanup(lambda: project.removeMapLayers(
+            [road_layer.id(), cent_layer.id(), matrix_layer.id()]))
+
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        d = self.dialog
+        d.taOutputFile.setFilePath(os.path.join(tmpdir, 'out.gpkg'))
+        d.taNetFromLayer.setChecked(True)
+        d.taNetworkCombo.setLayer(road_layer)
+        d.taIdField.setField('link_id')
+        d.taCentroidsCombo.setLayer(cent_layer)
+        d.taZoneIdField.setField('zone_id')
+        d.taMatrixCombo.setLayer(matrix_layer)
+        d.taOriginField.setField('origem')
+        d.taDestField.setField('destino')
+        d.taValueField.setField('demanda')
+        d.taMethod.setCurrentIndex(d.TRAFFIC_METHODS.index('bfw'))
+        d.taMaxIter.setValue(200)
+        d.taGapTol.setValue(1e-6)
+        d.taTwoWayCheck.setChecked(False)
+
+        published = []
+
+        def _mock_write(layer, table):
+            published.append((table, layer))
+            return layer
+
+        d._write_layer_to_gpkg = MagicMock(side_effect=_mock_write)
+        return road_layer, published
+
+    def test_capacity_daily_missing_capacity_is_critical_and_publishes_nothing(self):
+        """Link sem capacidade no modo 'dia' → mensagem crítica citando o id e nada publicado."""
+        _road, published = self._daily_capacity_panel_setup(
+            {'L1': 4000.0, 'L2': None, 'L3': 6000.0}, single_demand=6000.0,
+        )
+        d = self.dialog
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri'):
+            d.run_assignment()
+
+        self.assertIsNotNone(d.last_message)
+        self.assertEqual(d.last_message[0], 'critical')
+        self.assertIn('L2', d.last_message[1])
+        self.assertEqual(published, [])
+
+    def test_capacity_hour_regression_missing_capacity_uses_hcm_with_same_flows(self):
+        """Regressão: na mesma camada com link sem capacidade, modo 'hora' mantém HCM e fluxos idênticos."""
+        from desire_lines.traffic import assignment, graph
+
+        road_layer, published = self._daily_capacity_panel_setup(
+            {'L1': 400.0, 'L2': None, 'L3': 600.0}, single_demand=1000.0,
+        )
+        d = self.dialog
+
+        # 1) Confirma que a mesma camada falha em modo 'dia'
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri'):
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'critical')
+        self.assertIn('L2', d.last_message[1])
+        self.assertEqual(published, [])
+
+        # 2) Em modo 'hora', a mesma camada roda normalmente com L2 no HCM
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('hora'))
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('hora'))
+        with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                   return_value='uri'):
+            d.run_assignment()
+        self.assertEqual(d.last_message[0], 'success', d.last_message)
+        self.assertEqual(len(published), 1)
+        layer = published[0][1]
+
+        panel_by_arc = {
+            (f['link_id'], f['sentido']): (
+                float(f['volume']), float(f['capacidade']), f['src_capacidade']
+            )
+            for f in layer.getFeatures()
+        }
+        # Referência direta com network.build_network(..., exigir_capacidade=False)
+        ref_arcs = network.build_network(
+            list(road_layer.getFeatures()),
+            overrides=d._traffic_overrides(),
+            field_map=d._traffic_field_map(),
+            defaults=d._traffic_defaults(),
+            id_field='link_id',
+            exigir_capacidade=False,
+        )
+        net_arcs, conn_arcs, node_by_idx, _rep = network.anchor_centroids(
+            ref_arcs,
+            [(700000.0, 4830000.0), (701000.0, 4830000.0)],
+            max_dist_m=d.taMaxDist.value(),
+            connector_ffs_kmh=d.taConnSpeed.value(),
+            connector_capacity_vph=d.taConnCapacity.value(),
+        )
+        all_arcs = net_arcs + conn_arcs
+        ref_flows, _hist, _stats = assignment.assign(
+            graph.build_graph(all_arcs),
+            all_arcs,
+            [(node_by_idx[0], node_by_idx[1], 1000.0)],
+            method='bfw',
+            max_iter=200,
+            gap_tol=1e-6,
+        )
+        ref_by_arc = {
+            (arc.link_id, 'fw' if arc.forward else 'bw'): (float(flow), float(arc.capacity))
+            for arc, flow in zip(all_arcs, ref_flows)
+            if arc.scope not in network.VIRTUAL_SCOPES
+        }
+
+        self.assertEqual(set(panel_by_arc), set(ref_by_arc))
+        for key, (ref_vol, ref_cap) in ref_by_arc.items():
+            vol, cap, src = panel_by_arc[key]
+            self.assertAlmostEqual(vol, ref_vol, places=6, msg=key)
+            self.assertAlmostEqual(cap, ref_cap, places=6, msg=key)
+            if key[0] == 'L2':
+                self.assertEqual(src, 'padrao')
+                self.assertGreater(cap, 0.0)
+            else:
+                self.assertEqual(src, 'oficial')
+
+    def test_capacity_daily_end_to_end_scales_volumes_by_10_single_and_pnt(self):
+        """Ponta a ponta: cap ×10 + 'dia' vs cap + K=0.10 → volumes ×10 (classe única e preset PNT)."""
+        d = self.dialog
+        caps_hour = {'L1': 400.0, 'L2': 600.0, 'L3': 600.0}
+        caps_day = {k: v * 10.0 for k, v in caps_hour.items()}
+
+        def _run_case(caps, daily_cap, pnt):
+            _road, published = self._daily_capacity_panel_setup(
+                caps, single_demand=6000.0, pnt_demands=(4000.0, 600.0, 400.0),
+            )
+            if pnt:
+                d.taClassPnt.click()
+                if daily_cap:
+                    d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+            else:
+                d.taClassTable.setRowCount(0)
+                d._update_traffic_tab_state()
+                d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+                if daily_cap:
+                    d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+                else:
+                    d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('hora'))
+                    d.taPeakFactorK.setValue(0.10)
+            with patch('desire_lines.traffic_panel.ui_common.write_layer_to_gpkg_file',
+                       return_value='uri'):
+                d.run_assignment()
+            self.assertEqual(d.last_message[0], 'success', d.last_message)
+            self.assertEqual(len(published), 1)
+            return {
+                (f['link_id'], f['sentido']): {
+                    fld.name(): f[fld.name()] for fld in published[0][1].fields()
+                }
+                for f in published[0][1].getFeatures()
+            }
+
+        # 1) Classe única
+        hour_single = _run_case(caps_hour, daily_cap=False, pnt=False)
+        day_single = _run_case(caps_day, daily_cap=True, pnt=False)
+        self.assertEqual(set(hour_single), set(day_single))
+        # Confirma equilíbrio congestionado real (ambas as rotas com fluxo positivo)
+        self.assertGreater(hour_single[('L1', 'fw')]['volume'], 100.0)
+        self.assertGreater(hour_single[('L2', 'fw')]['volume'], 10.0)
+        for key in hour_single:
+            self.assertAlmostEqual(
+                day_single[key]['volume'], 10.0 * hour_single[key]['volume'],
+                places=2, msg=f'single volume {key}',
+            )
+            self.assertAlmostEqual(
+                day_single[key]['vc'], hour_single[key]['vc'],
+                places=4, msg=f'single vc {key}',
+            )
+
+        # 2) Preset PNT (multiclasse)
+        hour_pnt = _run_case(caps_hour, daily_cap=False, pnt=True)
+        day_pnt = _run_case(caps_day, daily_cap=True, pnt=True)
+        self.assertEqual(set(hour_pnt), set(day_pnt))
+        self.assertGreater(hour_pnt[('L1', 'fw')]['volume'], 100.0)
+        self.assertGreater(hour_pnt[('L2', 'fw')]['volume'], 10.0)
+        for key in hour_pnt:
+            for col in ('volume', 'volume_ucp', 'vol_matriz_l', 'vol_matriz_p_i', 'vol_matriz_p_ii'):
+                self.assertAlmostEqual(
+                    day_pnt[key][col], 10.0 * hour_pnt[key][col],
+                    places=2, msg=f'pnt {col} {key}',
+                )
+            self.assertAlmostEqual(
+                day_pnt[key]['vc'], hour_pnt[key]['vc'],
+                places=4, msg=f'pnt vc {key}',
+            )
+
     def test_gravity_group_placement_and_button_state(self):
         """Grupo abaixo das classes; botão segue a aba; 'a' só em gama; laço só com realimentação."""
         d = self.dialog
@@ -7785,6 +8350,26 @@ class UrbanPanelTest(_PanelTestBase):
                 self.assertIn(expected_snippet, d.last_message[1])
                 mock_build.assert_not_called()
                 self.assertEqual(published, [], f'{runner.__name__} publicou camada mesmo com erro')
+
+    def test_capacity_daily_blocks_intersection_flow_delay(self):
+        """No painel urbano, capacidade 'dia' + atraso por fluxo (Akçelik) → bloqueado."""
+        d = self.dialog
+        d.taCapacityUnit.setCurrentIndex(d.taCapacityUnit.findData('dia'))
+        d.taMatrixUnit.setCurrentIndex(d.taMatrixUnit.findData('dia'))
+        d.taTwoWayCheck.setChecked(False)
+        d.taIntersectionFlowDelayCheck.setChecked(True)
+        self.assertTrue(d._atraso_fluxo())
+
+        d.last_message = None
+        self.assertEqual(d._input_conversion(), (False, None))
+        self.assertIsNotNone(d.last_message)
+        self.assertEqual(d.last_message[0], 'warning')
+        self.assertIn('veh/day', d.last_message[1])
+        self.assertIn('Akçelik', d.last_message[1])
+
+        # Desligando o atraso por fluxo, a conversão passa como (True, None)
+        d.taIntersectionFlowDelayCheck.setChecked(False)
+        self.assertEqual(d._input_conversion(), (True, None))
 
 
 if __name__ == "__main__":

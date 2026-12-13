@@ -2,6 +2,7 @@
 """Testes da alocação multiclasse em UCP (issue #4). Python puro, sem QGIS."""
 
 import gc
+import math
 import unittest
 
 from desire_lines.traffic.assignment import aon_load, assign
@@ -15,7 +16,7 @@ from desire_lines.traffic.multiclass import (
     assign_multiclasse,
     fator_conversao,
 )
-from desire_lines.traffic.network import Arc
+from desire_lines.traffic.network import Arc, build_network
 from test.test_assignment import _rede_tres_rotas
 from test.test_sioux_falls_ue import load_links_as_arcs, load_trips
 
@@ -319,6 +320,159 @@ class TestFatorConversao(unittest.TestCase):
         self.assertGreater(sum(vol_k), 0.0)
         for vk, vm in zip(vol_k, vol_manual):
             self.assertAlmostEqual(vk, vm, places=9)
+
+
+class TestEquivalenciaCapacidadeDiariaVsK(unittest.TestCase):
+    """Equivalência entre (capacidade horária + K=0,10) e (capacidade ×10, sem K)."""
+
+    NO_A = (0.0, 0.0)
+    NO_B = (10000.0, 0.0)
+    NO_C = (5000.0, 3000.0)
+
+    def _feicoes(self):
+        return [
+            {
+                'id': 'L1',
+                'geometry': [self.NO_A, self.NO_B],
+                'attributes': {
+                    'tempo_livre': 10.0,
+                    'cap_h': 800.0,
+                    'cap_d': 8000.0,
+                    'mao_unica': True,
+                    'funcao_atraso': 'bpr',
+                },
+            },
+            {
+                'id': 'L2',
+                'geometry': [self.NO_A, self.NO_C],
+                'attributes': {
+                    'tempo_livre': 6.0,
+                    'cap_h': 1000.0,
+                    'cap_d': 10000.0,
+                    'mao_unica': True,
+                    'funcao_atraso': 'bpr',
+                },
+            },
+            {
+                'id': 'L3',
+                'geometry': [self.NO_C, self.NO_B],
+                'attributes': {
+                    'tempo_livre': 6.0,
+                    'cap_h': 1000.0,
+                    'cap_d': 10000.0,
+                    'mao_unica': True,
+                    'funcao_atraso': 'bpr',
+                },
+            },
+            {
+                'id': 'L4',
+                'geometry': [self.NO_A, self.NO_B],
+                'attributes': {
+                    'tempo_livre': 16.0,
+                    'cap_h': 1500.0,
+                    'cap_d': 15000.0,
+                    'mao_unica': True,
+                    'funcao_atraso': 'bpr',
+                },
+            },
+        ]
+
+    def _montar_redes(self, capacidade_em_ucp=False):
+        feicoes = self._feicoes()
+        arcs_a = build_network(
+            feicoes,
+            field_map={'capacidade': 'cap_h'},
+            capacidade_em_ucp=capacidade_em_ucp,
+        )
+        arcs_b = build_network(
+            feicoes,
+            field_map={'capacidade': 'cap_d'},
+            capacidade_em_ucp=capacidade_em_ucp,
+            exigir_capacidade=True,
+        )
+        self.assertEqual(len(arcs_a), len(arcs_b))
+        for aa, ab in zip(arcs_a, arcs_b):
+            self.assertAlmostEqual(ab.capacity, 10.0 * aa.capacity, places=9)
+        return build_graph(arcs_a), arcs_a, build_graph(arcs_b), arcs_b
+
+    def _checar_equivalencia(self, fluxos_a, arcs_a, fluxos_b, arcs_b, metodo):
+        self.assertEqual(len(fluxos_a), len(fluxos_b))
+        self.assertGreater(sum(fluxos_a), 0.0)
+        vcs_a = [f / arc.capacity for f, arc in zip(fluxos_a, arcs_a)]
+        vcs_b = [f / arc.capacity for f, arc in zip(fluxos_b, arcs_b)]
+
+        if metodo == 'bfw':
+            # Garante congestionamento real e competição entre ao menos 2 rotas.
+            self.assertGreater(max(vcs_a), 1.0)
+            rotas_usadas = sum(
+                1 for arc, f in zip(arcs_a, fluxos_a)
+                if arc.from_node == self.NO_A and f > 0.0
+            )
+            self.assertGreaterEqual(rotas_usadas, 2)
+
+        for i, (fa, fb, vca, vcb) in enumerate(zip(fluxos_a, fluxos_b, vcs_a, vcs_b)):
+            self.assertTrue(
+                math.isclose(fb, 10.0 * fa, rel_tol=1e-6, abs_tol=0.0),
+                f"arco {i} ({metodo}): fluxo_B={fb!r} != 10*fluxo_A={10.0 * fa!r}",
+            )
+            self.assertTrue(
+                math.isclose(vcb, vca, rel_tol=1e-6, abs_tol=0.0),
+                f"arco {i} ({metodo}): vc_B={vcb!r} != vc_A={vca!r}",
+            )
+
+    def test_equivalencia_classe_unica(self):
+        matriz_diaria = [(self.NO_A, self.NO_B, 30000.0)]
+        pares_k = aplicar_fator_k(
+            [Classe('demanda', matriz_diaria, 1.0, False)], 0.10
+        )[0].od_pairs
+
+        for metodo in ('aon', 'bfw'):
+            with self.subTest(metodo=metodo):
+                ga, arcs_a, gb, arcs_b = self._montar_redes(capacidade_em_ucp=False)
+                fluxos_a, _, _ = assign(
+                    ga, arcs=arcs_a, od_pairs=pares_k,
+                    method=metodo, max_iter=100, gap_tol=1e-9,
+                )
+                fluxos_b, _, _ = assign(
+                    gb, arcs=arcs_b, od_pairs=matriz_diaria,
+                    method=metodo, max_iter=100, gap_tol=1e-9,
+                )
+                self._checar_equivalencia(fluxos_a, arcs_a, fluxos_b, arcs_b, metodo)
+
+    def test_equivalencia_multiclasse_preset_pnt(self):
+        demandas_diarias = {
+            'Matriz_L': [(self.NO_A, self.NO_B, 15000.0)],
+            'Matriz_P_I': [(self.NO_A, self.NO_B, 6000.0)],
+            'Matriz_P_II': [(self.NO_A, self.NO_B, 3000.0)],
+        }
+        classes_diarias = [
+            Classe(nome, demandas_diarias[nome], ucp, pesado)
+            for nome, ucp, pesado in PRESET_PNT
+        ]
+        classes_k = aplicar_fator_k(classes_diarias, 0.10)
+
+        for metodo in ('aon', 'bfw'):
+            with self.subTest(metodo=metodo):
+                ga, arcs_a, gb, arcs_b = self._montar_redes(capacidade_em_ucp=True)
+                fluxos_a, _, stats_a = assign_multiclasse(
+                    ga, arcs=arcs_a, classes=classes_k,
+                    method=metodo, max_iter=100, gap_tol=1e-9,
+                )
+                fluxos_b, _, stats_b = assign_multiclasse(
+                    gb, arcs=arcs_b, classes=classes_diarias,
+                    method=metodo, max_iter=100, gap_tol=1e-9,
+                )
+                self._checar_equivalencia(fluxos_a, arcs_a, fluxos_b, arcs_b, metodo)
+                for nome, _, _ in PRESET_PNT:
+                    for i, (fa, fb) in enumerate(zip(
+                        stats_a['fluxos_classe'][nome],
+                        stats_b['fluxos_classe'][nome],
+                    )):
+                        self.assertTrue(
+                            math.isclose(fb, 10.0 * fa, rel_tol=1e-6, abs_tol=0.0),
+                            f"classe {nome} arco {i} ({metodo}): "
+                            f"fluxo_B={fb!r} != 10*fluxo_A={10.0 * fa!r}",
+                        )
 
 
 if __name__ == '__main__':

@@ -601,7 +601,7 @@ In multiclass mode heavy vehicles already enter through the PCE. Discounting the
 
 ### 9.3 Factor K, period, directional split D, and matrix unit
 
-Assignment and HCM capacity always operate in **peak-hour directional** flows. *Matrix unit* supports three options (in both single-class and multiclass modes):
+By default (*Capacity unit* = `veh/h`), assignment and HCM capacity operate in **peak-hour directional** flows. *Matrix unit* supports three options (in both single-class and multiclass modes):
 
 * **veh/h (peak hour)**: no temporal conversion ($K = 1$).
 * **veh/day (AADT)**: requires the peak-hour factor $K$ ($0 < K \le 1$).
@@ -611,7 +611,7 @@ When the OD matrix holds **two-way** demand (*Two-way matrix*), the **directiona
 
 $$f = K \cdot D, \qquad q_{\text{hour,dir}} = f \cdot q_{\text{input}}$$
 
-applied to **all demand** (every class in multiclass mode). A value of `0` in any required field ($N$, $K$, or $D$) means "not informed" and blocks the run. The unit (`unidade_matriz`), period (`periodo_h`), $K$ (`fator_k`), $D$ (`fator_d`), and combined factor (`fator_conversao`) are written to `stats`, the `_resumo` table, and the final message, along with the $1/K$ or $1/f$ calibration hint (which can also be applied explicitly via the *Use 1/f from matrix unit* button on the Calibration tab).
+applied to **all demand** (every class in multiclass mode). A value of `0` in any required field ($N$, $K$, or $D$) means "not informed" and blocks the run. The matrix unit (`unidade_matriz`), capacity unit (`unidade_capacidade`: `'hora'` or `'dia'`), period (`periodo_h`), $K$ (`fator_k`), $D$ (`fator_d`), and combined factor (`fator_conversao`) are written to `stats`, the `_resumo` table, and the final message, along with the $1/K$ or $1/f$ calibration hint (which can also be applied explicitly via the *Use 1/f from matrix unit* button on the Calibration tab). When *Capacity unit* = **veh/day**, assignment operates directly on the daily scale (requiring a *veh/day* matrix, informed capacity `> 0` on every link, and flow-dependent Akçelik approach delay unchecked): factor $K$ is ignored ($f = D$) and `fator_k` is not written to `_resumo`.
 
 ### 9.4 Sources of the PNT preset
 
@@ -619,7 +619,7 @@ PNT is the **Pesquisa Nacional de Tráfego** (Brazilian National Traffic Survey)
 
 * **Classes**: DNIT (2018), *Síntese do desenvolvimento técnico-científico da metodologia do VMDa* — 2016-2017 PNT matrices in Light Vehicles (L), Heavy_I (P_I; trucks and buses with up to 4 axles) and Heavy_II (P_II; trucks with 5 or more axles).
 * **PCE**: DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, item iii — PCE 1 for light and 2 for heavy vehicles. DNIT aggregates P_I and P_II as Heavy; so both get 2.
-* **K = 0.10**: hourly-capacity ÷ daily-capacity ratio of the DNIT (2026) capacity-by-road-type table, with daily capacity = 10 × hourly capacity. It is an **inference from the table, not a declared K**.
+* **K = 0.10**: hourly-capacity ÷ daily-capacity ratio inferred from **Table 3.1** of DNIT (2023–2026), with daily capacity = 10 × hourly capacity. It is an **inference from the table, not a declared parameter of the DNIT model**; with daily capacities on the layer, the equivalent path (same $v/c$, same travel times and routes, without $K$) is to select *Capacity unit* = `veh/day`.
 * **Convergence**: DNIT uses **500 iterations** and a **relative gap of 0.0001** for the VMDa assignment (same item of the 2026 note), which matches the plugin default of BFW / 500 / 1e-4.
 
 ### 9.5 ODME and limitations

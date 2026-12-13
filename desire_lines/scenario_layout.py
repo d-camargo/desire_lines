@@ -327,6 +327,21 @@ def _delta(valor, casas=1):
 
 # --- folhas ------------------------------------------------------------------
 
+def _unidade_capacidade(meta):
+    """Normaliza ``meta['unidade_capacidade']`` para ``'dia'``, ``'hora'`` ou None."""
+    raw = (meta or {}).get('unidade_capacidade')
+    if raw is None:
+        return None
+    val = str(raw).strip().lower()
+    if not val:
+        return None
+    if val in ('dia', 'veh/day', 'veh/day (aadt)'):
+        return 'dia'
+    if val in ('hora', 'veh/h', 'veh/h (peak hour)'):
+        return 'hora'
+    return val
+
+
 def _folha_resumo(layout, cenarios, ind_base, ind_prop, linhas):
     """Folha 1: indicadores, extensão por LOS, caixas de cenário e notas."""
     rotulos = _rotulos_indicadores()
@@ -386,6 +401,16 @@ def _folha_resumo(layout, cenarios, ind_base, ind_prop, linhas):
         if meta.get('unidade_matriz') is not None:
             extras.append(QCoreApplication.translate(
                 'TrafficAssignmentPanel', 'Matrix unit: {0}').format(meta['unidade_matriz']))
+        cap_unit = _unidade_capacidade(meta)
+        if cap_unit is not None:
+            if cap_unit == 'dia':
+                cap_label = 'veh/day (AADT)'
+            elif cap_unit == 'hora':
+                cap_label = 'veh/h'
+            else:
+                cap_label = str(meta['unidade_capacidade'])
+            extras.append(QCoreApplication.translate(
+                'TrafficAssignmentPanel', 'Capacity unit: {0}').format(cap_label))
         if meta.get('fator_k') is not None:
             extras.append(QCoreApplication.translate(
                 'TrafficAssignmentPanel', 'Peak-hour factor K: {0}').format(
@@ -423,13 +448,30 @@ def _folha_resumo(layout, cenarios, ind_base, ind_prop, linhas):
             n_removidos),
         195, 100, 92, 12, pontos=9)
 
+    unidades_cap = [
+        _unidade_capacidade(cenarios[k].get('meta'))
+        for k in ('base', 'proposto')
+    ]
+    if 'dia' in unidades_cap:
+        nota_volumes = QCoreApplication.translate(
+            'TrafficAssignmentPanel',
+            'Volumes are in veh/day (AADT).')
+    else:
+        nota_volumes = QCoreApplication.translate(
+            'TrafficAssignmentPanel',
+            'Volumes are in the unit of the OD matrix (peak-hour veh/h).')
     notas = [
-        QCoreApplication.translate('TrafficAssignmentPanel',
-           'Volumes are in the unit of the OD matrix (peak-hour veh/h).'),
+        nota_volumes,
         QCoreApplication.translate('TrafficAssignmentPanel',
            'Differences smaller than the convergence error (gap) are not '
            'conclusive.'),
     ]
+    unidades_efetivas = [u or 'hora' for u in unidades_cap]
+    if unidades_efetivas[0] != unidades_efetivas[1]:
+        notas.append(QCoreApplication.translate(
+            'TrafficAssignmentPanel',
+            'Warning: the scenarios have different capacity units '
+            '(veh/h vs veh/day); the volumes are not comparable.'))
     metodos = [str((cenarios[k].get('meta') or {}).get('metodo') or '').lower()
                for k in ('base', 'proposto')]
     if metodos[0] and metodos[1] and metodos[0] != metodos[1]:

@@ -601,7 +601,7 @@ No modo multiclasse os pesados já entram pela UCP. Descontá-los também no HCM
 
 ### 9.3 Fator K, período, divisão direcional D e unidade da matriz
 
-A alocação e a capacidade HCM operam sempre em **hora de pico por sentido**. A *Unidade da matriz* aceita três opções (tanto em classe única quanto em multiclasse):
+Por padrão (*Unidade da capacidade* = `veíc/h`), a alocação e a capacidade HCM operam em **hora de pico por sentido**. A *Unidade da matriz* aceita três opções (tanto em classe única quanto em multiclasse):
 
 * **veíc/h (hora de pico)**: sem conversão temporal ($K = 1$).
 * **veíc/dia (VMDa)**: exige o fator de hora de pico $K$ ($0 < K \le 1$).
@@ -611,7 +611,7 @@ Quando a matriz OD contém demanda **nos dois sentidos** (*Matriz nos dois senti
 
 $$f = K \cdot D, \qquad q_{\text{hora,dir}} = f \cdot q_{\text{entrada}}$$
 
-aplicado a **toda a demanda** (todas as classes no modo multiclasse). Valor `0` em qualquer campo obrigatório ($N$, $K$ ou $D$) significa "não informado" e bloqueia a execução. A unidade (`unidade_matriz`), o período (`periodo_h`), $K$ (`fator_k`), $D$ (`fator_d`) e o fator combinado (`fator_conversao`) vão para os `stats`, para a tabela `_resumo` e para a mensagem final, junto com a dica $1/K$ ou $1/f$ para calibração (que também pode ser aplicada explicitamente pelo botão *Usar 1/f da unidade da matriz* na aba Calibração).
+aplicado a **toda a demanda** (todas as classes no modo multiclasse). Valor `0` em qualquer campo obrigatório ($N$, $K$ ou $D$) significa "não informado" e bloqueia a execução. A unidade da matriz (`unidade_matriz`), a unidade da capacidade (`unidade_capacidade`: `'hora'` ou `'dia'`), o período (`periodo_h`), $K$ (`fator_k`), $D$ (`fator_d`) e o fator combinado (`fator_conversao`) vão para os `stats`, para a tabela `_resumo` e para a mensagem final, junto com a dica $1/K$ ou $1/f$ para calibração (que também pode ser aplicada explicitamente pelo botão *Usar 1/f da unidade da matriz* na aba Calibração). Quando *Unidade da capacidade* = **veíc/dia**, a alocação opera diretamente na escala diária (exigindo matriz em *veíc/dia*, capacidade informada `> 0` em todos os links e atraso Akçelik por aproximação desmarcado): o fator $K$ é ignorado ($f = D$) e `fator_k` não é gravado em `_resumo`.
 
 ### 9.4 Fontes do preset PNT
 
@@ -619,7 +619,7 @@ PNT é a **Pesquisa Nacional de Tráfego**. O preset do plugin usa:
 
 * **Classes**: DNIT (2018), *Síntese do desenvolvimento técnico-científico da metodologia do VMDa* — matrizes da PNT 2016-2017 em Veículos Leves (L), Pesados_I (P_I; caminhões e ônibus com até 4 eixos) e Pesados_II (P_II; caminhões com 5 ou mais eixos).
 * **UCP**: DNIT (2026), *Síntese da metodologia para estimativa do VMDa 2025*, item iii — PCE 1 para Leves e 2 para Pesados. O DNIT agrega P_I e P_II em Pesados; por isso os dois recebem 2.
-* **K = 0,10**: razão capacidade/hora ÷ capacidade/dia da tabela de capacidades por tipo de pista do DNIT (2026), com cap/dia = 10 × cap/hora. É uma **inferência da tabela, não um K declarado**.
+* **K = 0,10**: razão capacidade/hora ÷ capacidade/dia inferida da **Tabela 3.1** do DNIT (2023–2026), com cap/dia = 10 × cap/hora. É uma **inferência da tabela, não um parâmetro declarado do modelo do DNIT**; com capacidades diárias na camada, o caminho equivalente (mesmo $v/c$, mesmos tempos e rotas, sem $K$) é selecionar *Unidade da capacidade* = `veíc/dia`.
 * **Convergência**: o DNIT usa **500 iterações** e **gap relativo de 0,0001** na alocação do VMDa (mesmo item da nota de 2026), o que coincide com o padrão BFW / 500 / 1e-4 do plugin.
 
 ### 9.5 ODME e limitações

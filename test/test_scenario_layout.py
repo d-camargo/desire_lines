@@ -161,6 +161,61 @@ class TestScenarioLayout(unittest.TestCase):
         layout = self.project.layoutManager().layoutByName('com_d')
         self.assertEqual(layout.pageCollection().pageCount(), 5)
 
+    def test_unidade_capacidade_diaria_horaria_e_mista_na_folha_1(self):
+        """Capacity unit e notas na folha 1: diário, horário, ausente e unidades diferentes."""
+        from qgis.core import QgsLayoutItemLabel
+
+        def textos(layout):
+            return '\n'.join(i.text() for i in layout.items()
+                             if isinstance(i, QgsLayoutItemLabel))
+
+        nota_hora = 'Volumes are in the unit of the OD matrix (peak-hour veh/h).'
+        nota_dia = 'Volumes are in veh/day (AADT).'
+
+        # Sem a chave: texto antigo inalterado, sem extra de unidade e sem aviso
+        sem = textos(self._criar('cap_sem'))
+        self.assertNotIn('Capacity unit:', sem)
+        self.assertIn(nota_hora, sem)
+        self.assertNotIn(nota_dia, sem)
+        self.assertNotIn('not comparable', sem)
+
+        # Modo horário ('hora' e 'veh/h'): extra veh/h, texto antigo, sem aviso
+        for val_h in ('hora', 'veh/h'):
+            self.cenarios['base']['meta']['unidade_capacidade'] = val_h
+            self.cenarios['proposto']['meta']['unidade_capacidade'] = val_h
+            txt_h = textos(self._criar(f'cap_h_{val_h}'))
+            self.assertIn('Capacity unit: veh/h', txt_h)
+            self.assertIn(nota_hora, txt_h)
+            self.assertNotIn(nota_dia, txt_h)
+            self.assertNotIn('not comparable', txt_h)
+
+        # Modo diário ('dia' e 'veh/day'): extra veh/day (AADT), nota diária, sem aviso
+        for val_d in ('dia', 'veh/day'):
+            self.cenarios['base']['meta']['unidade_capacidade'] = val_d
+            self.cenarios['proposto']['meta']['unidade_capacidade'] = val_d
+            txt_d = textos(self._criar(f'cap_d_{val_d}'))
+            self.assertIn('Capacity unit: veh/day (AADT)', txt_d)
+            self.assertIn(nota_dia, txt_d)
+            self.assertNotIn(nota_hora, txt_d)
+            self.assertNotIn('not comparable', txt_d)
+
+        # Unidades diferentes (base diário × proposto horário): nota diária + aviso
+        for val_b, val_p in (('dia', 'hora'), ('veh/day', 'veh/h')):
+            self.cenarios['base']['meta']['unidade_capacidade'] = val_b
+            self.cenarios['proposto']['meta']['unidade_capacidade'] = val_p
+            txt_mix = textos(self._criar(f'cap_mix_{val_b}'))
+            self.assertIn('Capacity unit: veh/day (AADT)', txt_mix)
+            self.assertIn('Capacity unit: veh/h', txt_mix)
+            self.assertIn(nota_dia, txt_mix)
+            self.assertIn('not comparable', txt_mix)
+
+        # Base diário × proposto legado (sem a chave): também avisa
+        self.cenarios['base']['meta']['unidade_capacidade'] = 'dia'
+        self.cenarios['proposto']['meta'].pop('unidade_capacidade', None)
+        txt_leg = textos(self._criar('cap_leg'))
+        self.assertIn(nota_dia, txt_leg)
+        self.assertIn('not comparable', txt_leg)
+
     def test_chamar_de_novo_substitui(self):
         self._criar()
         layout2 = self._criar()

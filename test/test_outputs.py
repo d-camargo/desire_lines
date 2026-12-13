@@ -526,6 +526,27 @@ class TestCamadaMulticlasse(unittest.TestCase):
         for chave in ('periodo_h', 'fator_d', 'fator_conversao'):
             self.assertNotIn(chave, com_none)
 
+    def test_resumo_unidade_capacidade_dois_modos(self):
+        """unidade_capacidade gravada como texto nos modos horário e diário; omitida se None/ausente."""
+        from desire_lines.traffic.outputs import resumo_to_layer, ler_resumo
+        for valor in ('hora', 'dia', 'veh/h', 'veh/day'):
+            layer = resumo_to_layer(
+                {}, {'metodo': 'bfw', 'unidade_capacidade': valor}, 'base', 'alocacao_bfw'
+            )
+            linhas = {f['chave']: (f['valor'], f['texto']) for f in layer.getFeatures()}
+            self.assertIn('unidade_capacidade', linhas)
+            self.assertEqual(linhas['unidade_capacidade'][0], NULL)
+            self.assertEqual(linhas['unidade_capacidade'][1], valor)
+            self.assertEqual(ler_resumo(layer)['unidade_capacidade'], valor)
+
+        sem = ler_resumo(resumo_to_layer({}, {'metodo': 'msa'}, 'base', 'x'))
+        self.assertNotIn('unidade_capacidade', sem)
+
+        com_none = ler_resumo(resumo_to_layer(
+            {}, {'metodo': 'msa', 'unidade_capacidade': None}, 'base', 'x'
+        ))
+        self.assertNotIn('unidade_capacidade', com_none)
+
 
 def _expected_field_types(variant_name, meta_name):
     """Tipos esperados de QgsField compatíveis com Qt5 (QVariant) e Qt6 (QMetaType)."""

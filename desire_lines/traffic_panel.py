@@ -658,8 +658,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taClassPnt = QtWidgets.QPushButton(self.tr('PNT preset'))
         self.taClassPnt.setToolTip(self.tr(
             'PNT = Pesquisa Nacional de Tráfego. Fills the three PNT classes '
-            '(L, P_I, P_II) with the DNIT PCE values, the unit veh/day (AADT) '
-            'and K = 0.10 (inferred from the DNIT capacity table). Editable.'))
+            '(L, P_I, P_II) with the DNIT PCE values, matrix unit veh/day (AADT), '
+            'capacity unit veh/h and K = 0.10 (cap/h ÷ cap/day ratio inferred '
+            'from DNIT Table 3.1; not a DNIT model parameter). With daily '
+            'capacities on the layer, switch Capacity unit to veh/day instead. '
+            'Editable.'))
         grid.addWidget(self.taClassAdd, 2, 0)
         grid.addWidget(self.taClassRemove, 2, 1)
         grid.addWidget(self.taClassPnt, 2, 2)
@@ -673,8 +676,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         grid.addWidget(self.taImportClassMatrices, 3, 0, 1, 3)
         self.tabAllocationLayout.insertWidget(1, group)
 
-        # Matrix unit, K, period N and two-way directional factor D live in the
-        # Assignment grid (they also apply to a single class).
+        # Matrix unit, K, period N, capacity unit and two-way directional
+        # factor D live in the Assignment grid (they also apply to a single class).
         self.taLabelMatrixUnit = QtWidgets.QLabel(self.tr('Matrix unit'))
         self.taMatrixUnit = QtWidgets.QComboBox()
         self.taMatrixUnit.addItem(self.tr('veh/h (peak hour)'), self.UNIT_HOUR)
@@ -700,6 +703,16 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taPeriodHours.setToolTip(self.tr(
             'Duration N of the matrix period, in hours (N > 0). Required with '
             'veh/period; 0 means "not informed" and blocks the run.'))
+        self.taLabelCapacityUnit = QtWidgets.QLabel(self.tr('Capacity unit'))
+        self.taLabelCapacityUnit.setObjectName('taLabelCapacityUnit')
+        self.taCapacityUnit = QtWidgets.QComboBox()
+        self.taCapacityUnit.setObjectName('taCapacityUnit')
+        self.taCapacityUnit.addItem(self.tr('veh/h'), self.UNIT_HOUR)
+        self.taCapacityUnit.addItem(self.tr('veh/day (AADT)'), self.UNIT_DAY)
+        self.taCapacityUnit.setToolTip(self.tr(
+            'Unit of the link capacity column. With veh/day, the OD matrix '
+            'must also be veh/day, peak-hour factor K is ignored, and every '
+            'link must have an informed capacity (no HCM fallback).'))
         self.taTwoWayCheck = QtWidgets.QCheckBox(
             self.tr('Two-way matrix (apply directional split D)'))
         self.taTwoWayCheck.setObjectName('taTwoWayCheck')
@@ -725,6 +738,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taAssignGrid.addWidget(self.taPeakFactorK, 15, 3)
         self.taAssignGrid.addWidget(self.taLabelPeriodHours, 16, 0)
         self.taAssignGrid.addWidget(self.taPeriodHours, 16, 1)
+        self.taAssignGrid.addWidget(self.taLabelCapacityUnit, 16, 2)
+        self.taAssignGrid.addWidget(self.taCapacityUnit, 16, 3)
         self.taAssignGrid.addWidget(self.taTwoWayCheck, 17, 0, 1, 2)
         self.taAssignGrid.addWidget(self.taLabelDirSplit, 17, 2)
         self.taAssignGrid.addWidget(self.taDirSplit, 17, 3)
@@ -745,6 +760,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self.taClassPnt.clicked.connect(self._apply_pnt_preset)
         self.taImportClassMatrices.clicked.connect(self.import_class_matrices)
         self.taMatrixUnit.currentIndexChanged.connect(self._update_traffic_tab_state)
+        self.taCapacityUnit.currentIndexChanged.connect(self._update_traffic_tab_state)
         self.taTwoWayCheck.toggled.connect(self._update_traffic_tab_state)
         self.taApplyCalibFactor.clicked.connect(self._apply_calib_factor)
 
@@ -956,12 +972,15 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self._update_traffic_tab_state()
 
     def _apply_pnt_preset(self):
-        """"PNT preset": the 3 PNT classes, veh/day (AADT) and K = 0.10.
+        """"PNT preset": the 3 PNT classes, matrix veh/day (AADT), capacity veh/h and K = 0.10.
 
         Each Field is matched by name to a column of the matrix layer (blank
         when there is none, which blocks the run until the user picks one).
-        Values come from ``multiclass.PRESET_PNT`` / ``PRESET_PNT_K`` and stay
-        editable.
+        Forces ``taCapacityUnit`` to ``veh/h`` so K = ``PRESET_PNT_K`` (the
+        cap/h ÷ cap/day ratio inferred from DNIT Table 3.1, not a DNIT model
+        parameter) stays active; with daily capacities on the layer, the user
+        can switch Capacity unit to ``veh/day`` instead. Values come from
+        ``multiclass.PRESET_PNT`` / ``PRESET_PNT_K`` and stay editable.
         """
         layer = self.taMatrixCombo.currentLayer()
         nomes = [f.name() for f in layer.fields()] if layer is not None else []
@@ -969,6 +988,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         for nome, ucp, pesado in multiclass.PRESET_PNT:
             self._add_class_row(nome if nome in nomes else '', '{:g}'.format(ucp), pesado)
         self.taMatrixUnit.setCurrentIndex(self.taMatrixUnit.findData(self.UNIT_DAY))
+        self.taCapacityUnit.setCurrentIndex(self.taCapacityUnit.findData(self.UNIT_HOUR))
         self.taPeakFactorK.setValue(multiclass.PRESET_PNT_K)
         self._preset_pnt = True
         self._refresh_odme_count_classes()
@@ -1004,9 +1024,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         Names that match a preset class get its PCE and Heavy flag. When all
         three PNT classes are present the rows follow the preset order, the
-        unit becomes veh/day with K = ``PRESET_PNT_K`` and the preset counts as
-        in use (provenance ``padrao``). Otherwise PCE of the unmatched classes
-        stays empty and the run is blocked until the user fills it.
+        matrix unit becomes veh/day, the capacity unit becomes veh/h with
+        K = ``PRESET_PNT_K`` and the preset counts as in use (provenance
+        ``padrao``). Otherwise PCE of the unmatched classes stays empty and
+        the run is blocked until the user fills it.
 
         Returns:
             bool: True when the PNT preset was applied.
@@ -1021,6 +1042,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         self._preset_pnt = todos
         if todos:
             self.taMatrixUnit.setCurrentIndex(self.taMatrixUnit.findData(self.UNIT_DAY))
+            self.taCapacityUnit.setCurrentIndex(self.taCapacityUnit.findData(self.UNIT_HOUR))
             self.taPeakFactorK.setValue(multiclass.PRESET_PNT_K)
         self._refresh_odme_count_classes()
         return todos
@@ -1186,22 +1208,46 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
     def _unit_is_daily(self):
         return self.taMatrixUnit.currentData() == self.UNIT_DAY
 
+    def _capacity_daily(self):
+        """True when the capacity unit selector is set to veh/day."""
+        return self.taCapacityUnit.currentData() == self.UNIT_DAY
+
     def _input_conversion(self):
-        """Validate matrix unit, period N, peak factor K and directional factor D (D3).
+        """Validate capacity unit, matrix unit, period N, K and directional factor D (D3).
+
+        With capacity unit ``veh/day``, the OD matrix must also be ``veh/day``
+        and flow-dependent intersection delay (hourly Akçelik) must be off; K
+        is ignored (``k=None``) and the conversion factor comes solely from D.
 
         Returns:
             tuple[bool, dict | None]: ``(False, None)`` when a required field
-            is missing or out of range (after pushing a warning naming K, N
-            or D); ``(True, None)`` for ``veh/h`` without the two-way flag (no
-            conversion needed); otherwise ``(True, conv)`` with keys
-            ``unidade``, ``periodo_h``, ``fator_k``, ``fator_d`` and
-            ``fator_conversao``.
+            is missing, incompatible or out of range (after pushing a warning);
+            ``(True, None)`` when no multiplicative conversion is needed
+            (``veh/h`` without two-way, or ``veh/day`` capacity + ``veh/day``
+            matrix without two-way); otherwise ``(True, conv)`` with keys
+            ``unidade``, ``unidade_capacidade``, ``periodo_h``, ``fator_k``,
+            ``fator_d`` and ``fator_conversao``.
         """
         unit = self.taMatrixUnit.currentData()
+        cap_unit = self.taCapacityUnit.currentData()
+        cap_daily = self._capacity_daily()
         two_way = self.taTwoWayCheck.isChecked()
 
+        if cap_daily:
+            if unit != self.UNIT_DAY:
+                self._push_message(self.tr(
+                    'The capacity unit is veh/day: set the matrix unit to '
+                    'veh/day (AADT) before running.'))
+                return False, None
+            if self._atraso_fluxo():
+                self._push_message(self.tr(
+                    'The capacity unit is veh/day: disable "Flow-dependent '
+                    'intersection delay (Akçelik approach)" before running '
+                    '(approach capacities are hourly).'))
+                return False, None
+
         periodo_h = None
-        if unit == self.UNIT_PERIOD:
+        if not cap_daily and unit == self.UNIT_PERIOD:
             n = self.taPeriodHours.value()
             if not (n > 0.0):
                 self._push_message(self.tr(
@@ -1211,7 +1257,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             periodo_h = n
 
         k = None
-        if unit in (self.UNIT_DAY, self.UNIT_PERIOD):
+        if not cap_daily and unit in (self.UNIT_DAY, self.UNIT_PERIOD):
             k_val = self.taPeakFactorK.value()
             if not (0.0 < k_val <= 1.0):
                 if unit == self.UNIT_DAY:
@@ -1240,6 +1286,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return True, None
         return True, {
             'unidade': unit,
+            'unidade_capacidade': cap_unit,
             'periodo_h': periodo_h,
             'fator_k': k,
             'fator_d': d,
@@ -1275,19 +1322,29 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         return True
 
     def _k_is_preset(self):
-        """True when the preset was applied and unit and K are unchanged."""
-        return (self._preset_pnt and self._unit_is_daily()
+        """True when the preset was applied and unit, capacity unit and K are unchanged."""
+        return (self._preset_pnt and not self._capacity_daily()
+                and self._unit_is_daily()
                 and abs(self.taPeakFactorK.value() - multiclass.PRESET_PNT_K) < 1e-9)
 
     def _annotate_stats(self, stats, specs, conv):
         """Add unit, conversion factors, PCE and their provenance to the stats (D4).
 
         ``conv`` is the dict from ``_input_conversion``; it is None for
-        ``veh/h`` without the two-way flag, and then no unit/factor key is
-        added — the summary stays exactly as it was.
+        ``veh/h`` without the two-way flag and for ``veh/day`` capacity with
+        ``veh/day`` matrix without two-way. ``unidade_capacidade`` is recorded
+        in both modes ('hora' or 'dia'); ``fator_k`` is never written when
+        the capacity unit is ``veh/day``.
         """
         stats = dict(stats)
-        if specs or conv is not None:
+        cap_unit = (
+            conv['unidade_capacidade']
+            if conv is not None and conv.get('unidade_capacidade') is not None
+            else self.taCapacityUnit.currentData()
+        )
+        cap_daily = cap_unit == self.UNIT_DAY
+        stats['unidade_capacidade'] = cap_unit
+        if specs or conv is not None or cap_daily:
             if conv is not None and conv.get('periodo_h') is not None:
                 stats['unidade_matriz'] = 'veh/period ({:g} h)'.format(
                     conv['periodo_h'])
@@ -1297,7 +1354,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         if conv is not None:
             if conv.get('periodo_h') is not None:
                 stats['periodo_h'] = conv['periodo_h']
-            if conv.get('fator_k') is not None:
+            if not cap_daily and conv.get('fator_k') is not None:
                 stats['fator_k'] = conv['fator_k']
                 stats['fator_k_origem'] = 'padrao' if self._k_is_preset() else 'usuario'
             if conv.get('fator_d') is not None:
@@ -1309,6 +1366,17 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def _conv_unit_note(self, conv):
         """'matrix unit: …' note with unit, N, K and D from the conversion dict (D4)."""
+        cap_daily = (
+            conv.get('unidade_capacidade') == self.UNIT_DAY
+            if conv is not None and conv.get('unidade_capacidade') is not None
+            else self._capacity_daily()
+        )
+        if cap_daily:
+            text = self.tr(
+                'matrix unit: veh/day (AADT), capacity unit: veh/day (no K)')
+            if conv is not None and conv.get('fator_d') is not None:
+                text += ', ' + self.tr('D = {:g}').format(conv['fator_d'])
+            return text
         unit = conv.get('unidade')
         if unit == self.UNIT_DAY:
             text = self.tr('matrix unit: veh/day (AADT), K = {:g}').format(
@@ -1325,17 +1393,28 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def _class_notes(self, stats, specs, conv):
         """Translated notes about classes, unit, factors and the 1/f hint (D4)."""
+        cap_daily = (
+            conv.get('unidade_capacidade') == self.UNIT_DAY
+            if conv is not None and conv.get('unidade_capacidade') is not None
+            else self._capacity_daily()
+        )
         notes = []
         if specs:
             notes.append(self.tr('classes (PCE): {}').format('; '.join(
                 '{}: {:g}'.format(n, u) for n, u, _p in stats.get('classes', []))))
-            notes.append(self.tr(
-                'capacity in PCE/h (heavy vehicles enter through the PCE, '
-                'without the HCM f_HV)'))
+            if cap_daily:
+                notes.append(self.tr(
+                    'capacity in PCE/day (heavy vehicles enter through the PCE, '
+                    'without the HCM f_HV)'))
+            else:
+                notes.append(self.tr(
+                    'capacity in PCE/h (heavy vehicles enter through the PCE, '
+                    'without the HCM f_HV)'))
         if conv is not None:
             f = conv['fator_conversao']
             notes.append(self._conv_unit_note(conv))
-            if conv.get('fator_d') is None and conv.get('unidade') == self.UNIT_DAY:
+            if (not cap_daily and conv.get('fator_d') is None
+                    and conv.get('unidade') == self.UNIT_DAY):
                 # Sem two-way o fator total é o próprio K: nota de sempre.
                 notes.append(self.tr(
                     'for daily counts use calibration factor 1/K = {:g}'
@@ -1344,6 +1423,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 notes.append(self.tr(
                     'for counts in the matrix unit use calibration factor '
                     '1/f = {:g}').format(1.0 / f))
+        elif cap_daily:
+            notes.append(self._conv_unit_note(None))
         if specs and self._ucp_is_preset() and self._k_is_preset():
             notes.append(self.tr('PNT preset (DNIT)'))
         return notes
@@ -1730,7 +1811,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         for widget in (self.taValueField, self.taLabelValue):
             widget.setEnabled(not multiclass_mode)
         unit = self.taMatrixUnit.currentData()
-        needs_k = unit in (self.UNIT_DAY, self.UNIT_PERIOD)
+        cap_daily = self._capacity_daily()
+        needs_k = (not cap_daily) and unit in (self.UNIT_DAY, self.UNIT_PERIOD)
         is_period = unit == self.UNIT_PERIOD
         is_two_way = self.taTwoWayCheck.isChecked()
         for widget in (self.taPeakFactorK, self.taLabelPeakFactorK):
@@ -1740,6 +1822,19 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         for widget in (self.taDirSplit, self.taLabelDirSplit):
             widget.setEnabled(is_two_way)
         self.taApplyCalibFactor.setEnabled(needs_k or is_two_way)
+        self.taApplyCalibFactor.setToolTip(
+            self.tr(
+                'Sets the Model → count factor to 1/f (f = D from the '
+                'two-way setting) so daily modelled flows compare against '
+                'counts in the matrix unit.'
+            )
+            if cap_daily
+            else self.tr(
+                'Sets the Model → count factor to 1/f (f = K × D from the matrix '
+                'unit and two-way settings) so peak-hour modelled flows compare '
+                'against counts in the matrix unit.'
+            )
+        )
         value_ready = multiclass_mode or bool(self.taValueField.currentField())
         assign_ready = network_ready and bool(
             self.taMatrixCombo.currentLayer()
@@ -2154,6 +2249,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         osm_path=None,
         atraso_fluxo=False,
         tabela_classes=None,
+        exigir_capacidade=False,
     ):
         """Turn a highway layer into directed arcs plus a routable graph (steps 18-19).
 
@@ -2228,6 +2324,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             tabela_classes (dict | None): Optional urban functional class table
                 (see ``params.ler_tabela_classes``). When None, reads the
                 panel's ``taClassTableFile`` if set.
+            exigir_capacidade (bool): When True (daily capacity mode), require
+                every link to have an informed capacity > 0 instead of falling
+                back to HCM; reports ``network.CapacidadeAusenteError`` as a
+                critical message and aborts.
 
         Returns:
             tuple: ``(graph, arcs, zone_node, unconnected)``. ``graph`` is None
@@ -2387,12 +2487,23 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 self._push_message(str(err), level='critical')
                 return None, [], {}, []
 
-        arcs = network.build_network(
-            features, overrides=overrides, precision=precision,
-            id_field=id_field, field_map=field_map,
-            complementos=complementos, defaults=defaults,
-            capacidade_em_ucp=capacidade_em_ucp,
-            tabela_classes=tabela_classes) if features else []
+        try:
+            arcs = network.build_network(
+                features, overrides=overrides, precision=precision,
+                id_field=id_field, field_map=field_map,
+                complementos=complementos, defaults=defaults,
+                capacidade_em_ucp=capacidade_em_ucp,
+                tabela_classes=tabela_classes,
+                exigir_capacidade=exigir_capacidade) if features else []
+        except network.CapacidadeAusenteError as err:
+            amostra = ', '.join(str(i) for i in err.ids[:10])
+            if len(err.ids) > 10:
+                amostra += ', ...'
+            self._push_message(self.tr(
+                '{0} link(s) without informed capacity (capacity unit veh/day, '
+                'no HCM fallback): {1}').format(len(err.ids), amostra),
+                level='critical')
+            return None, [], {}, []
         if origem_gmns and arcs:
             gmns.marcar_proveniencia_usuario(
                 arcs, {'campos_usuario': self._gmns_campos_usuario(features, id_field)})
@@ -3376,6 +3487,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             osm_path=self._osm_restrictions_path(),
             atraso_fluxo=self._atraso_fluxo(),
             tabela_classes=tabela_classes,
+            exigir_capacidade=self._capacity_daily(),
         )
         if g is None or not zone_node:
             return None
@@ -4169,6 +4281,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         if conv is not None:
             notes.append(self.tr('{}; output matrix in the same unit').format(
                 self._conv_unit_note(conv)))
+        elif self._capacity_daily():
+            notes.append(self.tr('{}; output matrix in the same unit').format(
+                self._conv_unit_note(None)))
         notes.append(self.tr('table: {} ({} pairs)').format(table, len(linhas_out)))
 
         self._push_message(
@@ -4766,6 +4881,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
     def _odme_unit_notes(self, conv, fator, include_hour=False):
         """Return D5 matrix-unit/factor notes and the unit-matrix factor=1 warning."""
+        cap_daily = (
+            conv.get('unidade_capacidade') == self.UNIT_DAY
+            if conv is not None and conv.get('unidade_capacidade') is not None
+            else self._capacity_daily()
+        )
         notes = []
         if conv is not None:
             f = conv['fator_conversao']
@@ -4773,16 +4893,26 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 self._conv_unit_note(conv) + ', '
                 + self.tr('factor = {:g}').format(fator))
             if abs(fator - 1.0) <= 1e-9:
-                if conv.get('fator_d') is None and conv.get('unidade') == self.UNIT_DAY:
+                if (not cap_daily and conv.get('fator_d') is None
+                        and conv.get('unidade') == self.UNIT_DAY):
                     notes.append(self.tr(
                         'counts compared as peak-hour volumes (factor 1); '
                         'for daily counts use 1/K = {:g}'
+                    ).format(1.0 / f))
+                elif cap_daily:
+                    notes.append(self.tr(
+                        'counts compared as daily volumes (factor 1); '
+                        'for counts in the matrix unit use 1/f = {:g}'
                     ).format(1.0 / f))
                 else:
                     notes.append(self.tr(
                         'counts compared as peak-hour volumes (factor 1); '
                         'for counts in the matrix unit use 1/f = {:g}'
                     ).format(1.0 / f))
+        elif cap_daily:
+            notes.append(
+                self._conv_unit_note(None) + ', '
+                + self.tr('factor = {:g}').format(fator))
         elif include_hour:
             notes.append(self.tr(
                 'matrix unit: veh/h (peak hour), factor = {:g}'

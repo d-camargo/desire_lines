@@ -1536,9 +1536,9 @@
         <translation>Preset PNT</translation>
     </message>
     <message>
-        <location filename="../traffic_panel.py" line="659"/>
-        <source>PNT = Pesquisa Nacional de Tráfego. Fills the three PNT classes (L, P_I, P_II) with the DNIT PCE values, the unit veh/day (AADT) and K = 0.10 (inferred from the DNIT capacity table). Editable.</source>
-        <translation>PNT = Pesquisa Nacional de Tráfego. Preenche as três classes da PNT (L, P_I, P_II) com as UCP do DNIT, a unidade veíc/dia (VMDa) e K = 0,10 (inferido da tabela de capacidades do DNIT). Editável.</translation>
+        <location filename="../traffic_panel.py" line="663"/>
+        <source>PNT = Pesquisa Nacional de Tráfego. Fills the three PNT classes (L, P_I, P_II) with the DNIT PCE values, matrix unit veh/day (AADT), capacity unit veh/h and K = 0.10 (cap/h ÷ cap/day ratio inferred from DNIT Table 3.1; not a DNIT model parameter). With daily capacities on the layer, switch Capacity unit to veh/day instead. Editable.</source>
+        <translation>PNT = Pesquisa Nacional de Tráfego. Preenche as três classes da PNT (L, P_I, P_II) com as UCP do DNIT, unidade da matriz veíc/dia (VMDa), unidade da capacidade veíc/h e K = 0,10 (razão cap/h ÷ cap/dia inferida da Tabela 3.1 do DNIT; não é parâmetro do modelo do DNIT). Com capacidades diárias na camada, troque Unidade da capacidade para veíc/dia. Editável.</translation>
     </message>
     <message>
         <location filename="../traffic_panel.py" line="678"/>
@@ -2424,6 +2424,71 @@
         <location filename="../traffic_panel.py" line="4628"/>
         <source>Post {} ({}): count {}, modeled {}, GEH {:.2f}</source>
         <translation>Posto {} ({}): contagem {}, modelado {}, GEH {:.2f}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="710"/>
+        <source>Capacity unit</source>
+        <translation>Unidade da capacidade</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="714"/>
+        <source>veh/h</source>
+        <translation>veíc/h</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="2503"/>
+        <source>{0} link(s) without informed capacity (capacity unit veh/day, no HCM fallback): {1}</source>
+        <translation>{0} link(s) sem capacidade informada (unidade da capacidade veíc/dia, sem fallback HCM): {1}</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="716"/>
+        <source>Unit of the link capacity column. With veh/day, the OD matrix must also be veh/day, peak-hour factor K is ignored, and every link must have an informed capacity (no HCM fallback).</source>
+        <translation>Unidade da coluna de capacidade dos links. Com veíc/dia, a matriz OD também precisa estar em veíc/dia, o fator de hora de pico K é ignorado e todo link precisa ter capacidade informada (sem fallback HCM).</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1242"/>
+        <source>The capacity unit is veh/day: set the matrix unit to veh/day (AADT) before running.</source>
+        <translation>A unidade da capacidade é veíc/dia: defina a unidade da matriz como veíc/dia (VMDa) antes de executar.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1247"/>
+        <source>The capacity unit is veh/day: disable &quot;Flow-dependent intersection delay (Akçelik approach)&quot; before running (approach capacities are hourly).</source>
+        <translation>A unidade da capacidade é veíc/dia: desmarque &quot;Atraso dependente do fluxo em interseções (aproximação Akçelik)&quot; antes de executar (as capacidades de aproximação são horárias).</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1379"/>
+        <source>matrix unit: veh/day (AADT), capacity unit: veh/day (no K)</source>
+        <translation>unidade da matriz: veíc/dia (VMDa), unidade da capacidade: veíc/dia (sem K)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1410"/>
+        <source>capacity in PCE/day (heavy vehicles enter through the PCE, without the HCM f_HV)</source>
+        <translation>capacidade em UCP/dia (os pesados entram pela UCP, sem o f_HV do HCM)</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="1830"/>
+        <source>Sets the Model → count factor to 1/f (f = D from the two-way setting) so daily modelled flows compare against counts in the matrix unit.</source>
+        <translation>Define o fator modelo → contagem como 1/f (f = D da opção de dois sentidos) para comparar os fluxos modelados diários com contagens na unidade da matriz.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4901"/>
+        <source>counts compared as daily volumes (factor 1); for counts in the matrix unit use 1/f = {:g}</source>
+        <translation>contagens comparadas como volumes diários (fator 1); para contagens na unidade da matriz use 1/f = {:g}</translation>
+    </message>
+    <message>
+        <location filename="../scenario_layout.py" line="412"/>
+        <source>Capacity unit: {0}</source>
+        <translation>Unidade da capacidade: {0}</translation>
+    </message>
+    <message>
+        <location filename="../scenario_layout.py" line="456"/>
+        <source>Volumes are in veh/day (AADT).</source>
+        <translation>Os volumes estão em veíc/dia (VMDa).</translation>
+    </message>
+    <message>
+        <location filename="../scenario_layout.py" line="471"/>
+        <source>Warning: the scenarios have different capacity units (veh/h vs veh/day); the volumes are not comparable.</source>
+        <translation>Atenção: os cenários têm unidades de capacidade diferentes (veíc/h vs veíc/dia); os volumes não são comparáveis.</translation>
     </message>
 </context>
 </TS>
