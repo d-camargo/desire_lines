@@ -11,6 +11,7 @@ O custo por arco vem da função de atraso escolhida por arco (A1,
 
 import math
 
+from . import progresso
 from . import vdf
 from .sue import assign_sue
 from . import aon_csgraph
@@ -299,8 +300,7 @@ def assign_aon(graph, arcs=None, od_pairs=None, zone_node=None, progress=None, r
     t0_costs = [float(arc.t0) for arc in arcs]
     flows, stats = aon_load(graph, custos=t0_costs, od_pairs=od_pairs, zone_node=zone_node)
 
-    if callable(progress):
-        progress(1, 1)
+    progresso.notificar(progress, 1, 1, gap=None)
 
     if registro is not None:
         _grava_registro(registro, [t0_costs], [1.0])
@@ -370,8 +370,7 @@ def assign_msa(
         reg_custos = [list(t0_costs)]
         w_v = [1.0]
 
-    if callable(progress):
-        progress(1, max_iter)
+    progresso.notificar(progress, 1, max_iter, gap=None)
 
     for k in range(2, max_iter + 1):
         # 1. Calcula tempos correntes (VDF por arco) com v_current
@@ -409,8 +408,7 @@ def assign_msa(
 
         v_current = v_next
 
-        if callable(progress):
-            progress(k, max_iter)
+        progresso.notificar(progress, k, max_iter, gap=gap)
 
         if gap is not None and 0.0 <= gap <= gap_tol:
             break
@@ -527,8 +525,7 @@ def assign_fw(
         reg_custos = [list(t0_costs)]
         w_v = [1.0]
 
-    if callable(progress):
-        progress(1, max_iter)
+    progresso.notificar(progress, 1, max_iter, gap=None)
 
     for k in range(2, max_iter + 1):
         # 1. Calcula tempos correntes (VDF por arco) com v_current
@@ -552,8 +549,7 @@ def assign_fw(
         if gap is not None and 0.0 <= gap <= gap_tol:
             historico.append({'iter': k, 'max_diff': 0.0, 'gap': gap,
                               'passo': 0.0, 'direcao': 'fw'})
-            if callable(progress):
-                progress(k, max_iter)
+            progresso.notificar(progress, k, max_iter, gap=gap)
             break
 
         # 4. Busca linear por bisseção de lambda em [0, 1] (30 bisseções)
@@ -576,8 +572,7 @@ def assign_fw(
 
         v_current = v_next
 
-        if callable(progress):
-            progress(k, max_iter)
+        progresso.notificar(progress, k, max_iter, gap=gap)
 
     if registro is not None:
         _grava_registro(registro, reg_custos, w_v)
@@ -701,8 +696,7 @@ def _assign_conjugado(
         w_s = None
         w_sp = None
 
-    if callable(progress):
-        progress(1, max_iter)
+    progresso.notificar(progress, 1, max_iter, gap=None)
 
     s = None          # direção-alvo mais recente
     s_prev = None     # a anterior
@@ -728,8 +722,7 @@ def _assign_conjugado(
         if 0.0 <= gap <= gap_tol:
             historico.append({'iter': k, 'max_diff': 0.0, 'gap': gap,
                               'passo': 0.0, 'direcao': 'fw'})
-            if callable(progress):
-                progress(k, max_iter)
+            progresso.notificar(progress, k, max_iter, gap=gap)
             break
 
         # Direção-alvo desta iteração
@@ -787,8 +780,7 @@ def _assign_conjugado(
             w_sp = w_s
             w_s = w_novo
 
-        if callable(progress):
-            progress(k, max_iter)
+        progresso.notificar(progress, k, max_iter, gap=gap)
 
     if registro is not None:
         _grava_registro(registro, reg_custos, w_x)

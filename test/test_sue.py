@@ -5,6 +5,7 @@ import math
 import unittest
 from unittest import mock
 
+from desire_lines.traffic import progresso
 from desire_lines.traffic import sue
 from desire_lines.traffic.assignment import (
     VALID_METHODS,
@@ -664,6 +665,85 @@ class TestAssignSueEquilibrioLogitAMao(unittest.TestCase):
         tolerancia = 0.05
         self.assertAlmostEqual(flows[0], 750.0, delta=tolerancia)
         self.assertAlmostEqual(flows[1], 750.0, delta=tolerancia)
+
+
+class TestAssignSueProgresso(unittest.TestCase):
+    """Notificação de progresso com gap e cancelamento na SUE (D3)."""
+
+    def setUp(self):
+        self.n_a, self.n_b = (0.0, 0.0), (10.0, 0.0)
+        self.graph = build_graph([
+            _arco('r1', self.n_a, self.n_b, 10.0, cap=800.0),
+            _arco('r2', self.n_a, self.n_b, 14.0, cap=800.0),
+        ])
+        self.od = [(self.n_a, self.n_b, 1500.0)]
+
+    def test_progresso_aceita_gap_recebe_gap_do_historico(self):
+        class GravadorGap:
+            aceita_gap = True
+
+            def __init__(self):
+                self.chamadas = []
+
+            def __call__(self, k, total, gap=None):
+                self.chamadas.append((k, total, gap))
+
+        gravador = GravadorGap()
+        _, historico, _ = assign(
+            self.graph,
+            od_pairs=self.od,
+            method='sue',
+            theta=0.8,
+            max_iter=6,
+            gap_tol=1e-12,
+            progress=gravador,
+        )
+        self.assertEqual(len(gravador.chamadas), len(historico))
+        self.assertGreater(len(historico), 2)
+        self.assertEqual(
+            [(k, g) for k, _, g in gravador.chamadas],
+            [(h['iter'], h['gap']) for h in historico],
+        )
+        self.assertTrue(all(total == 6 for _, total, _ in gravador.chamadas))
+        self.assertIsNone(gravador.chamadas[0][2])
+        self.assertTrue(all(g is not None for _, _, g in gravador.chamadas[1:]))
+
+        eventos = []
+        p = progresso.Progresso(
+            etapa='SUE',
+            atualizar=lambda pct, txt: eventos.append((pct, txt)),
+        )
+        _, historico_p, _ = assign_sue(
+            self.graph,
+            od_pairs=self.od,
+            theta=0.8,
+            max_iter=5,
+            gap_tol=1e-12,
+            progress=p,
+        )
+        self.assertEqual(len(eventos), len(historico_p))
+        self.assertNotIn('gap', eventos[0][1])
+        self.assertIn(f"{historico_p[1]['gap']:.2e}", eventos[1][1])
+
+    def test_cancelado_na_segunda_iteracao_interrompe_sue(self):
+        chamadas = []
+
+        def on_progress(k, _total):
+            chamadas.append(k)
+            if k == 2:
+                raise progresso.Cancelado('cancelado na 2a iteracao')
+
+        with self.assertRaises(progresso.Cancelado):
+            assign(
+                self.graph,
+                od_pairs=self.od,
+                method='sue',
+                theta=0.8,
+                max_iter=10,
+                gap_tol=1e-12,
+                progress=on_progress,
+            )
+        self.assertEqual(chamadas, [1, 2])
 
 
 if __name__ == '__main__':

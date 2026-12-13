@@ -4,8 +4,13 @@ Common UI mixin for Desire Lines QGIS plugin.
 """
 import os
 
+from qgis.PyQt.QtCore import QCoreApplication
 from qgis.PyQt.QtGui import QColor
-from qgis.PyQt.QtWidgets import QApplication, QProgressBar
+from qgis.PyQt.QtWidgets import (
+    QApplication,
+    QProgressBar,
+    QPushButton,
+)
 from qgis.core import (
     Qgis,
     QgsClassificationJenks,
@@ -13,10 +18,13 @@ from qgis.core import (
     QgsGradientColorRamp,
     QgsGraduatedSymbolRenderer,
     QgsLineSymbol,
+    QgsMessageLog,
     QgsProject,
     QgsVectorFileWriter,
 )
 from qgis.utils import iface
+
+from .traffic.progresso import Progresso
 
 
 def apply_desire_lines_style(layer, value_field):
@@ -116,6 +124,57 @@ class PluginUiMixin:
         mb.pushWidget(widget, Qgis.MessageLevel.Info)
         QApplication.processEvents()
         return widget
+
+    def _iniciar_progresso(self, etapa):
+        """Cria um ``Progresso`` ligado a barra de progresso e botao Cancel.
+
+        Sem ``iface`` devolve um ``Progresso`` sem widget (``p.widget is None``).
+        """
+        estado = {'cancelado': False}
+
+        def cancelado():
+            return estado['cancelado']
+
+        def log(linha):
+            QgsMessageLog.logMessage(
+                linha, 'Desire Lines', Qgis.MessageLevel.Info)
+
+        if iface is None:
+            p = Progresso(etapa, cancelado=cancelado, log=log)
+            p.widget = None
+            return p
+
+        mb = iface.messageBar()
+        widget = mb.createMessage('Desire Lines', etapa)
+        barra = QProgressBar()
+        barra.setMinimum(0)
+        barra.setMaximum(100)
+        barra.setValue(0)
+        barra.setTextVisible(True)
+        barra.setFormat(etapa)
+        botao = QPushButton(
+            QCoreApplication.translate('TrafficAssignmentPanel', 'Cancel')
+        )
+
+        def on_cancel(*args):
+            estado['cancelado'] = True
+
+        botao.clicked.connect(on_cancel)
+        widget.layout().addWidget(barra)
+        widget.layout().addWidget(botao)
+        mb.pushWidget(widget, Qgis.MessageLevel.Info)
+
+        def sink(pct, texto):
+            barra.setValue(int(round(pct)))
+            barra.setFormat(texto)
+            QApplication.processEvents()
+
+        p = Progresso(etapa, atualizar=sink, cancelado=cancelado, log=log)
+        p.widget = widget
+        p.barra = barra
+        p.botao = botao
+        QApplication.processEvents()
+        return p
 
     @staticmethod
     def _zone_key(value):

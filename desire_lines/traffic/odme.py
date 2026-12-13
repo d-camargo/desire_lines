@@ -9,7 +9,7 @@ Módulo em Python puro, sem dependências de bibliotecas de SIG.
 
 import math
 
-from . import assignment, multiclass, vdf
+from . import assignment, multiclass, progresso, vdf
 
 # Limite de segurança no passo ótimo (D1): λ ≤ 0,9 / max(g_od > 0) garante que
 # nenhuma demanda positiva zere ou fique negativa em uma iteração.
@@ -390,9 +390,15 @@ def estimar_matriz(
             (>= 1, padrão 10).
         assign_kwargs (dict | None): Argumentos adicionais encaminhados a
             ``assignment.assign`` (como ``max_iter``, ``gap_tol``, ``alpha``,
-            ``beta``, ``zone_node``).
+            ``beta``, ``zone_node``). Eventual chave ``'progress'`` é ignorada
+            em favor do parâmetro ``progress``.
         progress (callable | None): Callback opcional chamado como
             ``progress(outer, max_outer)`` ao fim de cada iteração externa.
+            Quando compatível com :class:`progresso.Progresso` (possui método
+            ``interno``), cada alocação interna (inicial com ``outer=0``,
+            candidata e retentativa com o ``outer`` corrente) recebe
+            ``progresso.interno(progress, etapa, outer, max_outer)`` e pode
+            levantar :class:`progresso.Cancelado` para interromper a estimação.
 
     Returns:
         tuple: ``(od_pairs_estimados, flows_finais, historico, stats_assign_final)``
@@ -460,6 +466,7 @@ def estimar_matriz(
         demandas_cur.append(_validar_nao_negativo(demanda, 'demanda'))
 
     extra_assign = dict(assign_kwargs) if assign_kwargs else {}
+    extra_assign.pop('progress', None)
     zone_node = extra_assign.get('zone_node')
     if zone_node is not None:
         pares_nos = [
@@ -483,6 +490,7 @@ def estimar_matriz(
         arcs=arcs_list,
         od_pairs=od_cur,
         method=method_norm,
+        progress=progresso.interno(progress, 'alocação inicial', 0, max_outer),
         **extra_assign,
     )
     rmse_cur, z_cur = _metricas_postos(flows_cur, postos_sets, alvos_list)
@@ -493,8 +501,7 @@ def estimar_matriz(
         if z_cur == 0.0:
             if not historico:
                 historico.append({'outer': outer, 'rmse_pct': rmse_cur, 'z': z_cur})
-            if callable(progress):
-                progress(outer, max_outer)
+            progresso.notificar(progress, outer, max_outer)
             break
 
         custos = _custos_equilibrio(
@@ -517,6 +524,7 @@ def estimar_matriz(
             arcs=arcs_list,
             od_pairs=od_cand,
             method=method_norm,
+            progress=progresso.interno(progress, 'alocação', outer, max_outer),
             **extra_assign,
         )
         rmse_cand, z_cand = _metricas_postos(flows_cand, postos_sets, alvos_list)
@@ -535,6 +543,7 @@ def estimar_matriz(
                     arcs=arcs_list,
                     od_pairs=od_try,
                     method=method_norm,
+                    progress=progresso.interno(progress, 'alocação', outer, max_outer),
                     **extra_assign,
                 )
                 rmse_try, z_try = _metricas_postos(flows_try, postos_sets, alvos_list)
@@ -550,8 +559,7 @@ def estimar_matriz(
         if z_cand > z_cur:
             if not historico:
                 historico.append({'outer': outer, 'rmse_pct': rmse_cur, 'z': z_cur})
-            if callable(progress):
-                progress(outer, max_outer)
+            progresso.notificar(progress, outer, max_outer)
             break
 
         rmse_prev, z_prev = rmse_cur, z_cur
@@ -562,8 +570,7 @@ def estimar_matriz(
         rmse_cur, z_cur = rmse_cand, z_cand
 
         historico.append({'outer': outer, 'rmse_pct': rmse_cur, 'z': z_cur})
-        if callable(progress):
-            progress(outer, max_outer)
+        progresso.notificar(progress, outer, max_outer)
 
         if z_cur == 0.0:
             break
@@ -890,9 +897,15 @@ def estimar_matriz_multiclasse(
             (>= 1, padrão 10).
         assign_kwargs (dict | None): Argumentos adicionais encaminhados a
             ``multiclass.assign_multiclasse`` (como ``max_iter``, ``gap_tol``,
-            ``alpha``, ``beta``, ``zone_node``).
+            ``alpha``, ``beta``, ``zone_node``). Eventual chave ``'progress'``
+            é ignorada em favor do parâmetro ``progress``.
         progress (callable | None): Callback opcional chamado como
             ``progress(outer, max_outer)`` ao fim de cada iteração externa.
+            Quando compatível com :class:`progresso.Progresso` (possui método
+            ``interno``), cada alocação interna (inicial com ``outer=0``,
+            candidata e retentativa com o ``outer`` corrente) recebe
+            ``progresso.interno(progress, etapa, outer, max_outer)`` e pode
+            levantar :class:`progresso.Cancelado` para interromper a estimação.
 
     Returns:
         tuple: ``(classes_estimadas, fluxos_ucp_finais, historico, stats_final)``
@@ -950,6 +963,7 @@ def estimar_matriz_multiclasse(
     tamanhos_por_classe = [len(pares) for pares in pares_orig_por_classe]
 
     extra_assign = dict(assign_kwargs) if assign_kwargs else {}
+    extra_assign.pop('progress', None)
     zone_node = extra_assign.get('zone_node')
     if zone_node is not None:
         pares_nos_por_classe = [
@@ -978,6 +992,7 @@ def estimar_matriz_multiclasse(
         arcs=arcs_list,
         classes=classes_cur,
         method=method_norm,
+        progress=progresso.interno(progress, 'alocação inicial', 0, max_outer),
         **extra_assign,
     )
     rmse_cur, z_cur = _metricas_observacoes(
@@ -990,8 +1005,7 @@ def estimar_matriz_multiclasse(
         if z_cur == 0.0:
             if not historico:
                 historico.append({'outer': outer, 'rmse_pct': rmse_cur, 'z': z_cur})
-            if callable(progress):
-                progress(outer, max_outer)
+            progresso.notificar(progress, outer, max_outer)
             break
 
         custos = _custos_equilibrio(
@@ -1042,6 +1056,7 @@ def estimar_matriz_multiclasse(
             arcs=arcs_list,
             classes=classes_cand,
             method=method_norm,
+            progress=progresso.interno(progress, 'alocação', outer, max_outer),
             **extra_assign,
         )
         rmse_cand, z_cand = _metricas_observacoes(
@@ -1067,6 +1082,7 @@ def estimar_matriz_multiclasse(
                     arcs=arcs_list,
                     classes=classes_try,
                     method=method_norm,
+                    progress=progresso.interno(progress, 'alocação', outer, max_outer),
                     **extra_assign,
                 )
                 rmse_try, z_try = _metricas_observacoes(
@@ -1084,8 +1100,7 @@ def estimar_matriz_multiclasse(
         if z_cand > z_cur:
             if not historico:
                 historico.append({'outer': outer, 'rmse_pct': rmse_cur, 'z': z_cur})
-            if callable(progress):
-                progress(outer, max_outer)
+            progresso.notificar(progress, outer, max_outer)
             break
 
         rmse_prev, z_prev = rmse_cur, z_cur
@@ -1096,8 +1111,7 @@ def estimar_matriz_multiclasse(
         rmse_cur, z_cur = rmse_cand, z_cand
 
         historico.append({'outer': outer, 'rmse_pct': rmse_cur, 'z': z_cur})
-        if callable(progress):
-            progress(outer, max_outer)
+        progresso.notificar(progress, outer, max_outer)
 
         if z_cur == 0.0:
             break

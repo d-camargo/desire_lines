@@ -22,6 +22,7 @@ funções (BPR, busca linear, coeficientes CFW/BFW).
 
 from collections import namedtuple
 
+from . import progresso
 from . import vdf
 from .assignment import (
     VALID_METHODS,
@@ -370,8 +371,7 @@ def assign_multiclasse(
         w_x = [1.0]
         w_s = None
         w_sp = None
-    if callable(progress):
-        progress(1, 1 if metodo == 'aon' else max_iter)
+    progresso.notificar(progress, 1, 1 if metodo == 'aon' else max_iter, gap=None)
 
     if metodo == 'aon':
         if registro is not None:
@@ -413,8 +413,7 @@ def assign_multiclasse(
             max_diff = max((abs(x_next_tot[i] - x_tot[i]) for i in range(n)), default=0.0)
             historico.append({'iter': k, 'max_diff': max_diff, 'gap': gap})
             x = x_next
-            if callable(progress):
-                progress(k, max_iter)
+            progresso.notificar(progress, k, max_iter, gap=gap)
             if 0.0 <= gap <= gap_tol:
                 break
             continue
@@ -422,8 +421,7 @@ def assign_multiclasse(
         if 0.0 <= gap <= gap_tol:
             historico.append({'iter': k, 'max_diff': 0.0, 'gap': gap,
                               'passo': 0.0, 'direcao': 'fw' if not conjugado else 'fw'})
-            if callable(progress):
-                progress(k, max_iter)
+            progresso.notificar(progress, k, max_iter, gap=gap)
             break
 
         if not conjugado:
@@ -493,8 +491,7 @@ def assign_multiclasse(
                 w_sp = w_s
                 w_s = w_novo
 
-        if callable(progress):
-            progress(k, max_iter)
+        progresso.notificar(progress, k, max_iter, gap=gap)
 
     if registro is not None:
         _grava_registro(registro, reg_custos, w_x)

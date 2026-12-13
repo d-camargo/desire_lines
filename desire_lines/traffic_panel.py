@@ -55,6 +55,7 @@ try:
         demand,
         movimentos,
         restricoes_osm,
+        progresso,
     )
 except ImportError:
     import aon, scenario_layout, ui_common, od_matrix
@@ -79,6 +80,7 @@ except ImportError:
         demand,
         movimentos,
         restricoes_osm,
+        progresso,
     )
 
 FORM_CLASS, _ = uic.loadUiType(os.path.join(
@@ -3610,10 +3612,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return
         f = (conv or {}).get('fator_conversao')
 
-        progress = (
-            self._push_progress(
-                self.tr('Assigning traffic ({})…').format(method.upper()))
-            if iface is not None else None
+        prog = self._iniciar_progresso(
+            self.tr('Assignment ({})').format(method.upper())
         )
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -3635,7 +3635,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     arcs=arcs if mapa is None else arcs_c, classes=classes,
                     method=method,
                     max_iter=self.taMaxIter.value(),
-                    gap_tol=gap_tol)
+                    gap_tol=gap_tol,
+                    progress=prog)
                 flows = self._expandir_fluxos(flows, mapa)
                 stats = self._expandir_stats_classes(stats, mapa)
             else:
@@ -3654,7 +3655,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     arcs, zone_node, method)
                 flows, _history, stats = assignment.assign(
                     g if mapa is None else g_c, arcs if mapa is None else arcs_c,
-                    od_pairs, method=method, **assign_kwargs)
+                    od_pairs, method=method, progress=prog, **assign_kwargs)
                 flows = self._expandir_fluxos(flows, mapa)
             stats = self._annotate_stats(stats, specs, conv)
             stats['arcos_antes'] = len(arcs)
@@ -3715,6 +3716,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 skim_mem = outputs.skims_to_layer(
                     skim_rows, layer_name=skim_table)
                 self._write_layer_to_gpkg(skim_mem, skim_table)
+        except progresso.Cancelado:
+            self._push_message(
+                self.tr('Cancelled by the user.'), level='info')
+            return
         except Exception as err:
             self._push_message(
                 self.tr('Traffic assignment failed: {}').format(err),
@@ -3722,8 +3727,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return
         finally:
             QApplication.restoreOverrideCursor()
-            if iface is not None and progress is not None:
-                iface.messageBar().popWidget(progress)
+            if (iface is not None and prog.widget is not None
+                    and iface.messageBar() is not None):
+                iface.messageBar().popWidget(prog.widget)
 
         notes = [self._provenance_note(arcs)]
         if mapa is not None:
@@ -3851,11 +3857,8 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
         method = self._traffic_method()
         scenario_name = self.taScenarioName.text().strip()
-        progress = (
-            self._push_progress(
-                self.tr('Running select-link analysis ({})…').format(method.upper())
-            )
-            if iface is not None and iface.messageBar() is not None else None
+        prog = self._iniciar_progresso(
+            self.tr('Select link ({})').format(method.upper())
         )
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -3879,6 +3882,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     method=method,
                     max_iter=self.taMaxIter.value(),
                     gap_tol=gap_tol,
+                    progress=prog,
                     registro=registro,
                 )
             else:
@@ -3896,6 +3900,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     method=method,
                     max_iter=self.taMaxIter.value(),
                     gap_tol=gap_tol,
+                    progress=prog,
                     registro=registro,
                 )
 
@@ -3986,17 +3991,20 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     )
                     return
 
+            prog.etapa(self.tr('select link'))
             if specs:
                 fluxos_sl, submatriz_nodes, sl_stats = selectlink.analisar(
                     g, registro, arcos_sel, classes=classes_work,
                     conectores_por_zona=getattr(
                         self, 'traffic_conectores_zona', None),
+                    progress=prog,
                 )
             else:
                 fluxos_sl, submatriz_nodes, sl_stats = selectlink.analisar(
                     g, registro, arcos_sel, od_pairs=od_pairs_work,
                     conectores_por_zona=getattr(
                         self, 'traffic_conectores_zona', None),
+                    progress=prog,
                 )
 
             node_to_zone = {node: z for z, node in zone_node.items()}
@@ -4070,6 +4078,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 ui_common.apply_desire_lines_style(sl_arcs_out, 'volume_sl')
             if sl_desire_out is not None and sl_desire_out.featureCount() > 0:
                 ui_common.apply_desire_lines_style(sl_desire_out, 'demanda')
+        except progresso.Cancelado:
+            self._push_message(
+                self.tr('Cancelled by the user.'), level='info'
+            )
+            return
         except Exception as err:
             self._push_message(
                 self.tr('Select-link analysis failed: {}').format(err),
@@ -4078,9 +4091,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return
         finally:
             QApplication.restoreOverrideCursor()
-            if (iface is not None and progress is not None
+            if (iface is not None and prog.widget is not None
                     and iface.messageBar() is not None):
-                iface.messageBar().popWidget(progress)
+                iface.messageBar().popWidget(prog.widget)
 
         unit_label = self.tr('PCE') if specs else self.tr('veh')
         dem_total = sl_stats.get('demanda_total_sel', 0.0)
@@ -4159,10 +4172,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         theta = self.taTheta.value() if method == 'sue' else None
         table = self._nome_tabela('matriz_od_gravidade')
 
-        progress = (
-            self._push_progress(self.tr('Running gravity model…'))
-            if iface is not None and iface.messageBar() is not None else None
-        )
+        prog = self._iniciar_progresso(self.tr('Gravity model'))
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             prepared = self._prepare_assignment(with_ids=True)
@@ -4205,7 +4215,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     assign_kwargs['theta'] = theta
                 flows, _hist, stats = assignment.assign(
                     g if mapa is None else g_c, arcs if mapa is None else arcs_c,
-                    pares, method=method, **assign_kwargs)
+                    pares, method=method, progress=prog, **assign_kwargs)
                 flows = self._expandir_fluxos(flows, mapa)
                 custos = skims.custos_equilibrio(
                     arcs, flows, method=stats.get('metodo', method))
@@ -4235,6 +4245,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                         if attr_field else margem_atr)
 
             if feedback:
+                prog.etapa(self.tr('Gravity model · feedback'))
                 matriz, _hist, fb_info = demand.realimentar(
                     producoes, atracoes, funcao, beta, alocar_e_skim, custos0,
                     a=shape_a, max_iter=fb_max_iter, tol=fb_tol)
@@ -4249,6 +4260,10 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             linhas_out = [(o, d, matriz[(o, d)]) for o, d in ordem]
             mem = outputs.gravity_matrix_to_layer(linhas_out, layer_name=table)
             self._write_layer_to_gpkg(mem, table)
+        except progresso.Cancelado:
+            self._push_message(
+                self.tr('Cancelled by the user.'), level='info')
+            return
         except Exception as err:
             self._push_message(
                 self.tr('Gravity model failed: {}').format(err),
@@ -4256,9 +4271,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return
         finally:
             QApplication.restoreOverrideCursor()
-            if (iface is not None and progress is not None
+            if (iface is not None and prog.widget is not None
                     and iface.messageBar() is not None):
-                iface.messageBar().popWidget(progress)
+                iface.messageBar().popWidget(prog.widget)
 
         not_converged = False
         notes = []
@@ -4977,10 +4992,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
         max_outer = self.taOdmeOuterIter.value()
         max_inner = self.taOdmeInnerIter.value()
 
-        progress = (
-            self._push_progress(self.tr('Estimating OD matrix (ODME)…'))
-            if iface is not None and iface.messageBar() is not None else None
-        )
+        prog = self._iniciar_progresso(self.tr('ODME'))
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             # 1. Build network (capacity in PCE/h) and read per-class OD pairs + ids
@@ -4998,11 +5010,13 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
             # 3. Initial multiclass assignment + in-memory layer (not written to GPKG)
             assign_kwargs = {'max_iter': max_iter, 'gap_tol': gap_tol}
+            prog.etapa(self.tr('ODME · initial assignment'))
             flows_ucp_before, _history_init, stats_init = multiclass.assign_multiclasse(
                 g,
                 arcs=arcs,
                 classes=classes_work,
                 method=method,
+                progress=prog,
                 **assign_kwargs,
             )
             fluxos_classe_before = stats_init['fluxos_classe']
@@ -5120,6 +5134,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 return
 
             # 5. Run multiclass bi-level Spiess ODME
+            prog.etapa(self.tr('ODME'))
             classes_est, flows_ucp_after, hist_odme, stats_final = (
                 odme.estimar_matriz_multiclasse(
                     g,
@@ -5130,7 +5145,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                     max_outer=max_outer,
                     max_inner=max_inner,
                     assign_kwargs=assign_kwargs,
-                    progress=lambda _k, _m: QApplication.processEvents(),
+                    progress=prog,
                 )
             )
             fluxos_classe_after = stats_final['fluxos_classe']
@@ -5238,6 +5253,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 geh_out = self._write_layer_to_gpkg(geh_mem, table_name)
                 if geh_out is not None:
                     outputs.apply_geh_style(geh_out)
+        except progresso.Cancelado:
+            self._push_message(
+                self.tr('Cancelled by the user.'), level='info'
+            )
+            return
         except Exception as err:
             self._push_message(
                 self.tr('ODME failed: {}').format(err), level='critical'
@@ -5245,9 +5265,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return
         finally:
             QApplication.restoreOverrideCursor()
-            if (iface is not None and progress is not None
+            if (iface is not None and prog.widget is not None
                     and iface.messageBar() is not None):
-                iface.messageBar().popWidget(progress)
+                iface.messageBar().popWidget(prog.widget)
 
         # 9. Final report: per count row + total before -> after, trips, D5 notes (D6)
         def _fmt_rmse(res):
@@ -5404,10 +5424,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             )
             return
 
-        progress = (
-            self._push_progress(self.tr('Estimating OD matrix (ODME)…'))
-            if iface is not None and iface.messageBar() is not None else None
-        )
+        prog = self._iniciar_progresso(self.tr('ODME'))
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             # 1. Build network and read OD pairs + original zone ids
@@ -5426,8 +5443,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
 
             # 2. Initial assignment + in-memory layer (not written to GPKG)
             assign_kwargs = {'max_iter': max_iter, 'gap_tol': gap_tol}
+            prog.etapa(self.tr('ODME · initial assignment'))
             flows_before, _history_init, stats_init = assignment.assign(
-                g, arcs, od_pairs_work, method=method, **assign_kwargs
+                g, arcs, od_pairs_work, method=method, progress=prog, **assign_kwargs
             )
             mem_init_layer = outputs.flows_to_layer(
                 arcs, flows_before, stats=stats_init, crs=self.traffic_crs
@@ -5484,6 +5502,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 return
 
             # 5. Run bi-level Spiess ODME
+            prog.etapa(self.tr('ODME'))
             od_est, flows_after, hist_odme, stats_final = odme.estimar_matriz(
                 g,
                 arcs,
@@ -5494,7 +5513,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 max_outer=max_outer,
                 max_inner=max_inner,
                 assign_kwargs=assign_kwargs,
-                progress=lambda _k, _m: QApplication.processEvents(),
+                progress=prog,
             )
 
             # 6. Publish final assigned layer as alocacao_odme and point combo to it
@@ -5526,6 +5545,11 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             )
             self._write_layer_to_gpkg(
                 od_mem_layer, self._nome_tabela('matriz_od_odme'))
+        except progresso.Cancelado:
+            self._push_message(
+                self.tr('Cancelled by the user.'), level='info'
+            )
+            return
         except Exception as err:
             self._push_message(
                 self.tr('ODME failed: {}').format(err), level='critical'
@@ -5533,9 +5557,9 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             return
         finally:
             QApplication.restoreOverrideCursor()
-            if (iface is not None and progress is not None
+            if (iface is not None and prog.widget is not None
                     and iface.messageBar() is not None):
-                iface.messageBar().popWidget(progress)
+                iface.messageBar().popWidget(prog.widget)
 
         # 8. Final report: before -> after GEH/%RMSE/DNIT and trip totals
         resumo_before = self._odme_post_summary(

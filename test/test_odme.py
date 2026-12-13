@@ -5,8 +5,9 @@ import ast
 import math
 import time
 import unittest
+from unittest import mock
 
-from desire_lines.traffic import calibration, odme
+from desire_lines.traffic import calibration, odme, progresso
 from desire_lines.traffic.assignment import assign
 from desire_lines.traffic.graph import build_graph
 from desire_lines.traffic.multiclass import Classe, assign_multiclasse
@@ -1291,6 +1292,307 @@ class TestEstimarMatrizMulticlasse(unittest.TestCase):
         # arcs com tamanho diferente de graph.arcs
         with self.assertRaises(ValueError):
             estimar_matriz_multiclasse(graph, [], classes, obs_ok)
+
+
+class TestProgressoOdme(unittest.TestCase):
+    """Repasse de progresso interno e cancelamento na ODME simples e multiclasse (D4)."""
+
+    def _rede_diamante(self):
+        nA = (0.0, 0.0)
+        nB = (10.0, 0.0)
+        nC = (5.0, 5.0)
+        nD = (5.0, -5.0)
+        arcs = [
+            _make_arc('a1', 'L1', nA, nC, 5.0, capacity=500.0),
+            _make_arc('a2', 'L2', nC, nB, 5.0, capacity=500.0),
+            _make_arc('a3', 'L3', nA, nD, 6.0, capacity=500.0),
+            _make_arc('a4', 'L4', nD, nB, 6.0, capacity=500.0),
+        ]
+        graph = build_graph(arcs)
+        return graph, arcs, (nA, nB, nC, nD)
+
+    def _cenario_simples(self):
+        graph, arcs, (nA, nB, nC, nD) = self._rede_diamante()
+        assign_kw = {'max_iter': 8, 'gap_tol': 1e-12}
+        matriz_verdadeira = [
+            (nA, nB, 1100.0),
+            (nA, nC, 200.0),
+            (nA, nD, 250.0),
+        ]
+        flows_true, _, _ = assign(
+            graph, arcs=arcs, od_pairs=matriz_verdadeira, method='msa', **assign_kw
+        )
+        postos_arcos = [{0}, {2}]
+        alvos = [flows_true[0], flows_true[2]]
+        semente = [(o, d, dem * 0.6) for o, d, dem in matriz_verdadeira]
+        return graph, arcs, semente, postos_arcos, alvos
+
+    def _cenario_multiclasse(self):
+        graph, arcs, (nA, nB, nC, nD) = self._rede_diamante()
+        assign_kw = {'max_iter': 8, 'gap_tol': 1e-12}
+        pares_L = [
+            (nA, nB, 700.0),
+            (nA, nC, 150.0),
+            (nA, nD, 180.0),
+        ]
+        pares_P = [
+            (nA, nB, 200.0),
+            (nA, nC, 40.0),
+            (nA, nD, 50.0),
+        ]
+        classes_true = [
+            Classe('L', pares_L, 1.0, False),
+            Classe('P', pares_P, 2.0, True),
+        ]
+        _, _, stats_true = assign_multiclasse(
+            graph, arcs=arcs, classes=classes_true, method='bfw', **assign_kw
+        )
+        fc = stats_true['fluxos_classe']
+        observacoes = [
+            ({0}, {'L'}, fc['L'][0]),
+            ({0}, {'P'}, fc['P'][0]),
+            ({2}, {'L', 'P'}, fc['L'][2] + fc['P'][2]),
+        ]
+        semente = [
+            Classe('L', [(o, d, dem * 0.6) for o, d, dem in pares_L], 1.0, False),
+            Classe('P', [(o, d, dem * 0.6) for o, d, dem in pares_P], 2.0, True),
+        ]
+        return graph, arcs, semente, observacoes
+
+    def _verificar_chamadas_progresso(self, chamadas, max_outer, n_outer):
+        """Confere rótulos internos e monotonicidade de pct em cada iteração externa."""
+        iniciais = [
+            (pct, txt) for pct, txt in chamadas
+            if '· alocação inicial' in txt
+        ]
+        self.assertGreater(len(iniciais), 1)
+        for (p0, _), (p1, _) in zip(iniciais, iniciais[1:]):
+            self.assertGreaterEqual(p1, p0)
+
+        self.assertGreaterEqual(n_outer, 1)
+        for outer in range(1, n_outer + 1):
+            tag = f'{outer}/{max_outer}'
+            da_iteracao = [(pct, txt) for pct, txt in chamadas if tag in txt]
+            internas = [
+                (pct, txt) for pct, txt in da_iteracao
+                if 'alocação ' in txt and 'alocação inicial' not in txt
+            ]
+            self.assertGreater(len(internas), 1, f'sem chamadas internas em {tag}')
+            for (p0, _), (p1, _) in zip(da_iteracao, da_iteracao[1:]):
+                self.assertGreaterEqual(p1, p0, f'percentual decresceu em {tag}: {da_iteracao}')
+
+    def test_progresso_interno_odme_simples(self):
+        graph, arcs, semente, postos_arcos, alvos = self._cenario_simples()
+        chamadas = []
+        p = progresso.Progresso(
+            etapa='ODME',
+            atualizar=lambda pct, txt: chamadas.append((pct, txt)),
+        )
+        progress_extra = lambda *_a, **_kw: self.fail('progress em assign_kwargs não deve ser chamado')
+        assign_kw = {'max_iter': 8, 'gap_tol': 1e-12, 'progress': progress_extra}
+
+        max_outer = 4
+        _od, _flows, hist, _stats = estimar_matriz(
+            graph,
+            arcs,
+            semente,
+            postos_arcos,
+            alvos,
+            method='msa',
+            max_outer=max_outer,
+            max_inner=10,
+            assign_kwargs=assign_kw,
+            progress=p,
+        )
+
+        # assign_kwargs original não foi mutado
+        self.assertIs(assign_kw['progress'], progress_extra)
+        self._verificar_chamadas_progresso(chamadas, max_outer, len(hist))
+
+    def test_progresso_interno_odme_multiclasse(self):
+        graph, arcs, semente, observacoes = self._cenario_multiclasse()
+        chamadas = []
+        p = progresso.Progresso(
+            etapa='ODME',
+            atualizar=lambda pct, txt: chamadas.append((pct, txt)),
+        )
+        progress_extra = lambda *_a, **_kw: self.fail('progress em assign_kwargs não deve ser chamado')
+        assign_kw = {'max_iter': 8, 'gap_tol': 1e-12, 'progress': progress_extra}
+
+        max_outer = 4
+        _cls, _flows, hist, _stats = estimar_matriz_multiclasse(
+            graph,
+            arcs,
+            semente,
+            observacoes,
+            method='bfw',
+            max_outer=max_outer,
+            max_inner=10,
+            assign_kwargs=assign_kw,
+            progress=p,
+        )
+
+        self.assertIs(assign_kw['progress'], progress_extra)
+        self._verificar_chamadas_progresso(chamadas, max_outer, len(hist))
+
+    def test_cancelado_em_alocacao_interna_interrompe_estimar_matriz(self):
+        for alvo_texto in ('alocação inicial 2/', '1/4 · alocação 2/'):
+            with self.subTest(alvo=alvo_texto):
+                graph, arcs, semente, postos_arcos, alvos = self._cenario_simples()
+                chamadas = []
+                cancelar = [False]
+
+                def sink(pct, txt):
+                    chamadas.append((pct, txt))
+                    if alvo_texto in txt:
+                        cancelar[0] = True
+
+                p = progresso.Progresso(
+                    etapa='ODME',
+                    atualizar=sink,
+                    cancelado=lambda: cancelar[0],
+                )
+
+                with self.assertRaises(progresso.Cancelado):
+                    estimar_matriz(
+                        graph,
+                        arcs,
+                        semente,
+                        postos_arcos,
+                        alvos,
+                        method='msa',
+                        max_outer=4,
+                        max_inner=10,
+                        assign_kwargs={'max_iter': 8, 'gap_tol': 1e-12},
+                        progress=p,
+                    )
+
+                self.assertTrue(cancelar[0])
+                self.assertIn(alvo_texto, chamadas[-1][1])
+
+    def test_cancelado_em_alocacao_interna_interrompe_estimar_matriz_multiclasse(self):
+        for alvo_texto in ('alocação inicial 2/', '1/4 · alocação 2/'):
+            with self.subTest(alvo=alvo_texto):
+                graph, arcs, semente, observacoes = self._cenario_multiclasse()
+                chamadas = []
+                cancelar = [False]
+
+                def sink(pct, txt):
+                    chamadas.append((pct, txt))
+                    if alvo_texto in txt:
+                        cancelar[0] = True
+
+                p = progresso.Progresso(
+                    etapa='ODME',
+                    atualizar=sink,
+                    cancelado=lambda: cancelar[0],
+                )
+
+                with self.assertRaises(progresso.Cancelado):
+                    estimar_matriz_multiclasse(
+                        graph,
+                        arcs,
+                        semente,
+                        observacoes,
+                        method='bfw',
+                        max_outer=4,
+                        max_inner=10,
+                        assign_kwargs={'max_iter': 8, 'gap_tol': 1e-12},
+                        progress=p,
+                    )
+
+                self.assertTrue(cancelar[0])
+                self.assertIn(alvo_texto, chamadas[-1][1])
+
+    def test_retentativa_recebe_progresso_interno(self):
+        graph, arcs, semente, postos_arcos, alvos = self._cenario_simples()
+        chamadas_simples = []
+        p_simples = progresso.Progresso(
+            etapa='ODME',
+            atualizar=lambda pct, txt: chamadas_simples.append((pct, txt)),
+        )
+        chamadas_por_assign = []
+        orig_assign = odme.assignment.assign
+
+        def fake_assign(*args, **kwargs):
+            antes = len(chamadas_simples)
+            flows, hist, stats = orig_assign(*args, **kwargs)
+            chamadas_por_assign.append(
+                (kwargs.get('progress'), chamadas_simples[antes:])
+            )
+            if len(chamadas_por_assign) == 2:
+                # Força piora na 1ª candidata para acionar retentativa em outer=1
+                flows = [f * 10.0 for f in flows]
+            return flows, hist, stats
+
+        with mock.patch.object(odme.assignment, 'assign', side_effect=fake_assign):
+            estimar_matriz(
+                graph,
+                arcs,
+                semente,
+                postos_arcos,
+                alvos,
+                method='msa',
+                max_outer=1,
+                max_inner=10,
+                assign_kwargs={'max_iter': 3, 'gap_tol': 1e-12},
+                progress=p_simples,
+            )
+
+        self.assertGreaterEqual(len(chamadas_por_assign), 3)
+        prog_retentativa, eventos_retentativa = chamadas_por_assign[2]
+        self.assertIsNotNone(prog_retentativa)
+        self.assertGreaterEqual(len(eventos_retentativa), 1)
+        self.assertTrue(
+            all('1/1 · alocação ' in txt for _, txt in eventos_retentativa)
+        )
+
+        # Mesmo teste para estimar_matriz_multiclasse
+        graph_m, arcs_m, semente_m, observacoes_m = self._cenario_multiclasse()
+        chamadas_mc = []
+        p_mc = progresso.Progresso(
+            etapa='ODME',
+            atualizar=lambda pct, txt: chamadas_mc.append((pct, txt)),
+        )
+        chamadas_por_assign_mc = []
+        orig_assign_mc = odme.multiclass.assign_multiclasse
+
+        def fake_assign_mc(*args, **kwargs):
+            antes = len(chamadas_mc)
+            flows, hist, stats = orig_assign_mc(*args, **kwargs)
+            chamadas_por_assign_mc.append(
+                (kwargs.get('progress'), chamadas_mc[antes:])
+            )
+            if len(chamadas_por_assign_mc) == 2:
+                stats = dict(stats)
+                stats['fluxos_classe'] = {
+                    k: [v * 10.0 for v in vec]
+                    for k, vec in stats['fluxos_classe'].items()
+                }
+            return flows, hist, stats
+
+        with mock.patch.object(
+            odme.multiclass, 'assign_multiclasse', side_effect=fake_assign_mc
+        ):
+            estimar_matriz_multiclasse(
+                graph_m,
+                arcs_m,
+                semente_m,
+                observacoes_m,
+                method='bfw',
+                max_outer=1,
+                max_inner=10,
+                assign_kwargs={'max_iter': 3, 'gap_tol': 1e-12},
+                progress=p_mc,
+            )
+
+        self.assertGreaterEqual(len(chamadas_por_assign_mc), 3)
+        prog_retentativa_mc, eventos_retentativa_mc = chamadas_por_assign_mc[2]
+        self.assertIsNotNone(prog_retentativa_mc)
+        self.assertGreaterEqual(len(eventos_retentativa_mc), 1)
+        self.assertTrue(
+            all('1/1 · alocação ' in txt for _, txt in eventos_retentativa_mc)
+        )
 
 
 if __name__ == '__main__':

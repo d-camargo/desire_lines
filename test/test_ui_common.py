@@ -20,6 +20,9 @@ from qgis.core import (
     QgsVectorLayer,
 )
 
+from qgis.PyQt.QtWidgets import QHBoxLayout, QProgressBar, QPushButton, QWidget
+
+from desire_lines.traffic.progresso import Cancelado, Progresso
 from desire_lines.ui_common import PluginUiMixin, write_layer_to_gpkg_file
 
 
@@ -153,6 +156,38 @@ class TestPluginUiMixin(unittest.TestCase):
         self.assertEqual(PluginUiMixin._zone_key(42.0), 42)
         self.assertEqual(PluginUiMixin._zone_key("42.0"), 42)
         self.assertEqual(PluginUiMixin._zone_key(" zona_1 "), "zona_1")
+
+
+class TestIniciarProgresso(unittest.TestCase):
+    """Testes de PluginUiMixin._iniciar_progresso."""
+
+    def test_sem_iface_devolve_progresso_sem_widget(self):
+        dlg = DummyDialog("/tmp/dummy_output.gpkg")
+        with patch("desire_lines.ui_common.iface", None):
+            p = dlg._iniciar_progresso("X")
+        self.assertIsInstance(p, Progresso)
+        self.assertIsNone(p.widget)
+        p.etapa("X", 10)
+        p(1, 5)
+        p(2, 5, gap=0.01)
+
+    def test_com_iface_barra_e_cancelamento(self):
+        dlg = DummyDialog("/tmp/dummy_output.gpkg")
+        widget = QWidget()
+        widget.setLayout(QHBoxLayout())
+        with patch("desire_lines.ui_common.iface") as mock_iface:
+            mb = mock_iface.messageBar.return_value
+            mb.createMessage.return_value = widget
+            p = dlg._iniciar_progresso("Alocação")
+            mb.pushWidget.assert_called_once()
+        p(1, 4)
+        barra = widget.findChild(QProgressBar)
+        self.assertIs(barra, p.barra)
+        self.assertEqual(barra.value(), 25)
+        self.assertIn("Alocação", barra.format())
+        widget.findChild(QPushButton).click()
+        with self.assertRaises(Cancelado):
+            p(2, 4)
 
 
 if __name__ == "__main__":

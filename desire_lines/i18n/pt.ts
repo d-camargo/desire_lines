@@ -2495,5 +2495,50 @@
         <source>SciPy is not available in the QGIS Python environment; the assignment uses the pure-Python shortest path (heapq), which is slow and runs on a single core. To enable the compiled engine, install SciPy and restart QGIS. Windows (OSGeo4W Shell): python -m pip install scipy. QGIS Flatpak: flatpak run --command=python3 org.qgis.qgis -m pip install --user scipy{} (the Flatpak has no pip3, only python3 -m pip). Other Linux/macOS: python3 -m pip install --user scipy (or the python3-scipy package of your distribution).</source>
         <translation>O SciPy não está disponível no ambiente Python do QGIS; a alocação usa o caminho mínimo em Python puro (heapq), que é lento e roda em um único núcleo. Para habilitar o motor compilado, instale o SciPy e reinicie o QGIS. Windows (OSGeo4W Shell): python -m pip install scipy. QGIS Flatpak: flatpak run --command=python3 org.qgis.qgis -m pip install --user scipy{} (no Flatpak não existe pip3, só python3 -m pip). Demais Linux/macOS: python3 -m pip install --user scipy (ou o pacote python3-scipy da distribuição).</translation>
     </message>
+    <message>
+        <location filename="../ui_common.py" line="156"/>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="3721"/>
+        <source>Cancelled by the user.</source>
+        <translation>Cancelado pelo usuário.</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="3616"/>
+        <source>Assignment ({})</source>
+        <translation>Alocação ({})</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="3861"/>
+        <source>Select link ({})</source>
+        <translation>Select-link ({})</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="3994"/>
+        <source>select link</source>
+        <translation>select-link</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4175"/>
+        <source>Gravity model</source>
+        <translation>Modelo gravitacional</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4248"/>
+        <source>Gravity model · feedback</source>
+        <translation>Modelo gravitacional · realimentação</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="4995"/>
+        <source>ODME</source>
+        <translation>ODME</translation>
+    </message>
+    <message>
+        <location filename="../traffic_panel.py" line="5013"/>
+        <source>ODME · initial assignment</source>
+        <translation>ODME · alocação inicial</translation>
+    </message>
 </context>
 </TS>

@@ -7129,6 +7129,159 @@ class TrafficAssignmentPanelTest(_PanelTestBase):
         self.assertIn('não está disponível', msg)
         self.assertIn('flatpak run --command=python3 org.qgis.qgis -m pip install', msg)
 
+    # --- Progresso e cancelamento nas ações iterativas (D2, D5) --------------
+
+    def test_progresso_cancelado_run_assignment_emite_info_sem_publicar(self):
+        """Cancelado durante run_assignment emite info, remove o widget e não cria camada nova."""
+        from qgis.core import QgsProject
+        from desire_lines.traffic import progresso
+
+        d = self.dialog
+        published = self._gravity_setup()
+        d.taMethod.setCurrentIndex(1)  # MSA
+        project = QgsProject.instance()
+        layers_before = set(project.mapLayers().keys())
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch.object(
+                 progresso.Progresso,
+                 '__call__',
+                 side_effect=progresso.Cancelado('cancel'),
+             ):
+            d.run_assignment()
+
+        self.assertEqual(d.last_message, ('info', 'Cancelled by the user.'))
+        self.assertEqual(published, [])
+        self.assertEqual(set(project.mapLayers().keys()), layers_before)
+        mock_iface.messageBar().popWidget.assert_called_once()
+
+    def test_progresso_cancelado_run_odme_emite_info_sem_publicar(self):
+        """Cancelado durante run_odme (alocação inicial ou laço ODME) emite info e não cria camada nova."""
+        from qgis.core import QgsProject
+        from desire_lines.traffic import progresso
+
+        d = self.dialog
+        published = self._gravity_setup()
+        posts = self._create_posts_layer(
+            [('P1', (700050.0, 4830000.0), 200.0)],
+            crs_auth='EPSG:32614',
+        )
+        project = QgsProject.instance()
+        project.addMapLayer(posts)
+        self.addCleanup(lambda: project.removeMapLayers([posts.id()]))
+
+        d.taMethod.setCurrentIndex(1)  # MSA
+        d.taCountsCombo.setLayer(posts)
+        d.taCountField.setField('contagem')
+        d.taPostIdField.setField('posto_id')
+        d.taCalibFactor.setValue(1.0)
+        d.taOdmeOuterIter.setValue(3)
+        d.taOdmeInnerIter.setValue(5)
+        layers_before = set(project.mapLayers().keys())
+
+        # Caso 1: cancela na alocação inicial (Progresso.__call__)
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch.object(
+                 progresso.Progresso,
+                 '__call__',
+                 side_effect=progresso.Cancelado('cancel'),
+             ):
+            d.run_odme()
+
+        self.assertEqual(d.last_message, ('info', 'Cancelled by the user.'))
+        self.assertEqual(published, [])
+        self.assertEqual(set(project.mapLayers().keys()), layers_before)
+        mock_iface.messageBar().popWidget.assert_called_once()
+
+        # Caso 2: passa pela alocação inicial e cancela no laço ODME
+        etapas_vistas = []
+        orig_iniciar = d._iniciar_progresso
+
+        def _iniciar_espia(etapa):
+            prog = orig_iniciar(etapa)
+            orig_etapa = prog.etapa
+
+            def _etapa_espia(nome, pct=None):
+                etapas_vistas.append(nome)
+                return orig_etapa(nome, pct=pct)
+
+            prog.etapa = _etapa_espia
+            return prog
+
+        orig_emitir = progresso.Progresso._emitir
+
+        def _cancelar_no_odme(self_prog, pct, texto, dt):
+            if len(etapas_vistas) >= 2 and self_prog._etapa == 'ODME':
+                raise progresso.Cancelado('cancel odme')
+            return orig_emitir(self_prog, pct, texto, dt)
+
+        mock_iface_2 = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface_2), \
+             patch('desire_lines.ui_common.iface', mock_iface_2), \
+             patch.object(d, '_iniciar_progresso', side_effect=_iniciar_espia), \
+             patch.object(progresso.Progresso, '_emitir', _cancelar_no_odme):
+            d.run_odme()
+
+        self.assertEqual(d.last_message, ('info', 'Cancelled by the user.'))
+        self.assertEqual(published, [])
+        self.assertEqual(set(project.mapLayers().keys()), layers_before)
+        self.assertEqual(etapas_vistas, ['ODME · initial assignment', 'ODME'])
+        mock_iface_2.messageBar().popWidget.assert_called_once()
+
+    def test_progresso_cancelado_select_link_e_gravity_sem_publicar(self):
+        """Cancelado em run_select_link e run_gravity_model emite info e não publica camadas."""
+        from qgis.core import QgsProject
+        from desire_lines.traffic import progresso
+
+        # Select link
+        _tbl, assign_layer, _zn = self._setup_select_link(method_index=1)
+        fids = [f.id() for f in assign_layer.getFeatures()]
+        assign_layer.selectByIds([fids[0]])
+        project = QgsProject.instance()
+        layers_before = set(project.mapLayers().keys())
+        published_sl = []
+        self.dialog._write_layer_to_gpkg = MagicMock(
+            side_effect=lambda lyr, tbl: published_sl.append((tbl, lyr)) or lyr
+        )
+
+        mock_iface = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface), \
+             patch('desire_lines.ui_common.iface', mock_iface), \
+             patch.object(
+                 progresso.Progresso,
+                 '__call__',
+                 side_effect=progresso.Cancelado('cancel sl'),
+             ):
+            self.dialog.run_select_link()
+
+        self.assertEqual(self.dialog.last_message, ('info', 'Cancelled by the user.'))
+        self.assertEqual(published_sl, [])
+        self.assertEqual(set(project.mapLayers().keys()), layers_before)
+        mock_iface.messageBar().popWidget.assert_called_once()
+
+        # Gravity model
+        published_grav = self._gravity_setup()
+        self.dialog.taMethod.setCurrentIndex(1)  # MSA
+        layers_before_g = set(project.mapLayers().keys())
+        mock_iface_g = MagicMock()
+        with patch('desire_lines.traffic_panel.iface', mock_iface_g), \
+             patch('desire_lines.ui_common.iface', mock_iface_g), \
+             patch.object(
+                 progresso.Progresso,
+                 '__call__',
+                 side_effect=progresso.Cancelado('cancel grav'),
+             ):
+            self.dialog.run_gravity_model()
+
+        self.assertEqual(self.dialog.last_message, ('info', 'Cancelled by the user.'))
+        self.assertEqual(published_grav, [])
+        self.assertEqual(set(project.mapLayers().keys()), layers_before_g)
+        mock_iface_g.messageBar().popWidget.assert_called_once()
+
 
 class UrbanPanelTest(_PanelTestBase):
     """Urban panel (UrbanPanel): the urban-only controls and their behaviour (#31)."""
