@@ -20,6 +20,7 @@ from desire_lines.traffic.assignment import (
 )
 from desire_lines.traffic import aon_csgraph
 from desire_lines.traffic import assignment as assignment_mod
+from desire_lines.traffic import progresso
 
 
 class TestBprTime(unittest.TestCase):
@@ -667,6 +668,78 @@ class TestMotorAon(unittest.TestCase):
             self.assertEqual(assignment_mod.motor_aon_efetivo(), 'python')
             with mock.patch.object(aon_csgraph, 'DISPONIVEL', True):
                 self.assertEqual(assignment_mod.motor_aon_efetivo(), 'python')
+
+
+class TestProgressoAssignment(unittest.TestCase):
+    """Notificação de progresso com gap e cancelamento em `assignment.py` (D3)."""
+
+    def test_progresso_aceita_gap_recebe_gap_do_historico_msa_e_bfw(self):
+        class GravadorGap:
+            aceita_gap = True
+
+            def __init__(self):
+                self.chamadas = []
+
+            def __call__(self, k, total, gap=None):
+                self.chamadas.append((k, total, gap))
+
+        for metodo in ('msa', 'bfw'):
+            with self.subTest(metodo=metodo):
+                graph, od = _rede_tres_rotas()
+                gravador = GravadorGap()
+                _, historico, _ = assign(
+                    graph,
+                    od_pairs=od,
+                    method=metodo,
+                    max_iter=6,
+                    gap_tol=1e-12,
+                    progress=gravador,
+                )
+                self.assertEqual(len(gravador.chamadas), len(historico))
+                self.assertGreater(len(historico), 2)
+                self.assertEqual(
+                    [(k, g) for k, _, g in gravador.chamadas],
+                    [(h['iter'], h['gap']) for h in historico],
+                )
+                self.assertTrue(all(total == 6 for _, total, _ in gravador.chamadas))
+                self.assertIsNone(gravador.chamadas[0][2])
+                self.assertTrue(all(g is not None for _, _, g in gravador.chamadas[1:]))
+
+        # Também integra com `progresso.Progresso` real
+        graph, od = _rede_tres_rotas()
+        eventos = []
+        p = progresso.Progresso(
+            etapa='BFW',
+            atualizar=lambda pct, txt: eventos.append((pct, txt)),
+        )
+        _, historico, _ = assign(
+            graph, od_pairs=od, method='bfw', max_iter=5, gap_tol=1e-12, progress=p
+        )
+        self.assertEqual(len(eventos), len(historico))
+        self.assertNotIn('gap', eventos[0][1])
+        self.assertIn(f"{historico[1]['gap']:.2e}", eventos[1][1])
+
+    def test_cancelado_na_segunda_iteracao_interrompe_assign(self):
+        for metodo in ('msa', 'fw', 'cfw', 'bfw'):
+            with self.subTest(metodo=metodo):
+                graph, od = _rede_tres_rotas()
+                chamadas = []
+
+                def on_progress(k, _total):
+                    chamadas.append(k)
+                    if k == 2:
+                        raise progresso.Cancelado('cancelado na 2a iteracao')
+
+                with self.assertRaises(progresso.Cancelado):
+                    assign(
+                        graph,
+                        od_pairs=od,
+                        method=metodo,
+                        max_iter=10,
+                        gap_tol=1e-12,
+                        progress=on_progress,
+                    )
+                self.assertEqual(chamadas, [1, 2])
 
 
 if __name__ == '__main__':

@@ -27,6 +27,7 @@ Módulo em Python puro, sem dependências de bibliotecas de SIG.
 import heapq
 import math
 
+from . import progresso
 from . import vdf
 
 THETA_DEFAULT = 1.0
@@ -390,8 +391,7 @@ def assign_sue(
     )
     historico = [{'iter': 1, 'max_diff': 0.0, 'gap': None}]
 
-    if callable(progress):
-        progress(1, max_iter)
+    progresso.notificar(progress, 1, max_iter, gap=None)
 
     for k in range(2, max_iter + 1):
         # 1. Calcula tempos correntes (VDF por arco) com v_current
@@ -426,8 +426,7 @@ def assign_sue(
 
         v_current = v_next
 
-        if callable(progress):
-            progress(k, max_iter)
+        progresso.notificar(progress, k, max_iter, gap=gap)
 
         if 0.0 <= gap <= gap_tol:
             break

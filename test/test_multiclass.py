@@ -5,6 +5,7 @@ import gc
 import math
 import unittest
 
+from desire_lines.traffic import progresso
 from desire_lines.traffic.assignment import aon_load, assign, bpr_time
 from desire_lines.traffic.graph import build_graph
 from desire_lines.traffic.multiclass import (
@@ -505,6 +506,93 @@ class TestEquivalenciaCapacidadeDiariaVsK(unittest.TestCase):
                             f"classe {nome} arco {i} ({metodo}): "
                             f"fluxo_B={fb!r} != 10*fluxo_A={10.0 * fa!r}",
                         )
+
+
+class TestProgressoMulticlasse(unittest.TestCase):
+    """Notificação de progresso com gap e cancelamento em `assign_multiclasse` (D3)."""
+
+    def _montar(self):
+        graph, pares = _rede_tres_rotas()
+        classes = [
+            Classe('L', pares, 1.0, False),
+            Classe('P', [(o, d, 0.3 * f) for o, d, f in pares], 2.0, True),
+        ]
+        return graph, classes
+
+    def test_progresso_aceita_gap_recebe_gap_do_historico(self):
+        class GravadorGap:
+            aceita_gap = True
+
+            def __init__(self):
+                self.chamadas = []
+
+            def __call__(self, k, total, gap=None):
+                self.chamadas.append((k, total, gap))
+
+        for metodo in ('msa', 'fw', 'cfw', 'bfw'):
+            with self.subTest(metodo=metodo):
+                graph, classes = self._montar()
+                gravador = GravadorGap()
+                _, historico, _ = assign_multiclasse(
+                    graph,
+                    arcs=graph.arcs,
+                    classes=classes,
+                    method=metodo,
+                    max_iter=6,
+                    gap_tol=1e-12,
+                    progress=gravador,
+                )
+                self.assertEqual(len(gravador.chamadas), len(historico))
+                self.assertGreater(len(historico), 2)
+                self.assertEqual(
+                    [(k, g) for k, _, g in gravador.chamadas],
+                    [(h['iter'], h['gap']) for h in historico],
+                )
+                self.assertTrue(all(total == 6 for _, total, _ in gravador.chamadas))
+                self.assertIsNone(gravador.chamadas[0][2])
+                self.assertTrue(all(g is not None for _, _, g in gravador.chamadas[1:]))
+
+        graph, classes = self._montar()
+        eventos = []
+        p = progresso.Progresso(
+            etapa='Multiclasse',
+            atualizar=lambda pct, txt: eventos.append((pct, txt)),
+        )
+        _, historico, _ = assign_multiclasse(
+            graph,
+            arcs=graph.arcs,
+            classes=classes,
+            method='bfw',
+            max_iter=5,
+            gap_tol=1e-12,
+            progress=p,
+        )
+        self.assertEqual(len(eventos), len(historico))
+        self.assertNotIn('gap', eventos[0][1])
+        self.assertIn(f"{historico[1]['gap']:.2e}", eventos[1][1])
+
+    def test_cancelado_na_segunda_iteracao_interrompe_assign_multiclasse(self):
+        for metodo in ('msa', 'fw', 'cfw', 'bfw'):
+            with self.subTest(metodo=metodo):
+                graph, classes = self._montar()
+                chamadas = []
+
+                def on_progress(k, _total):
+                    chamadas.append(k)
+                    if k == 2:
+                        raise progresso.Cancelado('cancelado na 2a iteracao')
+
+                with self.assertRaises(progresso.Cancelado):
+                    assign_multiclasse(
+                        graph,
+                        arcs=graph.arcs,
+                        classes=classes,
+                        method=metodo,
+                        max_iter=10,
+                        gap_tol=1e-12,
+                        progress=on_progress,
+                    )
+                self.assertEqual(chamadas, [1, 2])
 
 
 if __name__ == '__main__':
