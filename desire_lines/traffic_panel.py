@@ -41,6 +41,7 @@ try:
         graph,
         outputs,
         assignment,
+        aon_csgraph,
         gisbr_bridge,
         download_task,
         counts,
@@ -66,6 +67,7 @@ except ImportError:
         graph,
         outputs,
         assignment,
+        aon_csgraph,
         gisbr_bridge,
         download_task,
         counts,
@@ -3726,6 +3728,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 level='critical')
             return
         finally:
+            aon_csgraph.encerrar_trabalhadores()
             QApplication.restoreOverrideCursor()
             if (iface is not None and prog.widget is not None
                     and iface.messageBar() is not None):
@@ -4090,6 +4093,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             )
             return
         finally:
+            aon_csgraph.encerrar_trabalhadores()
             QApplication.restoreOverrideCursor()
             if (iface is not None and prog.widget is not None
                     and iface.messageBar() is not None):
@@ -4270,6 +4274,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
                 level='critical')
             return
         finally:
+            aon_csgraph.encerrar_trabalhadores()
             QApplication.restoreOverrideCursor()
             if (iface is not None and prog.widget is not None
                     and iface.messageBar() is not None):
@@ -5264,6 +5269,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             )
             return
         finally:
+            aon_csgraph.encerrar_trabalhadores()
             QApplication.restoreOverrideCursor()
             if (iface is not None and prog.widget is not None
                     and iface.messageBar() is not None):
@@ -5556,6 +5562,7 @@ class TrafficAssignmentPanel(ui_common.PluginUiMixin, QgsDockWidget, FORM_CLASS)
             )
             return
         finally:
+            aon_csgraph.encerrar_trabalhadores()
             QApplication.restoreOverrideCursor()
             if (iface is not None and prog.widget is not None
                     and iface.messageBar() is not None):

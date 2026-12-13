@@ -30,7 +30,7 @@ from qgis.core import QgsMapLayerProxyModel, QgsFieldProxyModel, QgsSettings
 # Import the code for the dialog
 from .desirelines_dialog import DesireLinesDialog
 from .traffic_panel import HighwayPanel, UrbanPanel
-from .traffic import gisbr_bridge
+from .traffic import aon_csgraph, gisbr_bridge
 
 
 class DesireLines:
@@ -303,6 +303,7 @@ class DesireLines:
 
     def unload(self):
         """Removes the plugin menu item and icon from QGIS GUI."""
+        aon_csgraph.encerrar_trabalhadores()
         if self._gisbr_box is not None:
             self._gisbr_box.deleteLater()
             self._gisbr_box = None
