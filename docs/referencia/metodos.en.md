@@ -247,7 +247,7 @@ Even with the macroscopic urban extension, the following remain **explicitly out
 
 ## 5. Performance Envelope (Decision D4)
 
-To work around the performance limitations of QGIS's native C++ network engine — which does not allow arc costs to be updated in place without rebuilding the whole graph at every equilibrium iteration — Desire Lines uses its own **pure-Python graph engine** ([`traffic/graph.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/graph.py)).
+To work around the performance limitations of QGIS's native C++ network engine — which does not allow arc costs to be updated in place without rebuilding the whole graph at every equilibrium iteration — Desire Lines maintains its own **Python graph engine** ([`traffic/graph.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/graph.py)). For the All-or-Nothing (AoN) loading — used directly and at every iteration of the equilibrium methods (MSA, FW, CFW and BFW) — shortest paths use **SciPy's compiled Dijkstra** by default ([`traffic/aon_csgraph.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/aon_csgraph.py), `scipy.sparse.csgraph.dijkstra`) whenever `numpy` and `SciPy` are installed in QGIS's Python environment; otherwise, the engine automatically falls back to the pure-Python `heapq` Dijkstra in `traffic/graph.py` and logs a warning in QGIS.
 
 ### Processing Capabilities and Limits
 
@@ -343,6 +343,46 @@ Stage times are measured without `tracemalloc`; the `tracemalloc` peak comes fro
 | BFW (60 s budget) | 4 iterations in 69.9 s (~17.5 s/iter, from the log) |
 
 **Comparison with the synthetic grid.** On the synthetic grid with degree-2 chains, contraction removes ~80% of the arcs; on the real RMBH network it yields little (**−7.1%**), because consolidation already breaks the network at intersections and attributes are heterogeneous across segments. The bottlenecks before equilibrium are `build_network` (**135.1 s**) and, above all, BFW (**~127 s per iteration**), which decides whether the 500-iteration default is viable at this scale.
+
+### SciPy AoN engine (benchmark)
+
+Measured by `scripts/bench_aon.py` (with `assignment.AON_MOTOR = 'python'` set for the AoN baseline, since the default is now `'scipy'`; SciPy AoN times are measured after warming the topology cache; best of 20 runs on Sioux Falls and 1 run on the synthetic grids), comparing the pure-Python Dijkstra (`heapq`) against SciPy's compiled Dijkstra (`scipy.sparse.csgraph.dijkstra` + vectorized `numpy` accumulation, [`traffic/aon_csgraph.py`](https://github.com/d-camargo/desire_lines/blob/main/desire_lines/traffic/aon_csgraph.py)). The synthetic grids include parallel arcs, zero-cost arcs and an isolated node to exercise the unreachable/ignored OD pair counters.
+
+* **Measurement date**: 2026-12-13.
+* **Machine and versions**: AMD EPYC 9354P 32-Core Processor (2 vCPU, 7.8 GiB RAM), Linux 6.8.0-147-generic (`x86_64`), Python 3.12.3, numpy 1.26.4, SciPy 1.17.1.
+
+| Scenario | Nodes | Arcs | OD pairs | Python time (`heapq`) | SciPy time | Factor |
+|---|---:|---:|---:|---:|---:|---:|
+| Sioux Falls (AoN) | 24 | 76 | 528 | 0.001 s | 0.001 s | 1.2× |
+| 30×30 grid, 100 zones (AoN) | 901 | 3,518 | 9,903 | 0.189 s | 0.039 s | 4.8× |
+| 70×70 grid, 300 zones (AoN) | 4,901 | 19,408 | 89,703 | 4.976 s | 0.768 s | 6.5× |
+| 120×120 grid, 600 zones (AoN) | 14,401 | 57,271 | 359,403 | 35.099 s | 5.264 s | 6.7× |
+| Sioux Falls (FW×50) | 24 | 76 | 528 | 0.11 s | 0.09 s | 1.2× |
+| 70×70 grid, 300 zones (MSA×10) | 4,901 | 19,408 | 89,703 | 61.55 s | 8.11 s | 7.6× |
+
+On larger networks (~50,000-arc envelope), the SciPy engine speeds up AoN loading by **6.5× to 6.7×** (from 35.099 s down to 5.264 s on the 120×120 grid with 600 zones). In iterative methods (MSA, FW, CFW and BFW), OD pair classification (`ODPreparado`) runs once before the loop, increasing the speed-up on the 70×70 grid from **6.5×** (standalone AoN) to **7.6×** for `MSA×10` (from 61.55 s down to 8.11 s).
+
+**Shortest-path ties (Sioux Falls).** On synthetic grids with continuous costs (no ties), per-arc flows from `heapq` and SciPy match up to floating-point noise (max absolute difference `≤ 2.85e-09` in AoN and max relative difference `3.0e-15` in `MSA×10`). On **Sioux Falls**, whose integer free-flow times `t0` produce tied shortest paths, `scipy.sparse.csgraph.dijkstra` and `heapq` break ties differently: in **free-flow AoN**, allocation statistics are identical (528/528 pairs allocated) and total system cost is identical ($\sum f_a\,t_{0,a} = 3{,}176{,}000$), while per-arc flow differs on **27 of the 76 arcs** (max $|\Delta\text{flow}| = 2{,}400$ per arc). Under equilibrium (verified in `test/test_aon_csgraph.py`), both engines converge equivalently: over 25 iterations, `FW×25` reaches a gap of `1.11e-02` (Python) vs. `1.22e-02` (SciPy) with TSTT `7,512,744` vs. `7,515,205` (`< 0.04%` difference), and `BFW×25` reaches `4.81e-03` vs. `5.54e-03` with TSTT `7,417,085` vs. `7,427,339` (`< 0.14%`); in the `FW×50` row above, the gap is `3.08e-03` vs. `4.65e-03` (max relative per-arc flow difference `9.1e-03`).
+
+**How to install SciPy in QGIS's Python environment.** The compiled engine is enabled automatically whenever `numpy` and `SciPy` are available in QGIS's Python environment; otherwise, the plugin falls back to `heapq` and logs a warning (`Desire Lines`) when running assignment, select-link, the gravity model or ODME. If that warning appears, install SciPy for your environment and **restart QGIS**:
+
+* **Windows (OSGeo4W / official QGIS installer)**: open the *OSGeo4W Shell* (from the Start Menu, QGIS folder) and run:
+
+    ```powershell
+    python -m pip install scipy
+    ```
+
+    (or select the `python3-scipy` package in *OSGeo4W Setup*).
+
+* **Linux (Flatpak)**:
+
+    ```bash
+    flatpak run --command=python3 org.qgis.qgis -m pip install --user scipy "numpy==X.Y.Z"
+    ```
+
+    Replace `X.Y.Z` with the numpy version already shipped in the Flatpak (`flatpak run --command=python3 org.qgis.qgis -c "import numpy; print(numpy.__version__)"`) so pip does not replace it. The Flatpak has no `pip3`, only `python3 -m pip`.
+
+* **Other Linux and macOS**: on native Linux installations, install your distribution's package (e.g. `sudo apt install python3-scipy` or `sudo dnf install python3-scipy`) or run `python3 -m pip install scipy` with the Python interpreter used by QGIS; on macOS (official QGIS installer), run `/Applications/QGIS.app/Contents/MacOS/bin/python3 -m pip install scipy` (adjusting the app bundle path if needed).
 
 ---
 

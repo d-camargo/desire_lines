@@ -18,6 +18,7 @@ from desire_lines.traffic.assignment import (
     _cfw_alpha,
     _bfw_coefs,
 )
+from desire_lines.traffic import aon_csgraph
 from desire_lines.traffic import assignment as assignment_mod
 
 
@@ -629,6 +630,43 @@ class TestRegistroPesos(unittest.TestCase):
                 recomposto[i] += w * val
         for f, r in zip(flows, recomposto):
             self.assertAlmostEqual(f, r, delta=1e-9 * max(abs(f), 1.0))
+
+
+class TestMotorAon(unittest.TestCase):
+    """Seleção do motor AoN padrão ('scipy') e volta automática para Python puro."""
+
+    def test_padrao_e_scipy(self):
+        self.assertEqual(assignment_mod.AON_MOTOR, 'scipy')
+        esperado = 'scipy' if aon_csgraph.DISPONIVEL else 'python'
+        self.assertEqual(assignment_mod.motor_aon_efetivo(), esperado)
+
+    def test_volta_automatica_sem_scipy(self):
+        graph, od = _rede_rotas_concorrentes()
+        with mock.patch.object(aon_csgraph, 'DISPONIVEL', False):
+            self.assertEqual(assignment_mod.motor_aon_efetivo(), 'python')
+            f_aon_fb, s_aon_fb = aon_load(graph, od_pairs=od)
+            f_msa_fb, h_msa_fb, s_msa_fb = assign(
+                graph, od_pairs=od, method='msa', max_iter=5, gap_tol=0.0
+            )
+
+        graph2, od2 = _rede_rotas_concorrentes()
+        with mock.patch.object(assignment_mod, 'AON_MOTOR', 'python'):
+            f_aon_py, s_aon_py = aon_load(graph2, od_pairs=od2)
+            f_msa_py, h_msa_py, s_msa_py = assign(
+                graph2, od_pairs=od2, method='msa', max_iter=5, gap_tol=0.0
+            )
+
+        self.assertEqual(f_aon_fb, f_aon_py)
+        self.assertEqual(s_aon_fb, s_aon_py)
+        self.assertEqual(f_msa_fb, f_msa_py)
+        self.assertEqual(h_msa_fb, h_msa_py)
+        self.assertEqual(s_msa_fb, s_msa_py)
+
+    def test_motor_python_explicito_mesmo_com_scipy(self):
+        with mock.patch.object(assignment_mod, 'AON_MOTOR', 'python'):
+            self.assertEqual(assignment_mod.motor_aon_efetivo(), 'python')
+            with mock.patch.object(aon_csgraph, 'DISPONIVEL', True):
+                self.assertEqual(assignment_mod.motor_aon_efetivo(), 'python')
 
 
 if __name__ == '__main__':

@@ -15,9 +15,21 @@ from . import vdf
 from .sue import assign_sue
 from . import aon_csgraph
 
-# Motor da carga AoN: 'python' (heapq, padrão) ou 'scipy' (aon_csgraph, se
-# numpy/SciPy estiverem disponíveis; senão cai no Python puro). Protótipo.
-AON_MOTOR = 'python'
+# Motor da carga AoN: 'scipy' (padrão; usa aon_csgraph quando numpy/SciPy
+# estiverem disponíveis e cai automaticamente no Python puro caso contrário)
+# ou 'python' (heapq, em Python puro).
+AON_MOTOR = 'scipy'
+
+
+def motor_aon_efetivo():
+    """Retorna o motor AoN efetivamente usado: `'scipy'` ou `'python'`.
+
+    Devolve `'scipy'` quando `AON_MOTOR == 'scipy'` e numpy/SciPy estão
+    disponíveis (`aon_csgraph.DISPONIVEL`); caso contrário, `'python'`.
+    """
+    if AON_MOTOR == 'scipy' and aon_csgraph.DISPONIVEL:
+        return 'scipy'
+    return 'python'
 
 
 def bpr_time(t0, v, c, alpha=0.15, beta=4.0):
@@ -95,7 +107,7 @@ def _prepara_od(graph, od_pairs, zone_node):
     O Dijkstra compilado deixa a classificação dos pares (Python puro) como o
     maior custo de cada carga AoN; preparar antes do laço evita repeti-la.
     """
-    if AON_MOTOR == 'scipy' and aon_csgraph.DISPONIVEL and od_pairs:
+    if motor_aon_efetivo() == 'scipy' and od_pairs:
         return aon_csgraph.ODPreparado(graph, od_pairs, zone_node)
     return od_pairs
 
@@ -129,7 +141,7 @@ def aon_load(graph, custos=None, od_pairs=None, zone_node=None):
                 - `'unreachable'`: pares com nó de origem e destino na rede, mas sem rota.
                 - `'ignored'`: pares com fluxo <= 0, origem == destino ou sem nó na rede.
     """
-    if AON_MOTOR == 'scipy' and aon_csgraph.DISPONIVEL:
+    if motor_aon_efetivo() == 'scipy':
         return aon_csgraph.aon_load(
             graph, custos=custos, od_pairs=od_pairs, zone_node=zone_node)
 
@@ -967,6 +979,7 @@ def assign(
 
 
 __all__ = [
+    'motor_aon_efetivo',
     'bpr_time',
     'aon_load',
     'assign_aon',
