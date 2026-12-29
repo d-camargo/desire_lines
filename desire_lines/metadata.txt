@@ -1,18 +1,17 @@
-# This file contains metadata for your plugin.
-
-# This file should be included when you package your plugin.# Mandatory items:
+# Plugin metadata read by QGIS and plugins.qgis.org.
+# The changelog field is the source of CHANGELOG.md and docs/changelog*.md (scripts/build_changelog_page.py).
 
 [general]
 name=Desire Lines
 qgisMinimumVersion=3.0
 qgisMaximumVersion=4.99
 supportsQt6=True
-description=Desire lines from OD matrices and highway macro-simulation (traffic assignment with HCM capacity) for QGIS.
+description=Desire lines from OD matrices and highway and urban traffic assignment (macro-simulation) with calibration, demand estimation and scenario comparison.
 version=0.12.0
 author=Diego Camargo
 email=dg.camargo@proton.me
 
-about=Desire Lines turns origin-destination (OD) matrices into desire lines and runs highway macro-simulation in QGIS. The "Macro-simulation (Highway)" panel assigns traffic over the real highway network (official DNIT/SNV and state DER mesh, or the urban OpenStreetMap network, both downloaded via the GisBR plugin, which is required for the download; GMNS networks can also be imported and exported), with per-direction capacity by HCM 6th ed. (ch. 12 and 15) and BPR travel time. Methods: All-or-Nothing and user equilibrium by MSA, Frank-Wolfe, conjugate (CFW) and biconjugate (BFW) Frank-Wolfe, validated on the Sioux Falls benchmark. Multiclass assignment in passenger-car equivalents (PCE) with a preset for the Brazilian PNT seed matrices (light, heavy I and heavy II), daily-to-peak-hour conversion by the K factor, calibration against traffic counts by GEH and OD matrix estimation (ODME), system indicators and a multi-sheet print layout comparing base and proposed scenarios. Scope: rural/interurban highways (HCM) and macroscopic urban networks for strategic planning (class-based capacity and speed, per-arc delay functions, stochastic equilibrium, turn restrictions and intersection penalties, connectors per zone and degree-2 node contraction for metropolitan-size networks); operational urban HCM, queue spillback and dynamic assignment, transit and microsimulation are out of scope.
+about=Desire Lines turns origin-destination (OD) matrices into desire lines and runs highway and urban macro-simulation in QGIS. The main dialog imports the OD matrix, builds zone centroids, draws desire lines and runs an All-or-Nothing assignment over a synthetic Delaunay network. The "Macro-simulation (Highway)" panel assigns traffic over the real highway network (official Brazilian DNIT/SNV and state DER networks, or your own layer), with per-direction capacity by HCM 6th ed. (ch. 12 and 15). The "Macro-simulation (Urban)" panel works on the OpenStreetMap street network or on GMNS networks, with capacity and speed by functional class, BPR, conical and Akçelik delay functions, turn restrictions, intersection delays and several connectors per zone. Assignment methods: All-or-Nothing, user equilibrium by MSA, Frank-Wolfe, conjugate (CFW) and biconjugate (BFW) Frank-Wolfe, validated on the Sioux Falls benchmark, and stochastic user equilibrium (logit). Also included: multiclass assignment in passenger-car equivalents (PCE) with a preset for the Brazilian PNT matrices, hourly or daily demand and capacity, calibration against traffic counts (GEH), OD matrix estimation (ODME), a gravity demand model with feedback, select link analysis, skims, system indicators and a print layout comparing base and proposed scenarios. The GisBR plugin is optional: it is only needed to download the official and OpenStreetMap networks. SciPy is optional and makes assignment much faster on large networks. Out of scope: operational urban HCM (signal timing), queue spillback, dynamic assignment, transit and microsimulation.
 
 tracker=https://github.com/d-camargo/desire_lines/issues
 repository=https://github.com/d-camargo/desire_lines
@@ -141,7 +140,7 @@ changelog=
     - Initial release: build OD desire lines from a CSV matrix and traffic-zone centroids.
 
 # Tags are comma separated with spaces allowed
-tags=python
+tags=origin-destination,od matrix,desire lines,transport,transportation planning,traffic assignment,macro-simulation,user equilibrium,frank-wolfe,hcm,highway capacity,urban network,openstreetmap,gmns,calibration,odme,gravity model,brazil
 
 homepage=https://desirelines.dcamargo.com.br
 category=Vector
@@ -151,9 +150,6 @@ experimental=False
 
 # deprecated flag (applies to the whole plugin, not just a single version)
 deprecated=False
-
-# Category of the plugin: Vector, Database or Web
-# category=
 
 # If the plugin can run on QGIS Server.
 server=False
