@@ -22,6 +22,7 @@ repository=https://github.com/d-camargo/desire_lines
 hasProcessingProvider=no
 changelog=
     unreleased
+    - [patch] Qt6/QGIS 4 compatibility: joining the GISBR road network no longer uses the unscoped QgsWkbTypes enums removed in Qt6 builds (falls back to them only on QGIS older than 3.30), and a new static test fails whenever an unscoped Qt5/QGIS 3 enum, a direct PyQt5 import or .exec_() comes back to the plugin code.
     - [minor] Assignment: the SciPy all-or-nothing load now runs on 2 CPU cores (separate processes, same flows as the single-core run), with the per-process shortest-path batch halved so peak memory stays about the same; if the parallel run cannot start or a worker fails, it falls back to one core and logs a warning under "Desire Lines".
     - [minor] Assignment, select link, gravity model and ODME now show a determinate progress bar with the stage, iteration and relative gap (e.g. "ODME 3/10 · assignment 12/50 · gap 1.2e-3"), including the inner equilibrium iterations of each ODME step, log one line per iteration (gap and time) to the QGIS message log under "Desire Lines", and have a Cancel button that stops the run cleanly without publishing partial results.
     - [minor] Assignment and ODME now use SciPy's compiled shortest-path engine (scipy.sparse.csgraph) by default for the all-or-nothing loads, falling back automatically to the pure-Python engine when SciPy is not installed in QGIS's Python; in that case the QGIS log shows a warning with how to install it (OSGeo4W, Flatpak and other Linux/macOS commands).
