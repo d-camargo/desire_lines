@@ -250,7 +250,7 @@ def _double_field(name):
         return QgsField(name, QMetaType.Type.Double)
     except (ImportError, AttributeError, TypeError):
         from qgis.PyQt.QtCore import QVariant
-        return QgsField(name, QVariant.Double)
+        return QgsField(name, QVariant.Double)  # qt6-compat: fallback para PyQt5/QGIS antigo sem QMetaType.Type
 
 
 def edge_flows_to_layer(edge_flows, crs, directional=False, name='aon_flows'):

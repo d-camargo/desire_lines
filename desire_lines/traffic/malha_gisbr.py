@@ -11,6 +11,7 @@
 
 import time
 from qgis.core import (
+    Qgis,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsCoordinateTransformContext,
@@ -52,10 +53,17 @@ _TIPO_QGIS = {'Integer': 'int', 'Integer64': 'int64', 'Real': 'double'}
 
 _EPS = 1e-6
 
+try:
+    _GEOM_LINHA = Qgis.GeometryType.Line
+    _WKB_COLECAO = Qgis.WkbType.GeometryCollection
+except AttributeError:  # QGIS < 3.30
+    _GEOM_LINHA = QgsWkbTypes.LineGeometry  # qt6-compat: fallback QGIS<3.30, sem Qgis.GeometryType
+    _WKB_COLECAO = QgsWkbTypes.GeometryCollection  # qt6-compat: fallback QGIS<3.30, sem Qgis.WkbType
+
 
 def _partes_simples(geom):
     """Lista de partes simples de uma geometria (ela própria se não for multi)."""
-    if geom.isMultipart() or geom.wkbType() == QgsWkbTypes.GeometryCollection:
+    if geom.isMultipart() or geom.wkbType() == _WKB_COLECAO:
         return [p for p in geom.asGeometryCollection() if not p.isEmpty()]
     return [geom]
 
@@ -70,7 +78,7 @@ def _intervalos_dentro(linha, zona):
         return []
     intervalos = []
     for parte in _partes_simples(inter):
-        if parte.type() != QgsWkbTypes.LineGeometry:
+        if parte.type() != _GEOM_LINHA:
             continue  # toque pontual na borda do buffer: comprimento zero
         for pts in (parte.asMultiPolyline() if parte.isMultipart() else [parte.asPolyline()]):
             if len(pts) < 2:
@@ -228,7 +236,7 @@ def _pts_de(geom):
     """Listas de (x, y) 2D das partes lineares de uma geometria."""
     saida = []
     for parte in _partes_simples(geom):
-        if parte.type() != QgsWkbTypes.LineGeometry:
+        if parte.type() != _GEOM_LINHA:
             continue
         # asPolyline devolve QgsPointXY: Z e M ficam de fora (D5).
         pts = [(p.x(), p.y()) for p in parte.asPolyline()]
