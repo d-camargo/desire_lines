@@ -81,7 +81,7 @@ def build_changelog_markdown(
             "# Changelog",
             "",
             "All notable changes to the Desire Lines QGIS plugin are listed here, newest first.",
-            "Versão em português: [docs/changelog.md](docs/changelog.md).",
+            "Versão em português: [site da documentação](https://desirelines.dcamargo.com.br/changelog/).",
             "",
             "<!-- WARNING: This file is generated automatically by scripts/build_changelog_page.py from desire_lines/metadata.txt. DO NOT EDIT DIRECTLY. -->",
             "",
